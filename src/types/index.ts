@@ -56,6 +56,9 @@ export interface PaginationInfo {
 
 export type QuestionType = 'MCQ' | 'TrueFalse' | 'Matching' | 'FillInBlank' | 'ShortAnswer' | 'Essay' | 'MultipleSelect';
 
+/** Source of the per-question time estimate (future use) */
+export type TimeSource = 'author' | 'AI' | 'empirical';
+
 export interface Question {
   id: number;
   subjectId: number;
@@ -70,6 +73,12 @@ export interface Question {
   questionType?: QuestionType;
   correctAnswer?: string; // For non-MCQ types
   questionMetadata?: any; // For complex question types (e.g., FillInBlank blanks structure)
+  /** Expected time in seconds to answer (mandatory for duration intelligence) */
+  expectedTimeSec: number;
+  /** Optional cap for section-timed modes (future) */
+  maxTimeSec?: number;
+  /** Optional: author | AI | empirical (future) */
+  timeSource?: TimeSource;
   createdBy?: number;
   createdAt?: string;
   createdByUsername?: string;
@@ -247,6 +256,13 @@ export interface AssessmentConfiguration {
   updatedAt?: string;
   gradeName?: string;
   subjectName?: string;
+}
+
+/** Assignment/assessment-level duration fields (from per-question times) */
+export interface AssignmentDurationInfo {
+  computedDurationSec?: number | null;
+  targetDurationSec?: number | null;
+  bufferPercent?: number | null;
 }
 
 export interface CompetencyScore {

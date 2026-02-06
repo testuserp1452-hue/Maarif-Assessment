@@ -37,7 +37,10 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
     dokLevel: undefined as number | undefined, // Depth of Knowledge level (1-4)
     standard: '', // Standard identifier (e.g., NGSS, CGSA)
     contentFocus: '', // Content Focus description - parameters for DOK level used in AI grading
-    competencies: [] as Array<{ id: number; code: string; name: string }>
+    competencies: [] as Array<{ id: number; code: string; name: string }>,
+    expectedTimeSec: 30, // Per-question expected time (seconds) - mandatory for duration intelligence
+    maxTimeSec: undefined as number | undefined, // Optional cap (future)
+    timeSource: undefined as 'author' | 'AI' | 'empirical' | undefined
   });
   const [grades, setGrades] = useState<Grade[]>([]);
   const [competencies, setCompetencies] = useState<Competency[]>([]);
@@ -154,7 +157,10 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
         dokLevel: editingQuestion.dokLevel,
         standard: editingQuestion.standard || '',
         contentFocus: editingQuestion.contentFocus || '',
-        competencies: editingQuestion.competencies || []
+        competencies: editingQuestion.competencies || [],
+        expectedTimeSec: editingQuestion.expectedTimeSec ?? 30,
+        maxTimeSec: (editingQuestion as any).maxTimeSec,
+        timeSource: (editingQuestion as any).timeSource
       });
       
       // For FillInBlank, also auto-detect blanks from question text if not already set
@@ -197,7 +203,10 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
         dokLevel: undefined,
         standard: '',
         contentFocus: '',
-        competencies: []
+        competencies: [],
+        expectedTimeSec: 30,
+        maxTimeSec: undefined,
+        timeSource: undefined
       });
     }
   }, [editingQuestion, selectedSubject]);
@@ -319,6 +328,20 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
         throw new Error('DOK level must be between 1 and 4 if provided');
       }
 
+      if (formData.expectedTimeSec < 1 || formData.expectedTimeSec > 3600) {
+        throw new Error('Expected time must be between 1 and 3600 seconds (1 sec – 60 min)');
+      }
+
+      // Validate maxTimeSec if provided
+      if (formData.maxTimeSec != null && formData.maxTimeSec !== undefined) {
+        if (formData.maxTimeSec < 1 || formData.maxTimeSec > 3600) {
+          throw new Error('Max time cap must be between 1 and 3600 seconds (1 sec – 60 min)');
+        }
+        if (formData.maxTimeSec < formData.expectedTimeSec) {
+          throw new Error('Max time cap must be greater than or equal to expected time');
+        }
+      }
+
       const questionData: any = {
         subjectId: formData.subjectId,
         gradeId: formData.gradeId,
@@ -328,7 +351,10 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
         dokLevel: formData.dokLevel,
         standard: formData.standard || null,
         contentFocus: formData.contentFocus || null,
-        competencies: formData.competencies.length > 0 ? formData.competencies.map(c => ({ id: c.id })) : undefined
+        competencies: formData.competencies.length > 0 ? formData.competencies.map(c => ({ id: c.id })) : undefined,
+        expectedTimeSec: formData.expectedTimeSec >= 1 ? formData.expectedTimeSec : 30,
+        maxTimeSec: formData.maxTimeSec != null && formData.maxTimeSec >= 1 ? formData.maxTimeSec : undefined,
+        timeSource: formData.timeSource || undefined
       };
 
       // Add type-specific fields
@@ -1091,6 +1117,29 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
           </p>
         </div>
 
+        {/* Per-question expected time (duration intelligence) */}
+        {questionType && (
+          <div className="space-y-4">
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-2">
+                Expected time to answer (seconds) *
+              </label>
+              <input
+                type="number"
+                min={1}
+                max={3600}
+                value={formData.expectedTimeSec}
+                onChange={(e) => setFormData({ ...formData, expectedTimeSec: Math.min(3600, Math.max(1, Number(e.target.value) || 30)) })}
+                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent disabled:opacity-50 disabled:cursor-not-allowed"
+                disabled={!questionType}
+              />
+              <p className="mt-2 text-sm text-gray-500">
+                Recommended time for a student to answer (e.g. 30 for MCQ/True–False, 60–120 for Short Answer/Essay). Used to compute assessment duration when building tests.
+              </p>
+            </div>
+          </div>
+        )}
+
         {/* DOK Level - Available for all question types */}
         {questionType && (
           <div>
@@ -1227,6 +1276,61 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
             Link this question to specific competencies (optional)
           </p>
         </div>
+
+         {/* Advanced Timing Options (Optional) */}
+         <div className="border-t border-gray-200 pt-4 space-y-4">
+              <div className="flex items-center justify-between">
+                <h4 className="text-sm font-medium text-gray-700">Advanced Timing (Optional)</h4>
+                <span className="text-xs text-gray-500">Future-ready fields</span>
+              </div>
+
+              {/* Max Time Cap */}
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-2">
+                  Max time cap (seconds) <span className="text-gray-500 font-normal">(Optional)</span>
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={3600}
+                  value={formData.maxTimeSec ?? ''}
+                  onChange={(e) => setFormData({ 
+                    ...formData, 
+                    maxTimeSec: e.target.value === '' ? undefined : Math.min(3600, Math.max(1, Number(e.target.value) || 0))
+                  })}
+                  placeholder="Leave empty for no cap"  
+                  className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent disabled:opacity-50 disabled:cursor-not-allowed"
+                  disabled={!questionType}
+                />
+                <p className="mt-2 text-sm text-gray-500">
+                  Optional cap for section-timed modes. If set, this question cannot exceed this time limit. Leave empty if not applicable.
+                </p>
+              </div>
+
+              {/* Time Source */}
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-2">
+                  Time source <span className="text-gray-500 font-normal">(Optional)</span>
+                </label>
+                <select
+                  value={formData.timeSource ?? ''}
+                  onChange={(e) => setFormData({ 
+                    ...formData, 
+                    timeSource: e.target.value === '' ? undefined : (e.target.value as 'author' | 'AI' | 'empirical')
+                  })}
+                  className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent disabled:opacity-50 disabled:cursor-not-allowed"
+                  disabled={!questionType}
+                >
+                  <option value="">Select source (optional)</option>
+                  <option value="author">Author - Set by question creator</option>
+                  <option value="AI">AI - Estimated by AI system</option>
+                  <option value="empirical">Empirical - Based on actual student data</option>
+                </select>
+                <p className="mt-2 text-sm text-gray-500">
+                  Optional field indicating how the expected time was determined. Useful for tracking and improving time estimates.
+                </p>
+              </div>
+            </div>
 
         <div className="flex justify-end space-x-3 pt-4">
           <button

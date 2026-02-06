@@ -51,23 +51,34 @@ interface GrowthOverTimeChartProps {
 }
 
 const GrowthOverTimeChart: React.FC<GrowthOverTimeChartProps> = ({ data, userRole = 'student', filters = {}, performanceData, schoolNamesMap = {}, studentNamesMap = {} }) => {
-  // Get all unique periods from all data sources
-  const allPeriods = new Set<string>();
-  if (data.classAverages && data.classAverages.length > 0) {
-    data.classAverages.forEach(avg => allPeriods.add(avg.period));
+  // Collect unique (year, assessmentPeriod) from all sources for canonical x-axis order
+  const periodKeys = new Set<string>();
+  const addPeriod = (year: number, assessmentPeriod: string) => {
+    if (year && assessmentPeriod) periodKeys.add(`${year}-${assessmentPeriod}`);
+  };
+  if (data.classAverages?.length) {
+    data.classAverages.forEach((avg: any) => addPeriod(avg.year, avg.assessmentPeriod));
   }
-  if (data.schoolAverages && data.schoolAverages.length > 0) {
-    data.schoolAverages.forEach((avg: any) => allPeriods.add(avg.period));
+  if (data.schoolAverages?.length) {
+    data.schoolAverages.forEach((avg: any) => addPeriod(avg.year, avg.assessmentPeriod));
   }
-  if (data.districtAverages && data.districtAverages.length > 0) {
-    data.districtAverages.forEach(avg => allPeriods.add(avg.period));
+  if (data.districtAverages?.length) {
+    data.districtAverages.forEach((avg: any) => addPeriod(avg.year, avg.assessmentPeriod));
   }
-  if (data.studentScores && data.studentScores.length > 0) {
-    data.studentScores.forEach((score: any) => allPeriods.add(score.period));
+  if (data.studentScores?.length) {
+    data.studentScores.forEach((score: any) => addPeriod(score.year, score.assessmentPeriod));
   }
-  
+
+  const periodOrder = { 'BOY': 1, 'EOY': 2 };
+  const canonicalPeriods = Array.from(periodKeys)
+    .map(key => {
+      const [y, ap] = key.split('-');
+      return { year: parseInt(y, 10), assessmentPeriod: ap };
+    })
+    .sort((a, b) => a.year !== b.year ? a.year - b.year : (periodOrder[a.assessmentPeriod as keyof typeof periodOrder] || 0) - (periodOrder[b.assessmentPeriod as keyof typeof periodOrder] || 0));
+
   // If no periods found, return empty chart
-  if (allPeriods.size === 0) {
+  if (canonicalPeriods.length === 0) {
     return (
       <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-6">
         <div className="text-center py-8">
@@ -160,24 +171,22 @@ const GrowthOverTimeChart: React.FC<GrowthOverTimeChartProps> = ({ data, userRol
   // Gray shades for multiple school lines (lighter to darker)
   const schoolColors = ['#9ca3af', '#6b7280', '#4b5563', '#374151', '#1f2937', '#111827'];
   
-  const chartData = Array.from(allPeriods).map(period => {
-    const classAvg = data.classAverages?.find(a => a.period === period);
-    // For single school (no schoolId property), use first school average
-    // For multiple schools, we'll add separate data keys - don't use single schoolAvg
-    const schoolAvg = schoolIds.length === 0 
-      ? (data.schoolAverages?.find((a: any) => a.period === period && !a.schoolId) || 
-         data.schoolAverages?.find((a: any) => a.period === period))
-      : null; // Don't use single schoolAvg when we have multiple schools
-    // For single student (no studentId property), use first student score
-    // For multiple students, we'll add separate data keys - don't use single studentScore
-    const studentScore = studentIds.length === 0 
-      ? (data.studentScores?.find((s: any) => s.period === period && !s.studentId) ||
-         data.studentScores?.find((s: any) => s.period === period))
-      : null; // Don't use single studentScore when we have multiple students
-    const distribution = data.periodDistributions?.find(d => d.period === period);
-    const districtAvg = data.districtAverages?.find(d => d.period === period);
-    
-    // Add school averages for each school if multiple schools
+  // API period format is "BOY 2022" (assessmentPeriod + " " + year)
+  const apiPeriod = (year: number, ap: string) => `${ap} ${year}`;
+
+  const chartData = canonicalPeriods.map(({ year, assessmentPeriod }) => {
+    const period = apiPeriod(year, assessmentPeriod);
+    const periodLabel = `${year} ${assessmentPeriod}`;
+    const classAvg = data.classAverages?.find((a: any) => a.year === year && a.assessmentPeriod === assessmentPeriod) ?? data.classAverages?.find((a: any) => a.period === period);
+    const schoolAvg = schoolIds.length === 0
+      ? (data.schoolAverages?.find((a: any) => a.period === period && !a.schoolId) || data.schoolAverages?.find((a: any) => a.period === period))
+      : null;
+    const studentScore = studentIds.length === 0
+      ? (data.studentScores?.find((s: any) => s.period === period && !s.studentId) || data.studentScores?.find((s: any) => s.period === period))
+      : null;
+    const distribution = data.periodDistributions?.find((d: any) => d.period === period || (d.year === year && d.assessmentPeriod === assessmentPeriod));
+    const districtAvg = data.districtAverages?.find((d: any) => d.period === period);
+
     const schoolData: { [key: string]: number | null } = {};
     if (schoolIds.length > 0) {
       schoolIds.forEach((schoolId) => {
@@ -185,8 +194,6 @@ const GrowthOverTimeChart: React.FC<GrowthOverTimeChartProps> = ({ data, userRol
         schoolData[`school${schoolId}`] = schoolAvgForPeriod?.averageRITScore ?? null;
       });
     }
-    
-    // Add student scores for each student if multiple students
     const studentData: { [key: string]: number | null } = {};
     if (studentIds.length > 0) {
       studentIds.forEach((studentId) => {
@@ -195,39 +202,25 @@ const GrowthOverTimeChart: React.FC<GrowthOverTimeChartProps> = ({ data, userRol
       });
     }
 
-    // Determine year and assessmentPeriod from any available source
-    const source = classAvg || (schoolIds.length > 0 ? schoolAveragesBySchool[schoolIds[0]]?.[0] : schoolAvg) || 
-                   (studentIds.length > 0 ? studentScoresByStudent[studentIds[0]]?.[0] : studentScore) || districtAvg;
-    
     return {
       period,
-      year: source?.year || 0,
-      assessmentPeriod: source?.assessmentPeriod || 'BOY',
-      ritScore: studentScore?.ritScore ?? null, // For single student or fallback
+      periodLabel,
+      year,
+      assessmentPeriod,
+      ritScore: studentScore?.ritScore ?? null,
       dateTaken: studentScore?.dateTaken ?? '',
       classAverage: classAvg?.averageRITScore ?? null,
-      schoolAverage: schoolAvg?.averageRITScore ?? null, // For single school or fallback
+      schoolAverage: schoolAvg?.averageRITScore ?? null,
       districtAverage: districtAvg?.averageRITScore ?? null,
       studentCount: classAvg?.studentCount || schoolAvg?.studentCount || districtAvg?.studentCount || 0,
-      // distribution values for stacked bars (percent of total students)
       red: distribution ? distribution.distributions.red : 0,
       orange: distribution ? distribution.distributions.orange : 0,
       yellow: distribution ? distribution.distributions.yellow : 0,
       green: distribution ? distribution.distributions.green : 0,
       blue: distribution ? distribution.distributions.blue : 0,
-      // Add school-specific data for multiple schools
       ...schoolData,
-      // Add student-specific data for multiple students
       ...studentData
     };
-  });
-
-  // Sort by year + assessment period order (BOY → EOY)
-  chartData.sort((a, b) => {
-    if (a.year !== b.year) return a.year - b.year;
-    const periodOrder = { 'BOY': 1, 'EOY': 2 };
-    return periodOrder[a.assessmentPeriod as keyof typeof periodOrder] -
-           periodOrder[b.assessmentPeriod as keyof typeof periodOrder];
   });
 
   // Colors for score ranges
@@ -242,7 +235,7 @@ const GrowthOverTimeChart: React.FC<GrowthOverTimeChartProps> = ({ data, userRol
   // Custom tooltip
   const CustomTooltip = ({ active, payload, label }: any) => {
     if (active && payload && payload.length) {
-      const dataPoint = chartData.find(d => d.period === label);
+      const dataPoint = chartData.find(d => d.periodLabel === label);
       return (
         <div className="bg-white p-4 rounded-lg shadow-lg border border-gray-200">
           <p className="font-medium text-gray-900 mb-2">{label}</p>
@@ -388,13 +381,14 @@ const GrowthOverTimeChart: React.FC<GrowthOverTimeChartProps> = ({ data, userRol
              />
 
             <XAxis
-              dataKey="period"
+              dataKey="periodLabel"
               tick={{ fill: '#6b7280', fontSize: 12, fontWeight: 500 }}
               angle={-45}
               textAnchor="end"
               height={60}
               axisLine={{ stroke: '#d1d5db' }}
               tickLine={{ stroke: '#d1d5db' }}
+              interval={0}
             />
             <YAxis
               domain={[0, 100]}

@@ -425,85 +425,104 @@ const SubjectPerformanceDashboard: React.FC<SubjectPerformanceDashboardProps> = 
           </div>
         )}
 
-        {/* Year-over-Year Trends - Filter by subject if selected */}
-        {data.yearTrends && data.yearTrends.length > 0 && (
-          <div id="year-trends-chart" className="group relative bg-gradient-to-br from-white via-purple-50/20 to-white rounded-xl shadow-lg border-2 border-purple-100 p-6 overflow-hidden">
-            <div className="absolute top-0 right-0 w-64 h-64 bg-gradient-to-br from-purple-200/10 to-transparent rounded-full blur-3xl"></div>
-            <div className="relative">
-              <h3 className="text-2xl font-bold text-gray-900 mb-6 flex items-center gap-3">
-                <Target className="h-6 w-6 text-purple-600" />
-                Year-over-Year Trends
-              </h3>
-              <div className="h-96">
-                <ResponsiveContainer width="100%" height="100%">
-                  <LineChart 
-                    data={data.yearTrends.map((trend: any) => ({
-                      ...trend,
-                      average_rit_score: Number(trend.average_rit_score) || 0
-                    }))}
-                    margin={{ top: 20, right: 30, left: 20, bottom: 20 }}
-                  >
-                    <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" opacity={0.5} />
-                    <XAxis 
-                      dataKey="year" 
-                      tick={{ fill: '#6b7280', fontSize: 12, fontWeight: 500 }}
-                      axisLine={{ stroke: '#d1d5db' }}
-                      tickLine={{ stroke: '#d1d5db' }}
-                    />
-                    <YAxis 
-                      domain={[100, 350]}
-                      tick={{ fill: '#6b7280', fontSize: 12, fontWeight: 500 }}
-                      axisLine={{ stroke: '#d1d5db' }}
-                      tickLine={{ stroke: '#d1d5db' }}
-                      label={{ 
-                        value: 'Average Growth Metric Score', 
-                        angle: -90, 
-                        position: 'insideLeft',
-                        style: { textAnchor: 'middle', fill: '#6b7280', fontSize: 12, fontWeight: 600 }
-                      }}
-                    />
-                    <Tooltip 
-                      contentStyle={{
-                        backgroundColor: 'white',
-                        border: '1px solid #e5e7eb',
-                        borderRadius: '8px',
-                        boxShadow: '0 4px 6px -1px rgba(0, 0, 0, 0.1)',
-                        padding: '12px'
-                      }}
-                      labelStyle={{ 
-                        color: '#111827', 
-                        fontWeight: 600, 
-                        marginBottom: '8px',
-                        fontSize: '14px'
-                      }}
-                      formatter={(value: any) => [Number(value).toFixed(4), 'Average Growth Metric Score']}
-                    />
-                    <Legend 
-                      wrapperStyle={{ paddingTop: '20px' }}
-                      iconType="line"
-                    />
-                    {filteredPerformanceData.map((subject: any, idx: number) => (
-                      <Line
-                        key={subject.subject_id}
-                        type="monotone"
-                        dataKey="average_rit_score"
-                        data={data.yearTrends.filter((item: any) => item.subject_id === subject.subject_id).map((item: any) => ({
-                          ...item,
-                          average_rit_score: Number(item.average_rit_score) || 0
-                        }))}
-                        stroke={COLORS[idx % COLORS.length]}
-                        name={subject.subject_name}
-                        strokeWidth={3}
-                        dot={{ fill: COLORS[idx % COLORS.length], strokeWidth: 2, r: 6 }}
-                        activeDot={{ r: 8, strokeWidth: 2 }}
+        {/* Year-over-Year Trends - One x-axis point per period: 2022 BOY, 2022 EOY, 2023 BOY, ... */}
+        {data.yearTrends && data.yearTrends.length > 0 && (() => {
+          const trends = data.yearTrends as Array<{ subject_id: number; subject_name: string; year: number; assessment_period?: string; assessmentPeriod?: string; average_rit_score: number }>;
+          const periodOrder: Record<string, number> = { BOY: 1, EOY: 2 };
+          const getPeriod = (t: any) => t.assessment_period ?? t.assessmentPeriod ?? 'BOY';
+          const periodKeys = Array.from(
+            new Set(trends.map((t: any) => `${t.year}-${getPeriod(t)}`))
+          ).sort((a, b) => {
+            const [y1, ap1] = a.split('-');
+            const [y2, ap2] = b.split('-');
+            if (y1 !== y2) return Number(y1) - Number(y2);
+            return (periodOrder[ap1] || 0) - (periodOrder[ap2] || 0);
+          });
+          const yearTrendsChartData = periodKeys.map(key => {
+            const [year, ap] = key.split('-');
+            const periodLabel = `${year} ${ap}`;
+            const row: Record<string, string | number> = { periodLabel, year: Number(year), assessmentPeriod: ap };
+            filteredPerformanceData.forEach((subject: any) => {
+              const point = trends.find(
+                (t: any) => t.subject_id === subject.subject_id && String(t.year) === year && getPeriod(t) === ap
+              );
+              row[`subject_${subject.subject_id}`] = point ? Number(point.average_rit_score) || 0 : 0;
+            });
+            return row;
+          });
+          return (
+            <div id="year-trends-chart" className="group relative bg-gradient-to-br from-white via-purple-50/20 to-white rounded-xl shadow-lg border-2 border-purple-100 p-6 overflow-hidden">
+              <div className="absolute top-0 right-0 w-64 h-64 bg-gradient-to-br from-purple-200/10 to-transparent rounded-full blur-3xl"></div>
+              <div className="relative">
+                <h3 className="text-2xl font-bold text-gray-900 mb-6 flex items-center gap-3">
+                  <Target className="h-6 w-6 text-purple-600" />
+                  Year-over-Year Trends
+                </h3>
+                <div className="h-96">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <LineChart
+                      data={yearTrendsChartData}
+                      margin={{ top: 20, right: 30, left: 20, bottom: 40 }}
+                    >
+                      <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" opacity={0.5} />
+                      <XAxis
+                        dataKey="periodLabel"
+                        tick={{ fill: '#6b7280', fontSize: 12, fontWeight: 500 }}
+                        angle={-45}
+                        textAnchor="end"
+                        height={60}
+                        axisLine={{ stroke: '#d1d5db' }}
+                        tickLine={{ stroke: '#d1d5db' }}
+                        interval={0}
                       />
-                    ))}
-                  </LineChart>
-                </ResponsiveContainer>
+                      <YAxis
+                        domain={[100, 350]}
+                        tick={{ fill: '#6b7280', fontSize: 12, fontWeight: 500 }}
+                        axisLine={{ stroke: '#d1d5db' }}
+                        tickLine={{ stroke: '#d1d5db' }}
+                        label={{
+                          value: 'Average Growth Metric Score',
+                          angle: -90,
+                          position: 'insideLeft',
+                          style: { textAnchor: 'middle', fill: '#6b7280', fontSize: 12, fontWeight: 600 }
+                        }}
+                      />
+                      <Tooltip
+                        contentStyle={{
+                          backgroundColor: 'white',
+                          border: '1px solid #e5e7eb',
+                          borderRadius: '8px',
+                          boxShadow: '0 4px 6px -1px rgba(0, 0, 0, 0.1)',
+                          padding: '12px'
+                        }}
+                        labelStyle={{
+                          color: '#111827',
+                          fontWeight: 600,
+                          marginBottom: '8px',
+                          fontSize: '14px'
+                        }}
+                        formatter={(value: any) => [Number(value).toFixed(1), 'Average Growth Metric Score']}
+                      />
+                      <Legend wrapperStyle={{ paddingTop: '20px' }} iconType="line" />
+                      {filteredPerformanceData.map((subject: any, idx: number) => (
+                        <Line
+                          key={subject.subject_id}
+                          type="monotone"
+                          dataKey={`subject_${subject.subject_id}`}
+                          stroke={COLORS[idx % COLORS.length]}
+                          name={subject.subject_name}
+                          strokeWidth={3}
+                          dot={{ fill: COLORS[idx % COLORS.length], strokeWidth: 2, r: 6 }}
+                          activeDot={{ r: 8, strokeWidth: 2 }}
+                        />
+                      ))}
+                    </LineChart>
+                  </ResponsiveContainer>
+                </div>
               </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
 
         {/* Performance Statistics */}
         {hasData && (

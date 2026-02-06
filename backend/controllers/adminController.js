@@ -1080,7 +1080,7 @@ export const createBulkQuestions = async (req, res) => {
 // Create new question
 export const createQuestion = async (req, res) => {
   try {
-    let { subjectId, gradeId, questionText, options, correctOptionIndex, difficultyLevel, dokLevel, standard, contentFocus, competencies, questionType, correctAnswer, questionMetadata } = req.body;
+    let { subjectId, gradeId, questionText, options, correctOptionIndex, difficultyLevel, dokLevel, standard, contentFocus, competencies, questionType, correctAnswer, questionMetadata, expectedTimeSec, maxTimeSec, timeSource } = req.body;
 
     // Convert image placeholders to img tags in question text
     questionText = convertImagePlaceholders(questionText, req);
@@ -1380,11 +1380,18 @@ export const createQuestion = async (req, res) => {
       finalQuestionMetadata = typeof questionMetadata === 'string' ? questionMetadata : JSON.stringify(questionMetadata);
     }
 
+    // Per-question expected time (mandatory); optional maxTimeSec, timeSource
+    const expectedTime = expectedTimeSec !== undefined && expectedTimeSec !== null && Number(expectedTimeSec) >= 1
+      ? Math.min(3600, Math.max(1, Number(expectedTimeSec)))
+      : 30;
+    const maxTime = maxTimeSec !== undefined && maxTimeSec !== null && Number(maxTimeSec) >= 1 ? Number(maxTimeSec) : null;
+    const timeSourceVal = timeSource && ['author', 'AI', 'empirical'].includes(String(timeSource).toLowerCase()) ? String(timeSource).toLowerCase() : null;
+
     // Insert question - set dok_level for all question types (required for ShortAnswer/Essay, optional for others)
     const finalDokLevel = dokLevel !== undefined && dokLevel !== null ? dokLevel : null;
     const result = await executeQuery(
-      'INSERT INTO questions (subject_id, grade_id, question_text, question_type, options, correct_option_index, correct_answer, question_metadata, difficulty_level, dok_level, standard, content_focus, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-      [subjectId, gradeId, questionText, qType, JSON.stringify(optionsArray), finalCorrectOptionIndex, finalCorrectAnswer, finalQuestionMetadata, difficultyLevel, finalDokLevel, standard || null, contentFocus || null, req.user.id]
+      'INSERT INTO questions (subject_id, grade_id, question_text, question_type, options, correct_option_index, correct_answer, question_metadata, difficulty_level, dok_level, standard, content_focus, created_by, expected_time_sec, max_time_sec, time_source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      [subjectId, gradeId, questionText, qType, JSON.stringify(optionsArray), finalCorrectOptionIndex, finalCorrectAnswer, finalQuestionMetadata, difficultyLevel, finalDokLevel, standard || null, contentFocus || null, req.user.id, expectedTime, maxTime, timeSourceVal]
     );
     
     // Verify the inserted data
@@ -1408,7 +1415,7 @@ export const createQuestion = async (req, res) => {
 
     // Get the created question
     const questions = await executeQuery(
-      'SELECT id, subject_id, grade_id, question_text, question_type, options, correct_option_index, correct_answer, question_metadata, difficulty_level, dok_level, standard, content_focus, created_at FROM questions WHERE id = ?',
+      'SELECT id, subject_id, grade_id, question_text, question_type, options, correct_option_index, correct_answer, question_metadata, difficulty_level, dok_level, standard, content_focus, created_at, expected_time_sec, max_time_sec, time_source FROM questions WHERE id = ?',
       [result.insertId]
     );
 
@@ -1449,7 +1456,10 @@ export const createQuestion = async (req, res) => {
         dokLevel: question.dok_level,
         standard: question.standard,
         contentFocus: question.content_focus,
-        createdAt: question.created_at
+        createdAt: question.created_at,
+        expectedTimeSec: question.expected_time_sec ?? 30,
+        maxTimeSec: question.max_time_sec ?? undefined,
+        timeSource: question.time_source ?? undefined
       }
     });
 
@@ -1484,6 +1494,9 @@ export const getQuestionById = async (req, res) => {
         q.standard,
         q.content_focus,
         q.created_at,
+        q.expected_time_sec,
+        q.max_time_sec,
+        q.time_source,
         u.username as created_by_username,
         g.display_name as grade_name
       FROM questions q
@@ -1564,7 +1577,10 @@ export const getQuestionById = async (req, res) => {
       competencies: competencyRelationships,
       createdAt: question.created_at,
       createdByUsername: question.created_by_username,
-      gradeName: question.grade_name
+      gradeName: question.grade_name,
+      expectedTimeSec: question.expected_time_sec ?? 30,
+      maxTimeSec: question.max_time_sec ?? undefined,
+      timeSource: question.time_source ?? undefined
     });
 
   } catch (error) {
@@ -1645,6 +1661,9 @@ export const getQuestionsBySubject = async (req, res) => {
         q.difficulty_level,
         q.dok_level,
         q.created_at,
+        q.expected_time_sec,
+        q.max_time_sec,
+        q.time_source,
         u.username as created_by_username,
         g.display_name as grade_name
       FROM questions q
@@ -1730,7 +1749,10 @@ export const getQuestionsBySubject = async (req, res) => {
         createdBy: q.created_by,
         createdAt: q.created_at,
         createdByUsername: q.created_by_username,
-        gradeName: q.grade_name
+        gradeName: q.grade_name,
+        expectedTimeSec: q.expected_time_sec ?? 30,
+        maxTimeSec: q.max_time_sec ?? undefined,
+        timeSource: q.time_source ?? undefined
       };
     });
 
@@ -1759,7 +1781,7 @@ export const getQuestionsBySubject = async (req, res) => {
 export const updateQuestion = async (req, res) => {
   try {
     const { id } = req.params;
-    let { subjectId, gradeId, questionText, options, correctOptionIndex, difficultyLevel, dokLevel, standard, contentFocus, competencies, questionType, correctAnswer, questionMetadata } = req.body;
+    let { subjectId, gradeId, questionText, options, correctOptionIndex, difficultyLevel, dokLevel, standard, contentFocus, competencies, questionType, correctAnswer, questionMetadata, expectedTimeSec, maxTimeSec, timeSource } = req.body;
 
     // Convert image placeholders to img tags in question text
     questionText = convertImagePlaceholders(questionText, req);
@@ -2059,9 +2081,15 @@ export const updateQuestion = async (req, res) => {
 
     // Update question - set dok_level for all question types (required for ShortAnswer/Essay, optional for others)
     const finalDokLevel = dokLevel !== undefined && dokLevel !== null ? dokLevel : null;
+    const expectedTime = expectedTimeSec !== undefined && expectedTimeSec !== null && Number(expectedTimeSec) >= 1
+      ? Math.min(3600, Math.max(1, Number(expectedTimeSec)))
+      : null; // null = leave existing value
+    const maxTime = maxTimeSec !== undefined && maxTimeSec !== null && Number(maxTimeSec) >= 1 ? Number(maxTimeSec) : null;
+    const timeSourceVal = timeSource !== undefined ? (timeSource && ['author', 'AI', 'empirical'].includes(String(timeSource).toLowerCase()) ? String(timeSource).toLowerCase() : null) : null;
+
     await executeQuery(
-      'UPDATE questions SET subject_id = ?, grade_id = ?, question_text = ?, question_type = ?, options = ?, correct_option_index = ?, correct_answer = ?, question_metadata = ?, difficulty_level = ?, dok_level = ?, standard = ?, content_focus = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
-      [subjectId, gradeId, questionText, qType, JSON.stringify(optionsArray), finalCorrectOptionIndex, finalCorrectAnswer, finalQuestionMetadata, difficultyLevel, finalDokLevel, standard || null, contentFocus || null, id]
+      'UPDATE questions SET subject_id = ?, grade_id = ?, question_text = ?, question_type = ?, options = ?, correct_option_index = ?, correct_answer = ?, question_metadata = ?, difficulty_level = ?, dok_level = ?, standard = ?, content_focus = ?, updated_at = CURRENT_TIMESTAMP, expected_time_sec = COALESCE(?, expected_time_sec), max_time_sec = ?, time_source = ? WHERE id = ?',
+      [subjectId, gradeId, questionText, qType, JSON.stringify(optionsArray), finalCorrectOptionIndex, finalCorrectAnswer, finalQuestionMetadata, difficultyLevel, finalDokLevel, standard || null, contentFocus || null, expectedTime, maxTime, timeSourceVal, id]
     );
 
     // Update competency relationships
@@ -2095,6 +2123,9 @@ export const updateQuestion = async (req, res) => {
         q.standard,
         q.content_focus,
         q.created_at,
+        q.expected_time_sec,
+        q.max_time_sec,
+        q.time_source,
         u.username as created_by_username,
         g.display_name as grade_name
       FROM questions q
@@ -2141,7 +2172,10 @@ export const updateQuestion = async (req, res) => {
         standard: question.standard,
         contentFocus: question.content_focus,
         createdAt: question.created_at,
-        createdByUsername: question.created_by_username
+        createdByUsername: question.created_by_username,
+        expectedTimeSec: question.expected_time_sec ?? 30,
+        maxTimeSec: question.max_time_sec ?? undefined,
+        timeSource: question.time_source ?? undefined
       }
     });
 
@@ -2538,21 +2572,26 @@ export const getSubjectPerformanceDashboard = async (req, res) => {
         ORDER BY (eoy_avg - boy_avg) DESC
       `, params);
 
-      // Get year-over-year trends - use year column if exists, otherwise use created_at
+      // Get year-over-year trends by (year, assessment_period) so x-axis shows 2022 BOY, 2022 EOY, etc.
+      // Exclude NULL assessment_period so we get distinct BOY and EOY rows (no NULL group).
       yearTrends = await executeQuery(`
         SELECT 
           s.id as subject_id,
           s.name as subject_name,
           COALESCE(a.year, YEAR(a.created_at)) as year,
+          a.assessment_period,
           AVG(a.rit_score) as average_rit_score,
           COUNT(DISTINCT a.student_id) as student_count
         FROM assessments a
         JOIN users u ON a.student_id = u.id
         JOIN subjects s ON a.subject_id = s.id
         ${whereClause}
-        GROUP BY s.id, s.name, COALESCE(a.year, YEAR(a.created_at))
+        AND a.assessment_period IS NOT NULL
+        GROUP BY s.id, s.name, COALESCE(a.year, YEAR(a.created_at)), a.assessment_period
         HAVING AVG(a.rit_score) > 0
-        ORDER BY s.name, COALESCE(a.year, YEAR(a.created_at))
+        ORDER BY COALESCE(a.year, YEAR(a.created_at)) ASC,
+          CASE a.assessment_period WHEN 'BOY' THEN 1 WHEN 'EOY' THEN 2 ELSE 3 END ASC,
+          s.name
       `, params);
       
       console.log(`Found ${growthRates.length} growth rate records and ${yearTrends.length} year trend records`);
@@ -3869,9 +3908,12 @@ export const importQuestionsFromCSV = async (req, res) => {
 
         // Insert question - set dok_level for all question types (required for ShortAnswer/Essay, optional for others)
         const finalDokLevel = dokLevel !== null && !isNaN(dokLevel) ? dokLevel : null;
+        const expectedTime = (row.expectedTimeSec !== undefined && row.expectedTimeSec !== null && Number(row.expectedTimeSec) >= 1)
+          ? Math.min(3600, Math.max(1, Number(row.expectedTimeSec)))
+          : 30;
         const insertResult = await executeQuery(
-          'INSERT INTO questions (subject_id, grade_id, question_text, question_type, options, correct_option_index, correct_answer, question_metadata, difficulty_level, dok_level, standard, content_focus, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-          [subjectId, gradeId, questionText, qType, JSON.stringify(options), correctOptionIndex, finalCorrectAnswer, finalQuestionMetadata, difficultyLevel, finalDokLevel, standard, contentFocus, userId]
+          'INSERT INTO questions (subject_id, grade_id, question_text, question_type, options, correct_option_index, correct_answer, question_metadata, difficulty_level, dok_level, standard, content_focus, created_by, expected_time_sec) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+          [subjectId, gradeId, questionText, qType, JSON.stringify(options), correctOptionIndex, finalCorrectAnswer, finalQuestionMetadata, difficultyLevel, finalDokLevel, standard, contentFocus, userId, expectedTime]
         );
 
         const newQuestionId = insertResult.insertId;
