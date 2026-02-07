@@ -1,5 +1,5 @@
 import { executeQuery } from '../config/database.js';
-import { gradeAnswerWithAI, generateQuestionDescription, generatePerformanceAnalysis, generateCompetencyRecommendations, generateCompetencyFeedback } from '../utils/geminiService.js';
+import { gradeAnswerWithAI, generateQuestionDescription, generatePerformanceAnalysis, generateCompetencyRecommendations, generateCompetencyFeedback, generateStudentArchetype } from '../utils/geminiService.js';
 
 // Seeded random number generator for deterministic shuffling
 function seededRandom(seed) {
@@ -134,6 +134,152 @@ export const findClosestQuestion = async (currentDifficulty, isCorrect, subjectI
   }
 
   return questions.length > 0 ? questions[0] : null;
+};
+
+// Generate and save student archetype using AI
+const generateAndSaveArchetype = async (assessmentId, studentId, studentGradeName) => {
+  console.log(`[ARCHETYPE-FN] Called with assessmentId=${assessmentId}, studentId=${studentId}, grade=${studentGradeName}`);
+  try {
+    // Get all responses for this assessment
+    console.log(`[ARCHETYPE-FN] Fetching responses for assessment ${assessmentId}`);
+    const responses = await executeQuery(`
+      SELECT 
+        ar.question_order,
+        ar.is_correct,
+        ar.question_difficulty,
+        q.question_text,
+        q.question_type,
+        ar.ai_grading_result
+      FROM assessment_responses ar
+      JOIN questions q ON ar.question_id = q.id
+      WHERE ar.assessment_id = ?
+      ORDER BY ar.question_order
+    `, [assessmentId]);
+    console.log(`[ARCHETYPE-FN] Found ${responses.length} responses`);
+
+    // Get assessment statistics
+    console.log(`[ARCHETYPE-FN] Fetching assessment stats`);
+    const statsResult = await executeQuery(`
+      SELECT 
+        a.rit_score,
+        a.correct_answers,
+        a.total_questions,
+        a.subject_id,
+        a.assessment_mode,
+        s.name as subject_name,
+        u.first_name,
+        u.last_name
+      FROM assessments a
+      JOIN subjects s ON a.subject_id = s.id
+      JOIN users u ON a.student_id = u.id
+      WHERE a.id = ?
+    `, [assessmentId]);
+    console.log(`[ARCHETYPE-FN] Stats result:`, statsResult);
+
+    if (statsResult.length === 0) {
+      console.log(`[ARCHETYPE-FN] No stats found for assessment ${assessmentId}`);
+      return null;
+    }
+
+    const stats = statsResult[0];
+    const totalQuestions = stats.total_questions;
+    const correctAnswers = stats.correct_answers;
+    const incorrectAnswers = totalQuestions - correctAnswers;
+    const accuracy = Math.round((correctAnswers / totalQuestions) * 100);
+
+    // Get previous RIT score for comparison
+    const previousAssessment = await executeQuery(`
+      SELECT rit_score
+      FROM assessments 
+      WHERE student_id = ? 
+      AND subject_id = ? 
+      AND id != ? 
+      AND rit_score IS NOT NULL
+      ORDER BY year DESC, 
+        CASE assessment_period 
+          WHEN 'BOY' THEN 1 
+          WHEN 'EOY' THEN 2 
+        END DESC,
+        date_taken DESC 
+      LIMIT 1
+    `, [studentId, stats.subject_id, assessmentId]);
+
+    const previousRIT = previousAssessment.length > 0 ? previousAssessment[0].rit_score : null;
+
+    // Format responses for AI analysis
+    const formattedResponses = responses.map(response => {
+      let aiGradingResult = null;
+      if (response.ai_grading_result) {
+        try {
+          aiGradingResult = typeof response.ai_grading_result === 'string' 
+            ? JSON.parse(response.ai_grading_result) 
+            : response.ai_grading_result;
+        } catch (e) {
+          console.error('Error parsing AI grading result:', e);
+        }
+      }
+      
+      return {
+        questionNumber: response.question_order,
+        isCorrect: response.is_correct === 1,
+        difficulty: response.question_difficulty,
+        questionType: response.question_type,
+        questionText: response.question_text?.substring(0, 100) || 'N/A',
+        aiGradingResult: aiGradingResult
+      };
+    });
+
+    // Get unique standard focus areas covered by questions in this assessment
+    console.log(`[ARCHETYPE-FN] Fetching standards from questions`);
+    const standardsResult = await executeQuery(`
+      SELECT DISTINCT 
+        q.standard_focus
+      FROM assessment_responses ar
+      JOIN questions q ON ar.question_id = q.id
+      WHERE ar.assessment_id = ?
+        AND q.standard_focus IS NOT NULL
+    `, [assessmentId]);
+    
+    console.log(`[ARCHETYPE-FN] Found ${standardsResult.length} standards`);
+    
+    // Format standards for AI prompt
+    const uniqueStandards = standardsResult.map(s => s.standard_focus).filter(Boolean);
+    
+    const standardsSummary = uniqueStandards.length > 0 
+      ? uniqueStandards.slice(0, 5).join(', ') 
+      : 'General subject skills';
+
+    // Generate archetype using AI
+    const archetypeResult = await generateStudentArchetype({
+      responses: formattedResponses,
+      statistics: {
+        totalQuestions,
+        correctAnswers,
+        incorrectAnswers,
+        accuracy,
+        currentRIT: stats.rit_score,
+        previousRIT
+      },
+      subjectName: stats.subject_name,
+      studentName: `${stats.first_name} ${stats.last_name}`,
+      gradeLevel: studentGradeName,
+      assessmentMode: stats.assessment_mode || 'Adaptive',
+      standardFocus: standardsSummary
+    });
+
+    // Save archetype to database
+    await executeQuery(
+      'UPDATE assessments SET archetype = ?, archetype_description = ? WHERE id = ?',
+      [archetypeResult.archetype, archetypeResult.archetypeDescription, assessmentId]
+    );
+
+    console.log(`Generated archetype for assessment ${assessmentId}: ${archetypeResult.archetype}`);
+    return archetypeResult;
+  } catch (error) {
+    console.error('Error generating archetype:', error);
+    // Don't throw - archetype generation failure shouldn't break assessment completion
+    return null;
+  }
 };
 
 // Start new assessment
@@ -296,9 +442,12 @@ export const submitAnswer = async (req, res) => {
     const { questionId, answerIndex, assessmentId } = req.body;
     const studentId = req.user.id;
 
-    // Get student's grade
+    // Get student's grade with grade name
     const studentInfo = await executeQuery(
-      'SELECT grade_id FROM users WHERE id = ?',
+      `SELECT u.grade_id, g.name as grade_name, g.display_name as grade_display_name 
+       FROM users u 
+       LEFT JOIN grades g ON u.grade_id = g.id 
+       WHERE u.id = ?`,
       [studentId]
     );
 
@@ -310,6 +459,7 @@ export const submitAnswer = async (req, res) => {
     }
 
     const studentGradeId = studentInfo[0].grade_id;
+    const studentGradeName = studentInfo[0].grade_display_name || studentInfo[0].grade_name || 'Unknown';
 
     // Check if assessment exists and get its mode
     const assessments = await executeQuery(
@@ -678,12 +828,14 @@ export const submitAnswer = async (req, res) => {
           throw new Error(`Invalid DOK level: ${dokLevel}. DOK level must be between 1 and 4 for Short Answer and Essay questions.`);
         }
         
-        // Call AI grading service
+        // Call AI grading service with grade level information
         const aiGradingResult = await gradeAnswerWithAI({
           questionText: question.question_text,
           dokLevel: dokLevel,
           description: description,
-          studentResponse: finalAnswerIndex
+          studentResponse: finalAnswerIndex,
+          gradeLevel: studentGradeName,
+          gradeId: studentGradeId
         });
         
         // Set isCorrect based on AI result (1 = correct, 0 = incorrect)
@@ -795,6 +947,13 @@ export const submitAnswer = async (req, res) => {
         [ritScore, correctAnswers, duration, assessmentId]
       );
 
+      // Generate AI archetype for the student
+      try {
+        await generateAndSaveArchetype(assessmentId, studentId, studentGradeName);
+      } catch (archetypeError) {
+        console.error('Failed to generate archetype (non-critical):', archetypeError);
+      }
+
       // Update assignment_students if this is an assignment-based assessment
       const assignmentResult3 = await executeQuery(
         'SELECT assignment_id FROM assessments WHERE id = ?',
@@ -861,6 +1020,15 @@ export const submitAnswer = async (req, res) => {
         [ritScore, correctAnswers, duration, assessmentId]
       );
 
+      // Generate AI archetype for the student
+      console.log(`[ARCHETYPE] Starting archetype generation for assessment ${assessmentId}, student ${studentId}`);
+      try {
+        const archetypeResult = await generateAndSaveArchetype(assessmentId, studentId, studentGradeName);
+        console.log(`[ARCHETYPE] Result:`, archetypeResult);
+      } catch (archetypeError) {
+        console.error('[ARCHETYPE] Failed to generate archetype:', archetypeError);
+      }
+
       // Update assignment_students if this is an assignment-based assessment (both Standard and Adaptive)
       const assignmentResult4 = await executeQuery(
         'SELECT assignment_id FROM assessments WHERE id = ?',
@@ -904,6 +1072,7 @@ export const submitAnswer = async (req, res) => {
     }
 
     // For Standard mode, check if all questions are answered
+    console.log(`[STANDARD-CHECK] Mode: ${assessment.assessment_mode}, Assessment: ${assessmentId}`);
     if (assessment.assessment_mode === 'Standard') {
       // Count total responses for this assessment
       const responseCount = await executeQuery(
@@ -913,8 +1082,11 @@ export const submitAnswer = async (req, res) => {
       
       const totalResponses = responseCount[0].count;
       
+      console.log(`[STANDARD-CHECK] Responses: ${totalResponses}, Required: ${assessment.total_questions}`);
+      
       // Check if all questions are answered
       if (totalResponses >= assessment.total_questions) {
+        console.log(`[STANDARD-CHECK] Assessment ${assessmentId} COMPLETE! Triggering archetype generation...`);
         // Calculate final score and mark as complete
         const startTime = assessment.created_at ? new Date(assessment.created_at).getTime() : Date.now();
         const duration = Math.round((Date.now() - startTime) / 60000);
@@ -938,6 +1110,15 @@ export const submitAnswer = async (req, res) => {
           'UPDATE assessments SET rit_score = ?, correct_answers = ?, duration_minutes = ? WHERE id = ?',
           [ritScore, correctAnswers, duration, assessmentId]
         );
+        
+        // Generate AI archetype for the student
+        console.log(`[ARCHETYPE] Starting archetype generation for assessment ${assessmentId}, student ${studentId}`);
+        try {
+          const archetypeResult = await generateAndSaveArchetype(assessmentId, studentId, studentGradeName);
+          console.log(`[ARCHETYPE] Result:`, archetypeResult);
+        } catch (archetypeError) {
+          console.error('[ARCHETYPE] Failed to generate archetype:', archetypeError);
+        }
         
         // Update assignment_students if this is an assignment-based assessment
         const assignmentResult5 = await executeQuery(
@@ -1013,6 +1194,15 @@ export const submitAnswer = async (req, res) => {
         [ritScore, correctAnswers, duration, assessmentId]
       );
 
+      // Generate AI archetype for the student
+      try {
+        await generateAndSaveArchetype(assessmentId, studentId, studentGradeName);
+        console.log(`[ARCHETYPE] Archetype generation successful for assessment ${assessmentId}, student ${studentId}`);
+      } catch (archetypeError) {
+        console.error('[ARCHETYPE] Failed to generate archetype (non-critical):', archetypeError);
+        console.error(`[ARCHETYPE] Archetype generation failed for assessment ${assessmentId}, student ${studentId}`);
+      }
+
       // Update assignment_students if this is an assignment-based assessment
       const assignmentResult2 = await executeQuery(
         'SELECT assignment_id FROM assessments WHERE id = ?',
@@ -1020,6 +1210,7 @@ export const submitAnswer = async (req, res) => {
       );
       if (assignmentResult2.length > 0 && assignmentResult2[0].assignment_id) {
         const assignmentId = assignmentResult2[0].assignment_id;
+        // ...
         
         // Check if assignment_students record exists
         const existingRecord = await executeQuery(
@@ -1159,7 +1350,9 @@ export const getAssessmentResults = async (req, res) => {
         s.name as subject_name,
         u.first_name,
         u.last_name,
-        u.username
+        u.username,
+        a.archetype,
+        a.archetype_description
       FROM assessments a
       JOIN subjects s ON a.subject_id = s.id
       JOIN users u ON a.student_id = u.id
@@ -1231,7 +1424,9 @@ export const getAssessmentResults = async (req, res) => {
         q.question_type,
         q.question_metadata,
         ar.ai_grading_result,
-        q.id as question_id
+        q.id as question_id,
+        q.feedback_correct,
+        q.feedback_incorrect
       FROM assessment_responses ar
       JOIN questions q ON ar.question_id = q.id
       WHERE ar.assessment_id = ?
@@ -1496,7 +1691,9 @@ export const getAssessmentResults = async (req, res) => {
         formattedSelectedAnswer: formattedSelectedAnswer, // Formatted for display
         correctAnswer: response.correct_option_index, // Keep raw value for reference
         formattedCorrectAnswer: formattedCorrectAnswer, // Formatted for display
-        aiGradingResult: aiGradingResult
+        aiGradingResult: aiGradingResult,
+        feedbackCorrect: response.feedback_correct,
+        feedbackIncorrect: response.feedback_incorrect
       };
     });
 
@@ -1516,7 +1713,9 @@ export const getAssessmentResults = async (req, res) => {
         year: assessment.year,
         dateTaken: assessment.date_taken,
         duration: assessment.duration_minutes,
-        mode: assessment.assessment_mode || 'Adaptive'
+        mode: assessment.assessment_mode || 'Adaptive',
+        archetype: assessment.archetype,
+        archetypeDescription: assessment.archetype_description
       },
       statistics: {
         totalQuestions,
@@ -1591,7 +1790,9 @@ export const getLatestAssessmentDetails = async (req, res) => {
         a.duration_minutes,
         a.year,
         a.assessment_mode,
-        s.name as subject_name
+        s.name as subject_name,
+        a.archetype,
+        a.archetype_description
       FROM assessments a
       JOIN subjects s ON a.subject_id = s.id
       WHERE a.id = ? AND a.student_id = ? AND a.rit_score IS NOT NULL
@@ -1655,7 +1856,9 @@ export const getLatestAssessmentDetails = async (req, res) => {
         q.question_type,
         q.question_metadata,
         ar.ai_grading_result,
-        q.id as question_id
+        q.id as question_id,
+        q.feedback_correct,
+        q.feedback_incorrect
       FROM assessment_responses ar
       JOIN questions q ON ar.question_id = q.id
       WHERE ar.assessment_id = ?
@@ -1915,7 +2118,9 @@ export const getLatestAssessmentDetails = async (req, res) => {
         formattedSelectedAnswer: formattedSelectedAnswer,
         correctAnswer: response.correct_option_index,
         formattedCorrectAnswer: formattedCorrectAnswer,
-        aiGradingResult: aiGradingResult
+        aiGradingResult: aiGradingResult,
+        feedbackCorrect: response.feedback_correct,
+        feedbackIncorrect: response.feedback_incorrect
       };
     });
 
@@ -1935,7 +2140,9 @@ export const getLatestAssessmentDetails = async (req, res) => {
         year: assessment.year,
         dateTaken: assessment.date_taken,
         duration: assessment.duration_minutes,
-        mode: assessment.assessment_mode || 'Adaptive'
+        mode: assessment.assessment_mode || 'Adaptive',
+        archetype: assessment.archetype,
+        archetypeDescription: assessment.archetype_description
       },
       statistics: {
         totalQuestions,
@@ -2622,7 +2829,9 @@ export const generatePerformanceAnalysisEndpoint = async (req, res) => {
         difficulty: response.question_difficulty,
         questionType: response.question_type,
         questionText: response.question_text,
-        aiGradingResult: aiGradingResult
+        aiGradingResult: aiGradingResult,
+        feedbackCorrect: response.feedback_correct,
+        feedbackIncorrect: response.feedback_incorrect
       };
     });
 

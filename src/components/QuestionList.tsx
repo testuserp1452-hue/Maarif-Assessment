@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Question, Grade } from '../types';
 import { adminAPI, gradesAPI } from '../services/api';
-import { Edit, Trash2, AlertTriangle, Filter, ChevronLeft, ChevronRight, List, CheckCircle2, Type, FileText, ArrowLeftRight, Droplets, Search, X } from 'lucide-react';
+import { Edit, Trash2, AlertTriangle, Filter, ChevronLeft, ChevronRight, List, CheckCircle2, Type, FileText, ArrowLeftRight, Droplets, Search, X, CheckCircle, XCircle, Clock, Tag, BookOpen } from 'lucide-react';
 
 interface QuestionListProps {
   questions: Question[];
@@ -30,21 +30,29 @@ const QuestionList: React.FC<QuestionListProps> = ({
 }) => {
   const [deleteConfirm, setDeleteConfirm] = useState<number | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [approvingQuestionId, setApprovingQuestionId] = useState<number | null>(null);
+  const [rejectingQuestionId, setRejectingQuestionId] = useState<number | null>(null);
   const [grades, setGrades] = useState<Grade[]>([]);
   const [allQuestions, setAllQuestions] = useState<Question[]>([]); // Store all questions when filters are active
   const [loadingAllQuestions, setLoadingAllQuestions] = useState(false);
   const [clientSidePage, setClientSidePage] = useState(1);
   const questionsPerPage = 20;
   const searchInputRef = useRef<HTMLInputElement>(null);
+
   
   // Filter states - using arrays for multi-select
   const [searchTerm, setSearchTerm] = useState('');
   const [filterQuestionType, setFilterQuestionType] = useState<string[]>([]);
   const [filterDokLevel, setFilterDokLevel] = useState<number | 'all'>('all');
   const [filterDifficulty, setFilterDifficulty] = useState<string | 'all'>('all'); // 'all' or difficulty range like '100-150'
-  
+  const [filterStatus, setFilterStatus] = useState<string>(''); // '' = default (exclude Rejected), 'all' = show all, 'Draft'/'Operational' = filter by status
+  const [filterStandard, setFilterStandard] = useState<string>(''); // Standard code filter
+  const [filterStandardFocus, setFilterStandardFocus] = useState<string>(''); // Standard focus filter
+  const [filterExpectedTimeMin, setFilterExpectedTimeMin] = useState<string>(''); // Min expected time (seconds)
+  const [filterExpectedTimeMax, setFilterExpectedTimeMax] = useState<string>(''); // Max expected time (seconds)
+  const [filterTimeSource, setFilterTimeSource] = useState<string | 'all'>('all'); // 'all', 'author', 'AI', 'empirical'
   // Check if filters are active
-  const hasActiveFilters = searchTerm || filterQuestionType.length > 0 || filterDokLevel !== 'all' || filterDifficulty !== 'all';
+  const hasActiveFilters = searchTerm || filterQuestionType.length > 0 || filterDokLevel !== 'all' || filterDifficulty !== 'all' || filterStatus !== '' || filterStandard !== '' || filterStandardFocus !== '' || filterExpectedTimeMin !== '' || filterExpectedTimeMax !== '' || filterTimeSource !== 'all';
 
   const handleDelete = async (questionId: number) => {
     setDeleting(true);
@@ -56,6 +64,186 @@ const QuestionList: React.FC<QuestionListProps> = ({
       console.error('Failed to delete question:', error);
     } finally {
       setDeleting(false);
+    }
+  };
+
+  const handleApproveDraft = async (question: Question) => {
+    if (!question.id) return;
+    
+    setApprovingQuestionId(question.id);
+    try {
+      // Update status to Operational - include all fields to preserve question data
+      const updateData: any = {
+        subjectId: question.subjectId,
+        gradeId: question.gradeId,
+        questionText: question.questionText,
+        questionType: question.questionType,
+        options: question.options,
+        questionMetadata: question.questionMetadata,
+        difficultyLevel: question.difficultyLevel,
+        dokLevel: question.dokLevel,
+        competencies: question.competencies?.map(c => ({ id: c.id })),
+        status: 'Operational' as const
+      };
+      
+      // Handle correctOptionIndex and correctAnswer based on question type
+      if (question.questionType === 'MultipleSelect') {
+        // For MultipleSelect: correctAnswer should be JSON string, correctOptionIndex should be first index
+        if (question.correctAnswer) {
+          let correctIndices: number[];
+          try {
+            // Parse correctAnswer if it's a string
+            if (typeof question.correctAnswer === 'string') {
+              correctIndices = JSON.parse(question.correctAnswer);
+            } else if (Array.isArray(question.correctAnswer)) {
+              correctIndices = question.correctAnswer;
+            } else {
+              // Fallback: use correctOptionIndex if it's a valid number
+              correctIndices = [typeof question.correctOptionIndex === 'number' ? question.correctOptionIndex : 0];
+            }
+            
+            // Ensure it's an array
+            if (!Array.isArray(correctIndices) || correctIndices.length === 0) {
+              correctIndices = [0];
+            }
+            
+            updateData.correctAnswer = JSON.stringify(correctIndices);
+            updateData.correctOptionIndex = correctIndices[0] || 0;
+          } catch (e) {
+            // If parsing fails, use correctOptionIndex as fallback
+            const fallbackIndex = typeof question.correctOptionIndex === 'number' && question.correctOptionIndex >= 0 
+              ? question.correctOptionIndex 
+              : 0;
+            updateData.correctAnswer = JSON.stringify([fallbackIndex]);
+            updateData.correctOptionIndex = fallbackIndex;
+          }
+        } else {
+          // No correctAnswer, use correctOptionIndex as fallback
+          const fallbackIndex = typeof question.correctOptionIndex === 'number' && question.correctOptionIndex >= 0 
+            ? question.correctOptionIndex 
+            : 0;
+          updateData.correctAnswer = JSON.stringify([fallbackIndex]);
+          updateData.correctOptionIndex = fallbackIndex;
+        }
+      } else {
+        // For other question types, use correctOptionIndex and correctAnswer as-is
+        updateData.correctOptionIndex = question.correctOptionIndex;
+        if (question.correctAnswer !== undefined) {
+          updateData.correctAnswer = question.correctAnswer;
+        }
+      }
+      
+      // Include optional fields if they exist
+      if (question.standard !== undefined) updateData.standard = question.standard;
+      if (question.standardFocus !== undefined) updateData.standardFocus = question.standardFocus;
+      if (question.contentFocus !== undefined) updateData.contentFocus = question.contentFocus;
+      if (question.feedbackCorrect !== undefined) updateData.feedbackCorrect = question.feedbackCorrect;
+      if (question.feedbackIncorrect !== undefined) updateData.feedbackIncorrect = question.feedbackIncorrect;
+      if (question.expectedTimeSec !== undefined) updateData.expectedTimeSec = question.expectedTimeSec;
+      if (question.maxTimeSec !== undefined) updateData.maxTimeSec = question.maxTimeSec;
+      if (question.timeSource !== undefined) updateData.timeSource = question.timeSource;
+      
+      await adminAPI.updateQuestion(question.id, updateData);
+      
+      // Refresh the list
+      onDelete(); // This will trigger a refresh
+    } catch (error: any) {
+      console.error('Failed to approve question:', error);
+      alert(error.response?.data?.error || error.message || 'Failed to approve question');
+    } finally {
+      setApprovingQuestionId(null);
+    }
+  };
+
+  const handleRejectDraft = async (question: Question) => {
+    if (!question.id) return;
+    
+    if (!confirm(`Are you sure you want to reject this Draft question? It will be marked as Rejected and hidden from the list.`)) {
+      return;
+    }
+    
+    setRejectingQuestionId(question.id);
+    try {
+      // Update status to Rejected - include all fields to preserve question data
+      const updateData: any = {
+        subjectId: question.subjectId,
+        gradeId: question.gradeId,
+        questionText: question.questionText,
+        questionType: question.questionType,
+        options: question.options,
+        questionMetadata: question.questionMetadata,
+        difficultyLevel: question.difficultyLevel,
+        dokLevel: question.dokLevel,
+        competencies: question.competencies?.map(c => ({ id: c.id })),
+        status: 'Rejected' as const
+      };
+      
+      // Handle correctOptionIndex and correctAnswer based on question type
+      if (question.questionType === 'MultipleSelect') {
+        // For MultipleSelect: correctAnswer should be JSON string, correctOptionIndex should be first index
+        if (question.correctAnswer) {
+          let correctIndices: number[];
+          try {
+            // Parse correctAnswer if it's a string
+            if (typeof question.correctAnswer === 'string') {
+              correctIndices = JSON.parse(question.correctAnswer);
+            } else if (Array.isArray(question.correctAnswer)) {
+              correctIndices = question.correctAnswer;
+            } else {
+              // Fallback: use correctOptionIndex if it's a valid number
+              correctIndices = [typeof question.correctOptionIndex === 'number' ? question.correctOptionIndex : 0];
+            }
+            
+            // Ensure it's an array
+            if (!Array.isArray(correctIndices) || correctIndices.length === 0) {
+              correctIndices = [0];
+            }
+            
+            updateData.correctAnswer = JSON.stringify(correctIndices);
+            updateData.correctOptionIndex = correctIndices[0] || 0;
+          } catch (e) {
+            // If parsing fails, use correctOptionIndex as fallback
+            const fallbackIndex = typeof question.correctOptionIndex === 'number' && question.correctOptionIndex >= 0 
+              ? question.correctOptionIndex 
+              : 0;
+            updateData.correctAnswer = JSON.stringify([fallbackIndex]);
+            updateData.correctOptionIndex = fallbackIndex;
+          }
+        } else {
+          // No correctAnswer, use correctOptionIndex as fallback
+          const fallbackIndex = typeof question.correctOptionIndex === 'number' && question.correctOptionIndex >= 0 
+            ? question.correctOptionIndex 
+            : 0;
+          updateData.correctAnswer = JSON.stringify([fallbackIndex]);
+          updateData.correctOptionIndex = fallbackIndex;
+        }
+      } else {
+        // For other question types, use correctOptionIndex and correctAnswer as-is
+        updateData.correctOptionIndex = question.correctOptionIndex;
+        if (question.correctAnswer !== undefined) {
+          updateData.correctAnswer = question.correctAnswer;
+        }
+      }
+      
+      // Include optional fields if they exist
+      if (question.standard !== undefined) updateData.standard = question.standard;
+      if (question.standardFocus !== undefined) updateData.standardFocus = question.standardFocus;
+      if (question.contentFocus !== undefined) updateData.contentFocus = question.contentFocus;
+      if (question.feedbackCorrect !== undefined) updateData.feedbackCorrect = question.feedbackCorrect;
+      if (question.feedbackIncorrect !== undefined) updateData.feedbackIncorrect = question.feedbackIncorrect;
+      if (question.expectedTimeSec !== undefined) updateData.expectedTimeSec = question.expectedTimeSec;
+      if (question.maxTimeSec !== undefined) updateData.maxTimeSec = question.maxTimeSec;
+      if (question.timeSource !== undefined) updateData.timeSource = question.timeSource;
+      
+      await adminAPI.updateQuestion(question.id, updateData);
+      
+      // Refresh the list
+      onDelete(); // This will trigger a refresh
+    } catch (error: any) {
+      console.error('Failed to reject question:', error);
+      alert(error.response?.data?.error || error.message || 'Failed to reject question');
+    } finally {
+      setRejectingQuestionId(null);
     }
   };
 
@@ -98,8 +286,12 @@ const QuestionList: React.FC<QuestionListProps> = ({
     if (!subjectId) return;
     try {
       setLoadingAllQuestions(true);
-      // Fetch all questions with a large limit
-      const response = await adminAPI.getQuestions(subjectId, 1, 10000, selectedGrade);
+      // Fetch all questions with a large limit, including status filter
+      // When filterStatus is empty (""), pass undefined to get default (Operational only, excluding Draft and Rejected)
+      // When filterStatus is "all", pass "all" to get all statuses
+      // When filterStatus is "Draft", pass "Draft" to get only Draft questions
+      const statusParam = filterStatus === '' ? undefined : filterStatus;
+      const response = await adminAPI.getQuestions(subjectId, 1, 10000, selectedGrade, statusParam);
       setAllQuestions(response.questions || []);
     } catch (err) {
       console.error('Failed to fetch all questions:', err);
@@ -136,7 +328,7 @@ const QuestionList: React.FC<QuestionListProps> = ({
       setAllQuestions([]);
       setClientSidePage(1);
     }
-  }, [hasActiveFilters, subjectId, selectedGrade, searchTerm, filterQuestionType, filterDokLevel, filterDifficulty]);
+  }, [hasActiveFilters, subjectId, selectedGrade, searchTerm, filterQuestionType, filterDokLevel, filterDifficulty, filterStatus, filterStandard, filterStandardFocus, filterExpectedTimeMin, filterExpectedTimeMax, filterTimeSource]);
 
   // Filter questions based on selected filters
   // Use allQuestions when filters are active, otherwise use questions (current page)
@@ -152,6 +344,8 @@ const QuestionList: React.FC<QuestionListProps> = ({
       // Basic text fields
       const questionTextMatch = question.questionText?.toLowerCase().includes(searchLower) || false;
       const standardMatch = question.standard?.toLowerCase().includes(searchLower) || false;
+      // Handle null/undefined standardFocus properly
+      const standardFocusMatch = question.standardFocus ? question.standardFocus.toLowerCase().includes(searchLower) : false;
       const contentFocusMatch = question.contentFocus?.toLowerCase().includes(searchLower) || false;
       const optionsMatch = question.options?.some(opt => opt.toLowerCase().includes(searchLower)) || false;
       
@@ -189,7 +383,8 @@ const QuestionList: React.FC<QuestionListProps> = ({
       ) || false;
       
       // Check if any field matches
-      if (!questionTextMatch && !standardMatch && !contentFocusMatch && !optionsMatch && 
+      // Note: standardFocusMatch can be false if standardFocus is null, but we still want to search other fields
+      if (!questionTextMatch && !standardMatch && !standardFocusMatch && !contentFocusMatch && !optionsMatch && 
           !difficultyMatch && !gradeNameMatch && !gradeNumberMatch && !gradeOnlyNumberMatch && 
           !questionTypeMatch && !dokLevelMatch && !competenciesMatch) {
         return false;
@@ -235,6 +430,58 @@ const QuestionList: React.FC<QuestionListProps> = ({
       }
       
       if (!matchesRange) {
+        return false;
+      }
+    }
+
+    // Status Filter - server-side filtering handles most of this, but apply client-side for consistency
+    // When filterStatus is set, server already filtered, but we double-check here
+    if (filterStatus && filterStatus !== 'all') {
+      const questionStatus = question.status || 'Operational';
+      if (questionStatus !== filterStatus) {
+        return false;
+      }
+    } else if (!filterStatus) {
+      // Default: only show Operational (exclude Draft and Rejected)
+      const questionStatus = question.status || 'Operational';
+      if (questionStatus !== 'Operational') {
+        return false;
+      }
+    }
+
+    // Standard Filter
+    if (filterStandard) {
+      const questionStandard = question.standard || '';
+      if (!questionStandard.toLowerCase().includes(filterStandard.toLowerCase())) {
+        return false;
+      }
+    }
+
+    // Standard Focus Filter
+    if (filterStandardFocus) {
+      const questionStandardFocus = question.standardFocus || '';
+      if (!questionStandardFocus.toLowerCase().includes(filterStandardFocus.toLowerCase())) {
+        return false;
+      }
+    }
+
+    // Expected Time Range Filter
+    if (filterExpectedTimeMin || filterExpectedTimeMax) {
+      const expectedTime = question.expectedTimeSec ?? 30;
+      const minTime = filterExpectedTimeMin ? Number(filterExpectedTimeMin) : 0;
+      const maxTime = filterExpectedTimeMax ? Number(filterExpectedTimeMax) : Infinity;
+      if (expectedTime < minTime || expectedTime > maxTime) {
+        return false;
+      }
+    }
+
+    // Time Source Filter
+    if (filterTimeSource !== 'all') {
+      const questionTimeSource = question.timeSource || null;
+      if (filterTimeSource === 'none' && questionTimeSource !== null) {
+        return false;
+      }
+      if (filterTimeSource !== 'none' && questionTimeSource !== filterTimeSource) {
         return false;
       }
     }
@@ -331,7 +578,7 @@ const QuestionList: React.FC<QuestionListProps> = ({
                   return;
                 }
               }}
-              placeholder="Search by difficulty (220), grade (Grade 1), type (Short Answer), DOK (DOK 2), tags, or question text..."
+              placeholder="Search by question text, standard, standard focus, content focus, difficulty, grade, type, DOK, or tags..."
               className="w-full pl-10 pr-10 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
               autoFocus={false}
             />
@@ -399,8 +646,8 @@ const QuestionList: React.FC<QuestionListProps> = ({
               </div>
             </div>
 
-            {/* DOK Level and Difficulty Level Filters - Side by side */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            {/* DOK Level, Difficulty Level, and Status Filters - Grid */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
               {/* DOK Level Filter */}
               <div>
                 <label className="block text-xs font-medium text-gray-700 mb-2">
@@ -437,11 +684,112 @@ const QuestionList: React.FC<QuestionListProps> = ({
                   <option value="301-350">301-350</option>
                 </select>
               </div>
+
+              {/* Status Filter */}
+              <div>
+                <label className="block text-xs font-medium text-gray-700 mb-2">
+                  Status
+                </label>
+                <select
+                  value={filterStatus}
+                  onChange={(e) => setFilterStatus(e.target.value)}
+                  className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                >
+                  <option value="">Operational Only (Default)</option>
+                  <option value="Draft">Draft</option>
+                  <option value="all">All Statuses</option>
+                </select>
+              </div>
+            </div>
+
+            {/* Advanced Filters - Standard, Standard Focus, Time, Competencies */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-4 border-t border-gray-200">
+              {/* Standard Filter */}
+              <div>
+                <label className="block text-xs font-medium text-gray-700 mb-2">
+                  <div className="flex items-center space-x-1">
+                    <BookOpen className="h-3 w-3" />
+                    <span>Standard Code</span>
+                  </div>
+                </label>
+                <input
+                  type="text"
+                  value={filterStandard}
+                  onChange={(e) => setFilterStandard(e.target.value)}
+                  placeholder="e.g., CCSS.ELA-LITERACY.RL.4.1"
+                  className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                />
+              </div>
+
+              {/* Standard Focus Filter */}
+              <div>
+                <label className="block text-xs font-medium text-gray-700 mb-2">
+                  <div className="flex items-center space-x-1">
+                    <Tag className="h-3 w-3" />
+                    <span>Standard Focus</span>
+                  </div>
+                </label>
+                <input
+                  type="text"
+                  value={filterStandardFocus}
+                  onChange={(e) => setFilterStandardFocus(e.target.value)}
+                  placeholder="e.g., evidence, inference, modeling"
+                  className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                />
+              </div>
+
+              {/* Expected Time Range */}
+              <div>
+                <label className="block text-xs font-medium text-gray-700 mb-2">
+                  <div className="flex items-center space-x-1">
+                    <Clock className="h-3 w-3" />
+                    <span>Expected Time (seconds)</span>
+                  </div>
+                </label>
+                <div className="flex items-center space-x-2">
+                  <input
+                    type="number"
+                    min="1"
+                    value={filterExpectedTimeMin}
+                    onChange={(e) => setFilterExpectedTimeMin(e.target.value)}
+                    placeholder="Min"
+                    className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                  />
+                  <span className="text-gray-500">-</span>
+                  <input
+                    type="number"
+                    min="1"
+                    value={filterExpectedTimeMax}
+                    onChange={(e) => setFilterExpectedTimeMax(e.target.value)}
+                    placeholder="Max"
+                    className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                  />
+                </div>
+              </div>
+
+              {/* Time Source Filter */}
+              <div>
+                <label className="block text-xs font-medium text-gray-700 mb-2">
+                  Time Source
+                </label>
+                <select
+                  value={filterTimeSource}
+                  onChange={(e) => setFilterTimeSource(e.target.value)}
+                  className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                >
+                  <option value="all">All Sources</option>
+                  <option value="author">Author</option>
+                  <option value="AI">AI</option>
+                  <option value="empirical">Empirical</option>
+                  <option value="none">Not Set</option>
+                </select>
+              </div>
+
             </div>
           </div>
 
           {/* Clear Filters Button */}
-          {(searchTerm || filterQuestionType.length > 0 || filterDokLevel !== 'all' || filterDifficulty !== 'all') && (
+          {(searchTerm || filterQuestionType.length > 0 || filterDokLevel !== 'all' || filterDifficulty !== 'all' || filterStatus !== '') && (
             <div className="pt-2 border-t border-gray-200">
               <button
                 type="button"
@@ -450,6 +798,12 @@ const QuestionList: React.FC<QuestionListProps> = ({
                   setFilterQuestionType([]);
                   setFilterDokLevel('all');
                   setFilterDifficulty('all');
+                  setFilterStatus('');
+                  setFilterStandard('');
+                  setFilterStandardFocus('');
+                  setFilterExpectedTimeMin('');
+                  setFilterExpectedTimeMax('');
+                  setFilterTimeSource('all');
                 }}
                 className="text-xs text-blue-600 hover:text-blue-700 font-medium"
               >
@@ -531,6 +885,21 @@ const QuestionList: React.FC<QuestionListProps> = ({
                     {(question.questionType === 'ShortAnswer' || question.questionType === 'Essay') && question.dokLevel && (
                       <span className="px-3 py-1 rounded-full text-xs font-medium bg-indigo-100 text-indigo-800">
                         DOK {question.dokLevel}
+                      </span>
+                    )}
+                    {/* Show Expected Time */}
+                    <span className="px-3 py-1 rounded-full text-xs font-medium bg-slate-100 text-slate-700" title="Expected time to answer">
+                      {question.expectedTimeSec ?? 30}s
+                    </span>
+                    {/* Show Status Badge for Draft questions */}
+                    {question.status === 'Draft' && (
+                      <span className="px-3 py-1 rounded-full text-xs font-medium bg-yellow-100 text-yellow-800" title="Draft question - pending approval">
+                        Draft
+                      </span>
+                    )}
+                    {question.status === 'Operational' && (
+                      <span className="px-3 py-1 rounded-full text-xs font-medium bg-green-100 text-green-800" title="Operational question">
+                        Operational
                       </span>
                     )}
                   </div>
@@ -719,20 +1088,60 @@ const QuestionList: React.FC<QuestionListProps> = ({
                   )}
                 </div>
                 <div className="flex space-x-2 ml-4">
-                  <button
-                    onClick={async () => await onEdit(question)}
-                    className="p-2 text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
-                    title="Edit question"
-                  >
-                    <Edit className="h-4 w-4" />
-                  </button>
-                  <button
-                    onClick={() => setDeleteConfirm(question.id)}
-                    className="p-2 text-red-600 hover:bg-red-50 rounded-lg transition-colors"
-                    title="Delete question"
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
+                  {/* For Draft questions: Show Edit, Approve, and Deny buttons */}
+                  {question.status === 'Draft' ? (
+                    <>
+                      <button
+                        onClick={async () => await onEdit(question)}
+                        className="p-2 text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
+                        title="Edit question"
+                      >
+                        <Edit className="h-4 w-4" />
+                      </button>
+                      <button
+                        onClick={() => handleApproveDraft(question)}
+                        disabled={approvingQuestionId === question.id}
+                        className="p-2 text-green-600 hover:bg-green-50 rounded-lg transition-colors disabled:opacity-50"
+                        title="Approve question (change to Operational)"
+                      >
+                        {approvingQuestionId === question.id ? (
+                          <div className="animate-spin rounded-full h-4 w-4 border-2 border-green-600 border-t-transparent"></div>
+                        ) : (
+                          <CheckCircle className="h-4 w-4" />
+                        )}
+                      </button>
+                      <button
+                        onClick={() => handleRejectDraft(question)}
+                        disabled={rejectingQuestionId === question.id}
+                        className="p-2 text-red-600 hover:bg-red-50 rounded-lg transition-colors disabled:opacity-50"
+                        title="Reject question (mark as Rejected)"
+                      >
+                        {rejectingQuestionId === question.id ? (
+                          <div className="animate-spin rounded-full h-4 w-4 border-2 border-red-600 border-t-transparent"></div>
+                        ) : (
+                          <XCircle className="h-4 w-4" />
+                        )}
+                      </button>
+                    </>
+                  ) : (
+                    /* For Operational questions: Show Edit and Delete buttons */
+                    <>
+                      <button
+                        onClick={async () => await onEdit(question)}
+                        className="p-2 text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
+                        title="Edit question"
+                      >
+                        <Edit className="h-4 w-4" />
+                      </button>
+                      <button
+                        onClick={() => setDeleteConfirm(question.id)}
+                        className="p-2 text-red-600 hover:bg-red-50 rounded-lg transition-colors"
+                        title="Delete question"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
                 </div>

@@ -680,7 +680,7 @@ const StudentDashboard: React.FC = () => {
                                 ? 'bg-green-100 text-green-700'
                                 : 'bg-purple-100 text-purple-700'
                             }`}>
-                              {assignment.mode || 'Standard'}
+                              {assignment.name.includes('Standard') ? 'Standard' : 'Adaptive'}
                             </span>
                           </div>
                           <p className="text-sm text-gray-700 mb-1">{assignment.subjectName || `Subject ID: ${assignment.subjectId}`}</p>
@@ -750,7 +750,7 @@ const StudentDashboard: React.FC = () => {
                           <div className="flex items-center gap-2 mb-1 flex-wrap">
                             <h3 className="text-base font-bold text-gray-900">{assignment.name}</h3>
                             <span className="inline-flex items-center px-2 py-0.5 text-xs font-semibold rounded-md bg-blue-100 text-blue-700">
-                              {assignment.mode || 'Standard'}
+                              {assignment.name.includes('Standard') ? 'Standard' : 'Adaptive'}
                             </span>
                           </div>
                           <p className="text-sm text-gray-700 mb-1">{assignment.subjectName || `Subject ID: ${assignment.subjectId}`}</p>

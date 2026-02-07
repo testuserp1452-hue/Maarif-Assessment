@@ -12,9 +12,11 @@ import { GoogleGenerativeAI } from '@google/generative-ai';
  * @param {number} params.dokLevel - Depth of Knowledge level (1-4)
  * @param {string} params.description - Question description/instructions
  * @param {string} params.studentResponse - Student's answer text
+ * @param {string} params.gradeLevel - Student's grade level (e.g., "Grade 1", "Grade 5")
+ * @param {number} params.gradeId - Student's grade ID
  * @returns {Promise<{correct: number, reason: string}>} - Grading result (correct: 1 or 0, reason: explanation)
  */
-export async function gradeAnswerWithAI({ questionText, dokLevel, description, studentResponse }) {
+export async function gradeAnswerWithAI({ questionText, dokLevel, description, studentResponse, gradeLevel = 'Unknown', gradeId = null }) {
   const apiKey = process.env.GEMINI_API_KEY;
   
   if (!apiKey) {
@@ -28,12 +30,14 @@ export async function gradeAnswerWithAI({ questionText, dokLevel, description, s
   try {
     const genAI = new GoogleGenerativeAI(apiKey);
     
-    // Create a comprehensive prompt that considers DOK level
+    // Create a comprehensive prompt that considers DOK level and grade level
     const prompt = createGradingPrompt({
       questionText,
       dokLevel,
       description,
-      studentResponse
+      studentResponse,
+      gradeLevel,
+      gradeId
     });
 
     // Try gemini-2.5-flash-lite first (recommended by user), then fallback to other models
@@ -216,9 +220,9 @@ Now provide your 2-line description:`;
 
 /**
  * Create a grading prompt for Gemini AI
- * The prompt emphasizes DOK level requirements
+ * The prompt emphasizes DOK level requirements and grade-appropriate expectations
  */
-function createGradingPrompt({ questionText, dokLevel, description, studentResponse }) {
+function createGradingPrompt({ questionText, dokLevel, description, studentResponse, gradeLevel = 'Unknown', gradeId = null }) {
   const dokLevelDescriptions = {
     1: 'Recall and Reproduction - Basic recall of facts, terms, or simple procedures. Simple one-step processes.',
     2: 'Skills and Concepts - Application of information, conceptual understanding, use of multiple steps.',
@@ -227,10 +231,19 @@ function createGradingPrompt({ questionText, dokLevel, description, studentRespo
   };
 
   const dokDescription = dokLevelDescriptions[dokLevel] || 'Unknown DOK level';
+  
+  // Determine grade level expectations
+  const gradeNum = gradeId || (gradeLevel.match(/\d+/) ? parseInt(gradeLevel.match(/\d+/)[0]) : null);
+  const isEarlyElementary = gradeNum && gradeNum <= 3;
+  const isElementary = gradeNum && gradeNum <= 5;
+  const isMiddleSchool = gradeNum && gradeNum >= 6 && gradeNum <= 8;
+  const isHighSchool = gradeNum && gradeNum >= 9;
 
-  return `You are an expert educational assessor. Your task is to evaluate a student's answer based on the Depth of Knowledge (DOK) level required.
+  return `You are an expert educational assessor evaluating a student's answer. Your task is to be FAIR, ENCOURAGING, and GRADE-APPROPRIATE.
 
 **Question:** ${questionText}
+
+**Student's Grade Level:** ${gradeLevel}${gradeNum ? ` (Grade ${gradeNum})` : ''}
 
 **DOK Level:** ${dokLevel} - ${dokDescription}
 
@@ -238,36 +251,67 @@ function createGradingPrompt({ questionText, dokLevel, description, studentRespo
 
 **Student's Response:** ${studentResponse}
 
-**Evaluation Criteria:**
-- DOK Level ${dokLevel} requires: ${dokDescription}
-- The answer must demonstrate the appropriate depth of knowledge for this DOK level
-- A correct answer at DOK Level ${dokLevel} should show understanding appropriate to this level
+**CRITICAL GRADING GUIDELINES:**
 
-**Important:** The same question can have different acceptable answers depending on the DOK level:
-- At DOK Level 1: Simple, direct answers are acceptable (e.g., "4" for "What is 2+2?")
-- At DOK Level 4: The same question requires detailed explanation, analysis, or application (e.g., explaining the mathematical concept, showing work, or applying it to real-world scenarios)
+1. **Grade-Appropriate Expectations:**
+${isEarlyElementary ? `   - This is an EARLY ELEMENTARY student (Grade ${gradeNum}). Expect simple, age-appropriate responses.
+   - For Grade ${gradeNum}, DOK Level ${dokLevel} expectations should be ADJUSTED DOWNWARD.
+   - A simple, direct answer that addresses the question is often sufficient, even for DOK Level ${dokLevel}.
+   - Do NOT expect complex reasoning, detailed explanations, or sophisticated language from Grade ${gradeNum} students.` : ''}
+${isElementary && !isEarlyElementary ? `   - This is an ELEMENTARY student (Grade ${gradeNum}). Expect age-appropriate responses.
+   - For Grade ${gradeNum}, DOK Level ${dokLevel} expectations should be MODERATELY ADJUSTED.
+   - Simple explanations and basic reasoning are acceptable, even for higher DOK levels.` : ''}
+${isMiddleSchool ? `   - This is a MIDDLE SCHOOL student (Grade ${gradeNum}). Expect developing reasoning skills.
+   - DOK Level ${dokLevel} expectations apply, but be understanding of developing skills.` : ''}
+${isHighSchool ? `   - This is a HIGH SCHOOL student (Grade ${gradeNum}). Full DOK Level ${dokLevel} expectations apply.` : ''}
+
+2. **Lenient Grading Standard (50% Rule):**
+   - Mark the answer as CORRECT (correct: 1) if it demonstrates AT LEAST 50% understanding or addresses the question meaningfully.
+   - Even partial understanding or partially correct answers should be marked as CORRECT.
+   - Only mark as INCORRECT (correct: 0) if the answer is completely wrong, off-topic, or shows no understanding.
+
+3. **DOK Level Expectations Adjusted for Grade:**
+   - DOK Level 1: Simple recall is sufficient. For Grade ${gradeNum || 'any'}, a basic fact or simple answer is acceptable.
+   - DOK Level 2: Basic application or simple explanation. For Grade ${gradeNum || 'any'}, a simple reason or basic connection is acceptable.
+   - DOK Level 3: Strategic thinking. For Grade ${gradeNum || 'any'}, expect basic reasoning, not complex analysis.
+   - DOK Level 4: Extended thinking. For Grade ${gradeNum || 'any'}, expect some evidence or reasoning, not research-level depth.
+
+4. **Feedback Guidelines:**
+   - NEVER use phrases like "try again", "retry", "attempt again", or "you can change your answer".
+   - Students CANNOT edit their answers after submission.
+   - Provide CONSTRUCTIVE feedback that acknowledges what they got right.
+   - If marking as correct, provide ENCOURAGING feedback.
+   - If marking as incorrect, provide HELPFUL feedback explaining what was missing, NOT instructions to try again.
 
 **Your Task:**
-Evaluate whether the student's response meets the requirements for DOK Level ${dokLevel}.
+Evaluate the student's response with GRADE-APPROPRIATE expectations. Be LENIENT - if the answer shows 50% or more understanding, mark it as CORRECT.
 
 **Response Format:**
 You MUST respond with ONLY a valid JSON object in this exact format:
 {
   "correct": 1,
-  "reason": "Brief explanation (1-2 lines)"
+  "reason": "Brief, encouraging explanation (1-2 lines). Do NOT say 'try again' or 'retry'."
 }
 
 Where:
-- "correct" is either 1 (acceptable/correct) or 0 (unacceptable/incorrect)
-- "reason" is a brief 1-2 line explanation of why the answer is acceptable or unacceptable based on the DOK level requirements
+- "correct" is either 1 (acceptable/correct - use if 50%+ understanding) or 0 (only if completely wrong/off-topic)
+- "reason" is a brief 1-2 line explanation that is ENCOURAGING and CONSTRUCTIVE. Never use "try again" language.
 
-**Example Response:**
+**Example Responses:**
+
+For a CORRECT answer (Grade 1, DOK 2):
 {
-  "correct": 0,
-  "reason": "The answer provides only a basic fact without the detailed analysis required for DOK Level 4. It lacks the strategic thinking and complex reasoning expected at this level."
+  "correct": 1,
+  "reason": "Great job! You identified your favorite color and gave a reason. Your answer shows good thinking for Grade 1."
 }
 
-Now evaluate the student's response and provide your JSON response:`;
+For an INCORRECT answer (only if completely wrong):
+{
+  "correct": 0,
+  "reason": "Your answer doesn't match the question. Remember to read the question carefully and answer what is being asked."
+}
+
+Now evaluate the student's response with GRADE-APPROPRIATE, LENIENT standards and provide your JSON response:`;
 }
 
 /**
@@ -746,7 +790,19 @@ You MUST respond with ONLY a valid JSON object. No markdown, no code blocks, jus
  * @returns {Promise<string>} - Personalized feedback text
  */
 export async function generateCompetencyFeedback({ competency, studentName, subjectName }) {
+  const apiKey = process.env.GEMINI_API_KEY;
+  
+  if (!apiKey) {
+    throw new Error('GEMINI_API_KEY is not configured in environment variables');
+  }
+
+  if (!apiKey.trim()) {
+    throw new Error('GEMINI_API_KEY is empty. Please add your Gemini API key to the .env file');
+  }
+
   try {
+    const genAI = new GoogleGenerativeAI(apiKey);
+    
     const accuracy = competency.questionsAttempted > 0 
       ? Math.round((competency.questionsCorrect / competency.questionsAttempted) * 100) 
       : 0;
@@ -841,6 +897,446 @@ Respond with ONLY the feedback text. No markdown, no quotes, no JSON, just the p
       return `You're making progress in ${competency.competencyName} with a ${competency.finalScore}% score. Continue practicing to strengthen your skills in this area and reach the next level.`;
     } else {
       return `${competency.competencyName} is an area where you can grow. With a ${competency.finalScore}% score, focus on reviewing the concepts and practicing more questions to improve your understanding.`;
+    }
+  }
+}
+
+/**
+ * Generate questions using AI based on metadata
+ * @param {Object} params - Generation parameters
+ * @param {number} params.subjectId - Subject ID
+ * @param {string} params.subjectName - Subject name
+ * @param {number} params.gradeId - Grade ID
+ * @param {string} params.gradeName - Grade name
+ * @param {Array} params.questionTypes - Array of {type: string, count: number} (e.g., [{type: 'MCQ', count: 2}, {type: 'ShortAnswer', count: 2}])
+ * @param {Array} params.dokLevels - Array of DOK levels (1-4) or ['all']
+ * @param {string} params.standard - Standard framework/code (CCSS, NGSS, etc.)
+ * @param {string} params.contextTopic - Context/topic description
+ * @param {number} params.totalQuestions - Total number of questions to generate
+ * @param {Object} params.options - Optional parameters
+ * @param {string} params.options.difficultyRange - Difficulty range (e.g., "100-200")
+ * @param {boolean} params.options.imagesAllowed - Whether images are allowed
+ * @param {string} params.options.constraints - Additional constraints
+ * @returns {Promise<Array>} - Array of generated question objects
+ */
+export async function generateQuestions({
+  subjectId,
+  subjectName,
+  gradeId,
+  gradeName,
+  questionTypes,
+  dokLevels,
+  standard,
+  contextTopic,
+  totalQuestions,
+  competencies = [],
+  options = {}
+}) {
+  const apiKey = process.env.GEMINI_API_KEY;
+  
+  if (!apiKey) {
+    throw new Error('GEMINI_API_KEY is not configured in environment variables');
+  }
+
+  if (!apiKey.trim()) {
+    throw new Error('GEMINI_API_KEY is empty. Please add your Gemini API key to the .env file');
+  }
+
+  try {
+    const genAI = new GoogleGenerativeAI(apiKey);
+    
+    // Build question type distribution string
+    const questionTypeDistribution = questionTypes.map(qt => `${qt.count} ${qt.type}`).join(', ');
+    
+    // Build DOK levels string
+    const dokLevelsStr = dokLevels.includes('all') 
+      ? 'all DOK levels (1-4)' 
+      : dokLevels.sort((a, b) => a - b).join(', ');
+    
+    // Build competencies string for prompt
+    const competenciesStr = competencies.length > 0
+      ? `\n**Available Competencies (select 1-3 relevant ones per question):**\n${competencies.map(c => `- ${c.code}: ${c.name}${c.description ? ` - ${c.description}` : ''}`).join('\n')}`
+      : '';
+    
+    // Build prompt
+    const prompt = `You are an expert educational content creator specializing in assessment item development. Generate high-quality, standards-aligned questions for a ${gradeName} ${subjectName} assessment.
+
+**Generation Parameters:**
+- Subject: ${subjectName}
+- Grade: ${gradeName}
+- Total Questions: ${totalQuestions}
+- Question Type Distribution: ${questionTypeDistribution}
+- DOK Levels: ${dokLevelsStr}
+- Standard Framework: ${standard || 'Not specified'}
+- Context/Topic: ${contextTopic || 'General subject content'}
+${options.difficultyRange ? `- Difficulty Range: ${options.difficultyRange} (Growth Metric Score)` : ''}
+${options.imagesAllowed === false ? '- Images: NOT allowed' : '- Images: Allowed (but do not generate image-based questions for now)'}
+${options.constraints ? `- Constraints: ${options.constraints}` : ''}${competenciesStr}
+
+**Question Types to Generate:**
+${questionTypes.map(qt => `- ${qt.count}x ${qt.type}`).join('\n')}
+
+**Requirements for Each Question:**
+
+1. **Core Content:**
+   - questionText: Clear, grade-appropriate question stem
+   - description: Instructions/guidance (especially for ShortAnswer/Essay)
+   - options: Array of 4 options for MCQ/MultipleSelect, 2 for TrueFalse, empty for others
+   - correctAnswer: Correct answer(s) in appropriate format
+
+2. **Quality Layer:**
+   - feedbackCorrect: Encouraging feedback for correct answer
+   - feedbackIncorrect: Constructive feedback explaining common misconceptions
+   - expectedTimeSec: Realistic time estimate (30s for MCQ/TrueFalse, 60-120s for ShortAnswer/Essay, etc.)
+
+3. **Tagging Layer:**
+   - standard: The standard code/framework provided
+   - standardFocus: Sub-parameter/focus area within the standard (e.g., "evidence", "inference", "modeling")
+   - dokLevel: Appropriate DOK level (1-4) based on question complexity
+   - contentFocus: Content focus description aligned with DOK level
+   - difficultyLevel: Growth Metric Score (100-350) appropriate for grade and DOK level
+   - competencyIds: Array of 1-3 competency IDs (from the available competencies list) that are most relevant to this question. Use the competency IDs provided in the list above.
+
+**Question Type Specifications:**
+
+- **MCQ (Multiple Choice)**: 4 options, one correct, clear distractors
+- **MultipleSelect**: 4 options, 2-3 correct answers
+- **TrueFalse**: 2 options (True/False), one correct
+- **FillInBlank**: Question text with blanks (use ___ or {0}, {1}). MUST provide fillInBlanks array: [{"options": ["option1", "option2", ...], "correctIndex": 0}, ...]. Each blank MUST have at least 2 options.
+- **Matching**: Left column items and right column items, provide correct pairs. MUST provide matchingPairs array: [{"leftItem": "item1", "rightItem": "match1", "correctMatch": 0}, ...] OR questionMetadata with leftItems/rightItems/correctPairs structure.
+- **ShortAnswer**: Open-ended, requires 2-3 sentence response, max 100 words
+- **Essay**: Open-ended, requires detailed response, no word limit
+
+**Response Format:**
+You MUST respond with ONLY a valid JSON array. Each question must be a complete object:
+
+[
+  {
+    "questionType": "MCQ",
+    "questionText": "Full question text here",
+    "description": "Instructions if needed",
+    "options": ["Option A", "Option B", "Option C", "Option D"],
+    "correctAnswer": 0,
+    "correctAnswerIndices": [0],
+    "fillInBlanks": [{"options": ["option1", "option2"], "correctIndex": 0}], // For FillInBlank: array of blank objects, each with options array (min 2) and correctIndex
+    "matchingPairs": [{"leftItem": "left1", "rightItem": "right1", "correctMatch": 0}], // For Matching: array of pair objects
+    "dokLevel": 2,
+    "standard": "${standard || 'N/A'}",
+    "standardFocus": "specific focus area",
+    "contentFocus": "Detailed content focus description",
+    "difficultyLevel": 225,
+    "expectedTimeSec": 30,
+    "feedbackCorrect": "Excellent! You correctly identified...",
+    "feedbackIncorrect": "Not quite. The correct answer is... because...",
+    "competencyIds": [1, 3]
+  },
+  ...
+]
+
+**Important:**
+- Generate EXACTLY ${totalQuestions} questions
+- Distribute question types as specified: ${questionTypeDistribution}
+- Distribute DOK levels appropriately: ${dokLevelsStr}
+- Each question must be complete and ready for use
+- Ensure questions are age-appropriate and aligned with ${gradeName} level
+- For FillInBlank: MUST provide fillInBlanks array (NOT questionMetadata). Format: [{"options": ["option1", "option2", "option3"], "correctIndex": 0}, {"options": ["optionA", "optionB"], "correctIndex": 1}]. Each blank MUST have at least 2 options. The correctIndex is the 0-based index of the correct option.
+- For Matching: MUST provide matchingPairs array OR questionMetadata. Format for matchingPairs: [{"leftItem": "left1", "rightItem": "right1", "correctMatch": 0}, ...]. Format for questionMetadata: {"leftItems": [...], "rightItems": [...], "correctPairs": [{"left": 0, "right": 1}, ...]}. Must have at least 2 pairs.
+- For MultipleSelect, correctAnswer should be JSON array of indices: [0, 2]
+- Ensure all questions relate to the context/topic: ${contextTopic || 'general subject content'}
+
+Now generate the questions:`;
+
+    // Try gemini-2.5-flash-lite first, then fallback
+    let model;
+    let result;
+    let response;
+    let text;
+    
+    try {
+      model = genAI.getGenerativeModel({ model: 'gemini-2.5-flash-lite' });
+      result = await model.generateContent(prompt);
+      response = await result.response;
+      text = response.text();
+    } catch (flashLiteError) {
+      if (flashLiteError.message?.includes('not found') || flashLiteError.message?.includes('404')) {
+        console.log('gemini-2.5-flash-lite not available, trying gemini-1.5-pro...');
+        try {
+          model = genAI.getGenerativeModel({ model: 'gemini-1.5-pro' });
+          result = await model.generateContent(prompt);
+          response = await result.response;
+          text = response.text();
+        } catch (proError) {
+          if (proError.message?.includes('not found') || proError.message?.includes('404')) {
+            console.log('gemini-1.5-pro not available, trying gemini-1.5-flash...');
+            try {
+              model = genAI.getGenerativeModel({ model: 'gemini-1.5-flash' });
+              result = await model.generateContent(prompt);
+              response = await result.response;
+              text = response.text();
+            } catch (flashError) {
+              throw new Error('None of the Gemini models are available. Please check your API key and model access.');
+            }
+          } else {
+            throw proError;
+          }
+        }
+      } else {
+        throw flashLiteError;
+      }
+    }
+
+    // Parse JSON response
+    let jsonText = text.trim();
+    
+    // Remove markdown code blocks if present
+    jsonText = jsonText.replace(/```json\n?/g, '').replace(/```\n?/g, '');
+    
+    // Try to extract JSON array if there's extra text
+    const jsonMatch = jsonText.match(/\[[\s\S]*\]/);
+    if (jsonMatch) {
+      jsonText = jsonMatch[0];
+    }
+    
+    const parsed = JSON.parse(jsonText);
+    
+    // Validate it's an array
+    if (!Array.isArray(parsed)) {
+      throw new Error('AI response is not an array of questions');
+    }
+    
+    // Validate each question has required fields
+    const validatedQuestions = parsed.map((q, idx) => {
+      if (!q.questionType || !q.questionText) {
+        throw new Error(`Question ${idx + 1} is missing required fields (questionType, questionText)`);
+      }
+      
+      // Set defaults and validate
+      return {
+        questionType: q.questionType,
+        questionText: q.questionText || '',
+        description: q.description || '',
+        options: q.options || [],
+        correctAnswer: q.correctAnswer !== undefined ? q.correctAnswer : null,
+        correctAnswerIndices: q.correctAnswerIndices || (q.correctAnswer !== undefined ? [q.correctAnswer] : []),
+        fillInBlanks: (q.fillInBlanks && Array.isArray(q.fillInBlanks) && q.fillInBlanks.length > 0) ? q.fillInBlanks : null,
+        matchingPairs: (q.matchingPairs && Array.isArray(q.matchingPairs) && q.matchingPairs.length > 0) ? q.matchingPairs : null,
+        questionMetadata: q.questionMetadata || null, // Preserve questionMetadata for Matching questions that use this format
+        dokLevel: q.dokLevel || 1,
+        standard: q.standard || standard || '',
+        standardFocus: q.standardFocus || '',
+        contentFocus: q.contentFocus || '',
+        difficultyLevel: q.difficultyLevel || 200,
+        expectedTimeSec: q.expectedTimeSec || 30,
+        feedbackCorrect: q.feedbackCorrect || 'Correct!',
+        feedbackIncorrect: q.feedbackIncorrect || 'Incorrect. Review the concept to improve your understanding.',
+        competencyIds: Array.isArray(q.competencyIds) ? q.competencyIds : [],
+        timeSource: 'AI' // Mark as AI-generated
+      };
+    });
+    
+    return validatedQuestions;
+  } catch (error) {
+    console.error('Error generating questions with AI:', error);
+    
+    if (error.message?.includes('API_KEY') || error.message?.includes('api key')) {
+      throw new Error('Invalid or missing Gemini API key. Please check your GEMINI_API_KEY in the .env file');
+    }
+    
+    if (error.message?.includes('not found') || error.message?.includes('404')) {
+      throw new Error('Gemini model not available. Please check that your API key has access to Gemini models.');
+    }
+    
+    throw new Error(`AI question generation failed: ${error.message}`);
+  }
+}
+
+/**
+ * Generate a personalized student archetype based on assessment performance
+ * @param {Object} params - Archetype generation parameters
+ * @param {Array} params.responses - Array of question responses with details
+ * @param {Object} params.statistics - Overall statistics (accuracy, RIT score, etc.)
+ * @param {string} params.subjectName - Subject name
+ * @param {string} params.studentName - Student name
+ * @param {string} params.gradeLevel - Student's grade level
+ * @param {string} params.assessmentMode - Assessment mode (Standard/Adaptive)
+ * @param {string} params.standardFocus - Standard focus of the assessment
+ * @returns {Promise<{archetype: string, archetypeDescription: string}>}
+ */
+export async function generateStudentArchetype({ responses, statistics, subjectName, studentName, gradeLevel, assessmentMode, standardFocus }) {
+  const apiKey = process.env.GEMINI_API_KEY;
+  
+  if (!apiKey) {
+    throw new Error('GEMINI_API_KEY is not configured in environment variables');
+  }
+
+  if (!apiKey.trim()) {
+    throw new Error('GEMINI_API_KEY is empty. Please add your Gemini API key to the .env file');
+  }
+
+  try {
+    const genAI = new GoogleGenerativeAI(apiKey);
+    
+    // Prepare response data for analysis
+    const responseSummary = responses.map((r, idx) => ({
+      questionNumber: r.questionNumber || idx + 1,
+      isCorrect: r.isCorrect,
+      difficulty: r.difficulty,
+      questionType: r.questionType,
+      questionText: r.questionText?.substring(0, 100) || 'N/A',
+      aiGradingFeedback: r.aiGradingResult?.reason || null
+    }));
+
+    const prompt = `You are an expert educational psychologist and learning style analyst. Based on the student's assessment performance, create a personalized learning archetype that captures their unique approach to learning and problem-solving.
+
+**Student Name:** ${studentName || 'Student'}
+**Grade Level:** ${gradeLevel || 'Unknown'}
+**Subject:** ${subjectName || 'General'}
+**Assessment Mode:** ${assessmentMode || 'Standard'}
+**Standard Focus:** ${standardFocus || 'General'}
+
+**Overall Statistics:**
+- Total Questions: ${statistics.totalQuestions}
+- Correct Answers: ${statistics.correctAnswers}
+- Incorrect Answers: ${statistics.incorrectAnswers}
+- Accuracy: ${statistics.accuracy}%
+- Current Growth Metric (RIT) Score: ${statistics.currentRIT}
+- Previous Growth Metric (RIT) Score: ${statistics.previousRIT || 'N/A'}
+${statistics.previousRIT ? `- Score Change: ${statistics.currentRIT - statistics.previousRIT > 0 ? '+' : ''}${statistics.currentRIT - statistics.previousRIT} points` : ''}
+
+**Question-by-Question Performance:**
+${JSON.stringify(responseSummary.slice(0, 15), null, 2)}
+${responseSummary.length > 15 ? `... and ${responseSummary.length - 15} more questions` : ''}
+
+**Your Task:**
+Analyze the student's performance patterns and create a personalized archetype with:
+1. A memorable archetype name (3-5 words) that reflects their learning style and performance
+2. A brief description (1 short sentence) that captures what this archetype means
+
+**Archetype Examples:**
+- "The Analytical Navigator" - You methodically chart your learning journey.
+- "The Creative Explorer" - You discover knowledge through imaginative thinking.
+- "The Resilient Achiever" - You persistently overcome academic challenges.
+- "The Curious Investigator" - You dive deep into understanding concepts.
+- "The Strategic Thinker" - You approach problems with careful planning.
+- "The Empowered Learner" - You confidently master new skills.
+- "The Inclusive Collaborator" - You thrive when connecting ideas together.
+- "The Tech-Savvy Innovator" - You leverage technology for learning success.
+
+**Guidelines:**
+- Archetype name should be 3-5 words, starting with "The"
+- Use evocative, positive language (e.g., Navigator, Explorer, Innovator, Investigator, Achiever)
+- Consider: accuracy patterns, difficulty preferences, question type performance, improvement trends
+- Description should be 1 short sentence (max 10 words)
+- Description should explain what this archetype DOES or HOW they learn
+- Be encouraging and highlight their unique strengths
+
+**Response Format:**
+You MUST respond with ONLY a valid JSON object in this exact format:
+{
+  "archetype": "The [Descriptive] [Noun]",
+  "archetypeDescription": "Brief description of what this archetype does."
+}
+
+**Example Response:**
+{
+  "archetype": "The Inclusive Navigator",
+  "archetypeDescription": "You model engaging instruction."
+}
+
+Now analyze the performance data and provide your JSON response:`;
+
+    // Try gemini-2.5-flash-lite first, then fallback to other models
+    let model;
+    let result;
+    let response;
+    let text;
+    
+    try {
+      model = genAI.getGenerativeModel({ model: 'gemini-2.5-flash-lite' });
+      result = await model.generateContent(prompt);
+      response = await result.response;
+      text = response.text();
+    } catch (flashLiteError) {
+      if (flashLiteError.message?.includes('not found') || flashLiteError.message?.includes('404')) {
+        console.log('gemini-2.5-flash-lite not available, trying gemini-1.5-pro...');
+        try {
+          model = genAI.getGenerativeModel({ model: 'gemini-1.5-pro' });
+          result = await model.generateContent(prompt);
+          response = await result.response;
+          text = response.text();
+        } catch (proError) {
+          if (proError.message?.includes('not found') || proError.message?.includes('404')) {
+            console.log('gemini-1.5-pro not available, trying gemini-1.5-flash...');
+            try {
+              model = genAI.getGenerativeModel({ model: 'gemini-1.5-flash' });
+              result = await model.generateContent(prompt);
+              response = await result.response;
+              text = response.text();
+            } catch (flashError) {
+              throw new Error('None of the Gemini models are available. Please check your API key and model access.');
+            }
+          } else {
+            throw proError;
+          }
+        }
+      } else {
+        throw flashLiteError;
+      }
+    }
+
+    // Parse the JSON response
+    let jsonText = text.trim();
+    
+    // Remove markdown code blocks if present
+    jsonText = jsonText.replace(/```json\n?/g, '').replace(/```\n?/g, '');
+    
+    // Try to extract JSON object if there's extra text
+    const jsonMatch = jsonText.match(/\{[\s\S]*\}/);
+    if (jsonMatch) {
+      jsonText = jsonMatch[0];
+    }
+    
+    const parsed = JSON.parse(jsonText);
+    
+    // Validate structure
+    if (typeof parsed.archetype !== 'string' || !parsed.archetype.trim()) {
+      throw new Error('Invalid or missing "archetype" field');
+    }
+    
+    if (typeof parsed.archetypeDescription !== 'string' || !parsed.archetypeDescription.trim()) {
+      throw new Error('Invalid or missing "archetypeDescription" field');
+    }
+    
+    return {
+      archetype: parsed.archetype.trim(),
+      archetypeDescription: parsed.archetypeDescription.trim()
+    };
+  } catch (error) {
+    console.error('Error generating student archetype:', error);
+    
+    // Fallback archetypes based on accuracy
+    const accuracy = statistics.accuracy || 0;
+    
+    if (accuracy >= 85) {
+      return {
+        archetype: 'The Master Achiever',
+        archetypeDescription: 'You excel in mastering challenging concepts.'
+      };
+    } else if (accuracy >= 70) {
+      return {
+        archetype: 'The Capable Navigator',
+        archetypeDescription: 'You confidently guide your learning journey.'
+      };
+    } else if (accuracy >= 50) {
+      return {
+        archetype: 'The Growing Explorer',
+        archetypeDescription: 'You actively seek knowledge and improvement.'
+      };
+    } else {
+      return {
+        archetype: 'The Determined Learner',
+        archetypeDescription: 'You persistently work toward academic growth.'
+      };
     }
   }
 }

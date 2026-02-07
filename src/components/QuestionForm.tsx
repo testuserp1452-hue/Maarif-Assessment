@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Subject, Question, Grade, Competency, QuestionType } from '../types';
 import { adminAPI, gradesAPI, competenciesAPI } from '../services/api';
-import { AlertCircle, Save, X, Plus, Trash2, List, CheckCircle2, Type, FileText, ArrowLeftRight, Droplets, Minus } from 'lucide-react';
+import { AlertCircle, Save, X, Plus, Trash2, List, CheckCircle2, Type, FileText, ArrowLeftRight, Droplets, Minus, Sparkles, CheckCircle, XCircle, Loader2, Edit } from 'lucide-react';
 import RichTextEditor from './RichTextEditor';
 
 interface QuestionFormProps {
@@ -36,7 +36,10 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
     difficultyLevel: 200,
     dokLevel: undefined as number | undefined, // Depth of Knowledge level (1-4)
     standard: '', // Standard identifier (e.g., NGSS, CGSA)
+    standardFocus: '', // Sub-parameter/focus area within the standard (e.g., "evidence", "inference", "modeling")
     contentFocus: '', // Content Focus description - parameters for DOK level used in AI grading
+    feedbackCorrect: '', // Feedback message shown when student answers correctly
+    feedbackIncorrect: '', // Feedback message shown when student answers incorrectly
     competencies: [] as Array<{ id: number; code: string; name: string }>,
     expectedTimeSec: 30, // Per-question expected time (seconds) - mandatory for duration intelligence
     maxTimeSec: undefined as number | undefined, // Optional cap (future)
@@ -46,6 +49,35 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
   const [competencies, setCompetencies] = useState<Competency[]>([]);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  
+  // AI Generation state
+  const [mode, setMode] = useState<'manual' | 'ai'>('manual');
+  const [aiGenerating, setAiGenerating] = useState(false);
+  const [generatedQuestions, setGeneratedQuestions] = useState<any[]>([]);
+  const [editingGeneratedQuestion, setEditingGeneratedQuestion] = useState<{ question: any; index: number } | null>(null);
+  const [aiFormData, setAiFormData] = useState<{
+    subjectId: number;
+    gradeId: number;
+    questionTypes: Array<{ type: QuestionType; count: number }>;
+    dokLevels: number[];
+    standard: string;
+    contextTopic: string;
+    totalQuestions: number;
+    difficultyRange: string;
+    imagesAllowed: boolean;
+    constraints: string;
+  }>({
+    subjectId: selectedSubject.id,
+    gradeId: 0,
+    questionTypes: [],
+    dokLevels: [],
+    standard: '',
+    contextTopic: '',
+    totalQuestions: 5,
+    difficultyRange: '',
+    imagesAllowed: true,
+    constraints: ''
+  });
 
   useEffect(() => {
     const fetchData = async () => {
@@ -156,7 +188,10 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
         difficultyLevel: editingQuestion.difficultyLevel,
         dokLevel: editingQuestion.dokLevel,
         standard: editingQuestion.standard || '',
+        standardFocus: editingQuestion.standardFocus || '',
         contentFocus: editingQuestion.contentFocus || '',
+        feedbackCorrect: editingQuestion.feedbackCorrect || '',
+        feedbackIncorrect: editingQuestion.feedbackIncorrect || '',
         competencies: editingQuestion.competencies || [],
         expectedTimeSec: editingQuestion.expectedTimeSec ?? 30,
         maxTimeSec: (editingQuestion as any).maxTimeSec,
@@ -202,7 +237,10 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
         difficultyLevel: 200,
         dokLevel: undefined,
         standard: '',
+        standardFocus: '',
         contentFocus: '',
+        feedbackCorrect: '',
+        feedbackIncorrect: '',
         competencies: [],
         expectedTimeSec: 30,
         maxTimeSec: undefined,
@@ -210,6 +248,13 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
       });
     }
   }, [editingQuestion, selectedSubject]);
+
+  // Update AI form subject when selectedSubject changes
+  useEffect(() => {
+    if (selectedSubject && selectedSubject.id) {
+      setAiFormData(prev => ({ ...prev, subjectId: selectedSubject.id }));
+    }
+  }, [selectedSubject]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -350,7 +395,10 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
         difficultyLevel: formData.difficultyLevel,
         dokLevel: formData.dokLevel,
         standard: formData.standard || null,
+        standardFocus: formData.standardFocus || null,
         contentFocus: formData.contentFocus || null,
+        feedbackCorrect: formData.feedbackCorrect || null,
+        feedbackIncorrect: formData.feedbackIncorrect || null,
         competencies: formData.competencies.length > 0 ? formData.competencies.map(c => ({ id: c.id })) : undefined,
         expectedTimeSec: formData.expectedTimeSec >= 1 ? formData.expectedTimeSec : 30,
         maxTimeSec: formData.maxTimeSec != null && formData.maxTimeSec >= 1 ? formData.maxTimeSec : undefined,
@@ -451,6 +499,437 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
     return 'Hard';
   };
 
+  // AI Generation handlers
+  const handleGenerateQuestions = async () => {
+    if (!aiFormData.gradeId || aiFormData.questionTypes.length === 0 || aiFormData.dokLevels.length === 0) {
+      setError('Please fill in all required fields: Grade, Question Types, and DOK Levels');
+      return;
+    }
+
+    if (aiFormData.totalQuestions < 1) {
+      setError('Total questions must be at least 1');
+      return;
+    }
+
+    const totalFromTypes = aiFormData.questionTypes.reduce((sum, qt) => sum + qt.count, 0);
+    if (totalFromTypes !== aiFormData.totalQuestions) {
+      setError(`Total questions (${aiFormData.totalQuestions}) must match sum of question type counts (${totalFromTypes})`);
+      return;
+    }
+
+    if (!aiFormData.subjectId || !aiFormData.gradeId) {
+      setError('Please select both Subject and Grade');
+      return;
+    }
+
+    setAiGenerating(true);
+    setError('');
+
+    try {
+      const result = await adminAPI.generateQuestions({
+        subjectId: aiFormData.subjectId,
+        gradeId: aiFormData.gradeId,
+        questionTypes: aiFormData.questionTypes.map(qt => ({ type: qt.type, count: qt.count })),
+        dokLevels: aiFormData.dokLevels,
+        standard: aiFormData.standard || undefined,
+        contextTopic: aiFormData.contextTopic || undefined,
+        totalQuestions: aiFormData.totalQuestions,
+        difficultyRange: aiFormData.difficultyRange || undefined,
+        imagesAllowed: aiFormData.imagesAllowed,
+        constraints: aiFormData.constraints || undefined
+      });
+
+      // Save generated questions immediately as Draft
+      const savedQuestions: any[] = [];
+      let saveErrors: string[] = [];
+      
+      for (const question of result.questions || []) {
+        try {
+          const questionData = convertQuestionToQuestionData(question);
+          questionData.status = 'Draft'; // Save as Draft
+          const created = await adminAPI.createQuestion(questionData);
+          
+          // Verify the question was created with Draft status
+          if (!created.question || !created.question.id) {
+            throw new Error('Question was not saved properly');
+          }
+          
+          savedQuestions.push({
+            ...question,
+            id: created.question.id, // Store the database ID
+            status: 'Draft',
+            // Include all fields from created question
+            ...created.question
+          });
+        } catch (err: any) {
+          console.error('Failed to save generated question as Draft:', err);
+          const errorMsg = err.response?.data?.error || err.message || 'Unknown error';
+          saveErrors.push(`Question "${question.questionText?.substring(0, 50)}...": ${errorMsg}`);
+          // Don't add to list if save fails - user needs to know it failed
+        }
+      }
+
+      if (saveErrors.length > 0) {
+        setError(`Failed to save ${saveErrors.length} question(s) as Draft:\n${saveErrors.join('\n')}`);
+      }
+      
+      if (savedQuestions.length === 0) {
+        setError('Failed to save any questions as Draft. Please try again.');
+        setAiGenerating(false);
+        return;
+      }
+      
+      if (savedQuestions.length < (result.questions || []).length) {
+        setError(`Warning: Only ${savedQuestions.length} of ${(result.questions || []).length} questions were saved as Draft.`);
+      }
+
+      setGeneratedQuestions(savedQuestions);
+      
+      // Show success message
+      if (savedQuestions.length === (result.questions || []).length) {
+        // All saved successfully - clear any previous errors and show success
+        setError('');
+     }
+    } catch (err: any) {
+      setError(err.response?.data?.error || err.message || 'Failed to generate questions');
+    } finally {
+      setAiGenerating(false);
+    }
+  };
+
+  // Helper function to convert AI-generated question to questionData format
+  const convertQuestionToQuestionData = (question: any) => {
+    const questionData: any = {
+      subjectId: aiFormData.subjectId,
+      gradeId: aiFormData.gradeId,
+      questionText: question.questionText,
+      questionType: question.questionType,
+      difficultyLevel: question.difficultyLevel || 200,
+      dokLevel: question.dokLevel,
+      standard: question.standard || null,
+      standardFocus: question.standardFocus || null,
+      contentFocus: question.contentFocus || null,
+      feedbackCorrect: question.feedbackCorrect || null,
+      feedbackIncorrect: question.feedbackIncorrect || null,
+      expectedTimeSec: question.expectedTimeSec || 30,
+      maxTimeSec: question.maxTimeSec,
+      timeSource: question.timeSource || 'AI',
+      competencies: question.competencyIds && Array.isArray(question.competencyIds) && question.competencyIds.length > 0
+        ? question.competencyIds
+            .filter((id: number) => id && Number(id) > 0) // Filter out invalid IDs (0, null, undefined)
+            .map((id: number) => ({ id: Number(id) }))
+        : []
+    };
+
+    // Add type-specific fields
+    if (question.questionType === 'MCQ' || question.questionType === 'MultipleSelect') {
+      questionData.options = question.options || [];
+      questionData.correctOptionIndex = question.correctAnswer !== undefined ? question.correctAnswer : 0;
+      if (question.questionType === 'MultipleSelect') {
+        questionData.correctAnswer = JSON.stringify(question.correctAnswerIndices || [question.correctAnswer]);
+      }
+    } else if (question.questionType === 'TrueFalse') {
+      questionData.options = ['True', 'False'];
+      questionData.correctOptionIndex = question.correctAnswer === 'true' || question.correctAnswer === true ? 0 : 1;
+      questionData.correctAnswer = question.correctAnswer === 'true' || question.correctAnswer === true ? 'true' : 'false';
+    } else if (question.questionType === 'FillInBlank') {
+      // AI might return fillInBlanks array OR questionMetadata with blanks structure
+      let fillInBlanks: Array<{ options: string[]; correctIndex: number }> = [];
+      
+      // First, try to get from fillInBlanks array
+      if (question.fillInBlanks && Array.isArray(question.fillInBlanks)) {
+        fillInBlanks = question.fillInBlanks.filter((b: any) => 
+          b && Array.isArray(b.options) && b.options.length >= 2 && typeof b.correctIndex === 'number'
+        );
+      }
+      
+      // If not found, try to parse from questionMetadata
+      if (fillInBlanks.length === 0 && question.questionMetadata) {
+        try {
+          const metadata = typeof question.questionMetadata === 'string' 
+            ? JSON.parse(question.questionMetadata)
+            : question.questionMetadata;
+          
+          if (metadata && metadata.blanks) {
+            // Check if blanks is array of objects with options
+            if (Array.isArray(metadata.blanks)) {
+              // Check if it's array of objects with options (correct format)
+              const firstBlank = metadata.blanks[0];
+              if (firstBlank && typeof firstBlank === 'object' && Array.isArray(firstBlank.options)) {
+                fillInBlanks = metadata.blanks
+                  .filter((b: any) => {
+                    return typeof b === 'object' && b !== null && Array.isArray(b.options) && b.options.length >= 2;
+                  })
+                  .map((b: any) => ({
+                    options: Array.isArray(b.options) ? b.options : [],
+                    correctIndex: typeof b.correctIndex === 'number' ? b.correctIndex : 0
+                  }));
+              } else {
+                // If blanks is just array of strings (placeholders), we can't auto-generate options
+                // This is an error - AI should provide options
+                console.error('FillInBlank questionMetadata contains only placeholders, not options structure');
+                throw new Error('FillInBlank question must include options for each blank. The AI-generated question is missing the required options structure.');
+              }
+            }
+          }
+        } catch (e) {
+          console.error('Error parsing questionMetadata for FillInBlank:', e);
+          // Re-throw if it's our custom error, otherwise let validation handle it
+          if (e instanceof Error && e.message.includes('missing the required options')) {
+            throw e;
+          }
+        }
+      }
+      
+      // Validate we have at least one blank with 2+ options
+      if (fillInBlanks.length === 0) {
+        throw new Error('FillInBlank questions must have at least one blank with at least 2 options each');
+      }
+      
+      // Validate each blank has at least 2 options
+      for (let i = 0; i < fillInBlanks.length; i++) {
+        const blank = fillInBlanks[i];
+        if (!Array.isArray(blank.options) || blank.options.length < 2) {
+          throw new Error(`Blank ${i + 1} must have at least 2 options`);
+        }
+        if (typeof blank.correctIndex !== 'number' || blank.correctIndex < 0 || blank.correctIndex >= blank.options.length) {
+          // Auto-fix: set to 0 if invalid
+          blank.correctIndex = 0;
+        }
+      }
+      
+      questionData.questionMetadata = JSON.stringify({ blanks: fillInBlanks });
+      questionData.correctAnswer = JSON.stringify(fillInBlanks.map((b: any) => b.correctIndex));
+      questionData.options = [];
+      questionData.correctOptionIndex = 0;
+    } else if (question.questionType === 'Matching') {
+      // Validate and process matching pairs
+      // AI might return matchingPairs as array OR questionMetadata with leftItems/rightItems
+      let matchingPairs: Array<{ leftItem: string; rightItem: string; correctMatch: number }> = [];
+      
+      // First, try to get from matchingPairs array
+      if (question.matchingPairs && Array.isArray(question.matchingPairs)) {
+        matchingPairs = question.matchingPairs.filter((p: any) => 
+          p && p.leftItem && p.rightItem && p.leftItem.trim() && p.rightItem.trim()
+        );
+      }
+      
+      // If not found, try to parse from questionMetadata
+      if (matchingPairs.length === 0 && question.questionMetadata) {
+        try {
+          const metadata = typeof question.questionMetadata === 'string' 
+            ? JSON.parse(question.questionMetadata)
+            : question.questionMetadata;
+          
+          if (metadata && metadata.leftItems && metadata.rightItems && Array.isArray(metadata.leftItems) && Array.isArray(metadata.rightItems)) {
+            const leftItems = metadata.leftItems;
+            const rightItems = metadata.rightItems;
+            const correctPairs = metadata.correctPairs || [];
+            
+            // Reconstruct matchingPairs from leftItems/rightItems
+            matchingPairs = leftItems.map((leftItem: string, leftIdx: number) => {
+              const pair = correctPairs.find((p: any) => p.left === leftIdx);
+              const rightIdx = pair ? pair.right : leftIdx; // Default to same index if not found
+              return {
+                leftItem: String(leftItem).trim(),
+                rightItem: rightIdx >= 0 && rightIdx < rightItems.length ? String(rightItems[rightIdx]).trim() : '',
+                correctMatch: rightIdx
+              };
+            }).filter((p: any) => p.leftItem && p.rightItem);
+          }
+        } catch (e) {
+          console.error('Error parsing questionMetadata for Matching:', e);
+        }
+      }
+      
+      if (matchingPairs.length < 2) {
+        throw new Error('Matching questions must have at least 2 valid pairs with both leftItem and rightItem');
+      }
+      
+      const leftItems = matchingPairs.map((p: any) => p.leftItem.trim());
+      const rightItems = matchingPairs.map((p: any) => p.rightItem.trim());
+      
+      // Validate correctMatch - should be index of right item (0-based)
+      const correctPairs = matchingPairs.map((p: any, idx: number) => {
+        let correctMatch = p.correctMatch;
+        // If correctMatch is not a number, try to find the index in rightItems
+        if (typeof correctMatch !== 'number') {
+          // Try to find by matching the rightItem text
+          const matchIndex = rightItems.findIndex((item: string) => 
+            item.toLowerCase() === String(correctMatch).toLowerCase()
+          );
+          correctMatch = matchIndex >= 0 ? matchIndex : idx; // Default to same index if not found
+        }
+        // Ensure correctMatch is within bounds
+        if (correctMatch < 0 || correctMatch >= rightItems.length) {
+          correctMatch = idx; // Default to same index if out of bounds
+        }
+        return { left: idx, right: correctMatch };
+      });
+      
+      questionData.questionMetadata = JSON.stringify({
+        leftItems,
+        rightItems,
+        correctPairs
+      });
+      questionData.correctAnswer = JSON.stringify(correctPairs);
+      questionData.options = [];
+      questionData.correctOptionIndex = 0;
+    } else if (question.questionType === 'ShortAnswer' || question.questionType === 'Essay') {
+      questionData.questionMetadata = JSON.stringify({ description: question.description || '' });
+      questionData.options = [];
+      questionData.correctOptionIndex = 0;
+    }
+
+    return questionData;
+  };
+
+  const handleApproveQuestion = async (question: any, index: number) => {
+    try {
+      setLoading(true);
+      
+      if (!question.id) {
+        // If question wasn't saved yet, save it first
+        const questionData = convertQuestionToQuestionData(question);
+        questionData.status = 'Operational';
+        await adminAPI.createQuestion(questionData);
+      } else {
+        // Update status to Operational
+        const questionData = convertQuestionToQuestionData(question);
+        await adminAPI.updateQuestion(question.id, {
+          ...questionData,
+          status: 'Operational'
+        });
+      }
+      
+      // Check if this was the last question before removing
+      const wasLastQuestion = generatedQuestions.length === 1;
+      
+      // Remove approved question from generated list (but don't close modal)
+      setGeneratedQuestions(prev => prev.filter((_, i) => i !== index));
+      
+      // Only call onQuestionCreated if this was the last question
+      if (wasLastQuestion) {
+        onQuestionCreated();
+      }
+    } catch (err: any) {
+      setError(err.response?.data?.error || err.message || 'Failed to approve question');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Approve all generated questions
+  const handleApproveAllQuestions = async () => {
+    if (generatedQuestions.length === 0) {
+      alert('No questions to approve');
+      return;
+    }
+
+    if (!confirm(`Approve all ${generatedQuestions.length} generated question(s)?`)) {
+      return;
+    }
+
+    try {
+      setLoading(true);
+      let successCount = 0;
+      let failCount = 0;
+
+      // Process all questions
+      for (let i = 0; i < generatedQuestions.length; i++) {
+        try {
+          const question = generatedQuestions[i];
+          if (!question.id) {
+            // If question wasn't saved yet, save it first
+            const questionData = convertQuestionToQuestionData(question);
+            questionData.status = 'Operational';
+            await adminAPI.createQuestion(questionData);
+          } else {
+            // Update status to Operational
+            const questionData = convertQuestionToQuestionData(question);
+            await adminAPI.updateQuestion(question.id, {
+              ...questionData,
+              status: 'Operational'
+            });
+          }
+          successCount++;
+        } catch (err: any) {
+          console.error(`Failed to approve question ${i + 1}:`, err);
+          failCount++;
+        }
+      }
+
+      // Clear generated questions
+      setGeneratedQuestions([]);
+      
+      // Call onQuestionCreated to refresh the list
+      onQuestionCreated();
+      
+      if (failCount > 0) {
+        alert(`Approved ${successCount} question(s). ${failCount} failed.`);
+      } else {
+        alert(`Successfully approved ${successCount} question(s).`);
+      }
+    } catch (err: any) {
+      setError(err.response?.data?.error || err.message || 'Failed to approve some questions');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Save edited question
+  const handleSaveEditedQuestion = async (editedQuestion: any) => {
+    if (!editingGeneratedQuestion) return;
+    
+    try {
+      setLoading(true);
+      
+      // If question has an ID, update it in the database
+      if (editedQuestion.id) {
+        const questionData = convertQuestionToQuestionData(editedQuestion);
+        await adminAPI.updateQuestion(editedQuestion.id, {
+          ...questionData,
+          status: editedQuestion.status || 'Draft'
+        });
+      }
+      
+      // Update in local state
+      const updatedQuestions = [...generatedQuestions];
+      updatedQuestions[editingGeneratedQuestion.index] = editedQuestion;
+      setGeneratedQuestions(updatedQuestions);
+      setEditingGeneratedQuestion(null);
+    } catch (err: any) {
+      setError(err.response?.data?.error || err.message || 'Failed to save edited question');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleRejectQuestion = async (question: any, index: number) => {
+    try {
+      setLoading(true);
+      
+      if (question.id) {
+        // Update status to Rejected in database
+        const questionData = convertQuestionToQuestionData(question);
+        await adminAPI.updateQuestion(question.id, {
+          ...questionData,
+          status: 'Rejected'
+        });
+      }
+      // Note: If question wasn't saved yet, we just remove it from frontend
+      
+      // Remove from generated list (hidden from frontend)
+      setGeneratedQuestions(prev => prev.filter((_, i) => i !== index));
+    } catch (err: any) {
+      setError(err.response?.data?.error || err.message || 'Failed to reject question');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const questionTypeOptions: QuestionType[] = ['MCQ', 'MultipleSelect', 'TrueFalse', 'FillInBlank', 'Matching', 'ShortAnswer', 'Essay'];
+
   return (
     <div>
       <div className="flex items-center justify-between mb-6">
@@ -465,6 +944,37 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
         </button>
       </div>
 
+      {/* Mode Tabs */}
+      {!editingQuestion && (
+        <div className="mb-6 border-b border-gray-200">
+          <div className="flex space-x-4">
+            <button
+              type="button"
+              onClick={() => setMode('manual')}
+              className={`px-4 py-2 font-medium text-sm border-b-2 transition-colors ${
+                mode === 'manual'
+                  ? 'border-blue-600 text-blue-600'
+                  : 'border-transparent text-gray-500 hover:text-gray-700'
+              }`}
+            >
+              Manual Creation
+            </button>
+            <button
+              type="button"
+              onClick={() => setMode('ai')}
+              className={`px-4 py-2 font-medium text-sm border-b-2 transition-colors flex items-center space-x-2 ${
+                mode === 'ai'
+                  ? 'border-blue-600 text-blue-600'
+                  : 'border-transparent text-gray-500 hover:text-gray-700'
+              }`}
+            >
+              <Sparkles className="h-4 w-4" />
+              <span>AI Generation</span>
+            </button>
+          </div>
+        </div>
+      )}
+
       {error && (
         <div className="mb-4 p-4 bg-red-50 border border-red-200 rounded-lg flex items-center space-x-2 text-red-700">
           <AlertCircle className="h-5 w-5 flex-shrink-0" />
@@ -472,16 +982,372 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
         </div>
       )}
 
+      {/* AI Generation Mode */}
+      {mode === 'ai' && !editingQuestion && (
+        <div className="space-y-6">
+          {/* AI Generation Form */}
+          <div className="bg-gradient-to-br from-purple-50 to-indigo-50 border border-purple-200 rounded-lg p-6 space-y-4">
+            <div className="flex items-center space-x-2 text-purple-700">
+              <Sparkles className="h-5 w-5" />
+              <h4 className="text-lg font-semibold">AI Question Generator</h4>
+            </div>
+            <p className="text-sm text-gray-600">
+              Generate multiple questions simultaneously based on your specifications. Questions will be created as drafts for your review.
+            </p>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {/* Subject */}
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-2">Subject *</label>
+                <select
+                  value={aiFormData.subjectId || selectedSubject.id}
+                  onChange={(e) => setAiFormData({ ...aiFormData, subjectId: Number(e.target.value) })}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+                >
+                  {subjects.map((subject) => (
+                    <option key={subject.id} value={subject.id}>
+                      {subject.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Grade */}
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-2">Grade *</label>
+                <select
+                  value={aiFormData.gradeId || ''}
+                  onChange={(e) => setAiFormData({ ...aiFormData, gradeId: Number(e.target.value) })}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+                >
+                  <option value="">Select a grade</option>
+                  {grades.map((grade) => (
+                    <option key={grade.id} value={grade.id}>
+                      {grade.display_name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {/* Total Questions */}
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-2">Total Questions *</label>
+              <input
+                type="number"
+                min={1}
+                max={50}
+                value={aiFormData.totalQuestions}
+                onChange={(e) => setAiFormData({ ...aiFormData, totalQuestions: Number(e.target.value) })}
+                className="w-full max-w-xs px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+
+            {/* Question Types Distribution */}
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-2">Question Types Distribution *</label>
+              <p className="text-xs text-gray-500 mb-3">Select question types and their counts (must sum to total questions)</p>
+              <div className="space-y-2">
+                {aiFormData.questionTypes.map((qt, idx) => (
+                  <div key={idx} className="flex items-center space-x-2">
+                    <select
+                      value={qt.type}
+                      onChange={(e) => {
+                        const newTypes = [...aiFormData.questionTypes];
+                        newTypes[idx].type = e.target.value as QuestionType;
+                        setAiFormData({ ...aiFormData, questionTypes: newTypes });
+                      }}
+                      className="flex-1 px-3 py-2 border border-gray-300 rounded-lg"
+                    >
+                      {questionTypeOptions.map(opt => (
+                        <option key={opt} value={opt}>{opt}</option>
+                      ))}
+                    </select>
+                    <input
+                      type="number"
+                      min={1}
+                      value={qt.count}
+                      onChange={(e) => {
+                        const newTypes = [...aiFormData.questionTypes];
+                        newTypes[idx].count = Number(e.target.value);
+                        setAiFormData({ ...aiFormData, questionTypes: newTypes });
+                      }}
+                      className="w-20 px-3 py-2 border border-gray-300 rounded-lg"
+                      placeholder="Count"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAiFormData({
+                          ...aiFormData,
+                          questionTypes: aiFormData.questionTypes.filter((_, i) => i !== idx)
+                        });
+                      }}
+                      className="text-red-600 hover:text-red-800"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAiFormData({
+                      ...aiFormData,
+                      questionTypes: [...aiFormData.questionTypes, { type: 'MCQ', count: 1 }]
+                    });
+                  }}
+                  className="flex items-center space-x-2 text-blue-600 hover:text-blue-800 text-sm"
+                >
+                  <Plus className="h-4 w-4" />
+                  <span>Add Question Type</span>
+                </button>
+              </div>
+              <p className="text-xs text-gray-500 mt-2">
+                Total: {aiFormData.questionTypes.reduce((sum, qt) => sum + qt.count, 0)} / {aiFormData.totalQuestions}
+              </p>
+            </div>
+
+            {/* DOK Levels */}
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-2">DOK Levels *</label>
+              <div className="flex flex-wrap gap-2">
+                {[1, 2, 3, 4].map(level => (
+                  <label key={level} className="flex items-center space-x-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={aiFormData.dokLevels.includes(level)}
+                      onChange={(e) => {
+                        if (e.target.checked) {
+                          setAiFormData({
+                            ...aiFormData,
+                            dokLevels: [...aiFormData.dokLevels, level]
+                          });
+                        } else {
+                          setAiFormData({
+                            ...aiFormData,
+                            dokLevels: aiFormData.dokLevels.filter(l => l !== level)
+                          });
+                        }
+                      }}
+                      className="rounded border-gray-300 text-blue-600"
+                    />
+                    <span className="text-sm">DOK {level}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+
+            {/* Standard */}
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-2">Standard Framework (Optional)</label>
+              <input
+                type="text"
+                value={aiFormData.standard}
+                onChange={(e) => setAiFormData({ ...aiFormData, standard: e.target.value })}
+                placeholder="e.g., CCSS.ELA.RL.4.1, NGSS-PE-MS-LS1-1"
+                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+
+            {/* Context/Topic */}
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-2">Context/Topic *</label>
+              <textarea
+                value={aiFormData.contextTopic}
+                onChange={(e) => setAiFormData({ ...aiFormData, contextTopic: e.target.value })}
+                placeholder="e.g., fractions in real-world contexts, ecosystems and energy flow"
+                rows={2}
+                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+
+            {/* Optional Fields */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-2">Difficulty Range (Optional)</label>
+                <input
+                  type="text"
+                  value={aiFormData.difficultyRange}
+                  onChange={(e) => setAiFormData({ ...aiFormData, difficultyRange: e.target.value })}
+                  placeholder="e.g., 100-250"
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-2">Constraints (Optional)</label>
+                <input
+                  type="text"
+                  value={aiFormData.constraints}
+                  onChange={(e) => setAiFormData({ ...aiFormData, constraints: e.target.value })}
+                  placeholder="e.g., avoid culturally specific contexts"
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg"
+                />
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleGenerateQuestions}
+              disabled={aiGenerating}
+              className="w-full px-4 py-2 bg-purple-600 text-white rounded-lg hover:bg-purple-700 disabled:opacity-50 flex items-center justify-center space-x-2"
+            >
+              {aiGenerating ? (
+                <>
+                  <Loader2 className="h-5 w-5 animate-spin" />
+                  <span>Generating Questions...</span>
+                </>
+              ) : (
+                <>
+                  <Sparkles className="h-5 w-5" />
+                  <span>Generate Questions</span>
+                </>
+              )}
+            </button>
+          </div>
+
+          {/* Generated Questions Review */}
+          {generatedQuestions.length > 0 && (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h4 className="text-lg font-semibold text-gray-900">
+                    Generated Questions (Draft) ({generatedQuestions.length})
+                  </h4>
+                  <p className="text-xs text-gray-500 mt-1">
+                    ✓ All questions saved as Draft in database. After refresh, manage them in Questions List with Draft filter.
+                  </p>
+                </div>
+                <div className="flex items-center space-x-2">
+                  {generatedQuestions.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleApproveAllQuestions}
+                      disabled={loading}
+                      className="flex items-center space-x-1 px-3 py-1.5 bg-green-600 text-white text-xs font-medium rounded hover:bg-green-700 transition-colors disabled:opacity-50"
+                    >
+                      <CheckCircle2 className="h-4 w-4" />
+                      <span>Approve All</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setGeneratedQuestions([])}
+                    className="text-xs text-gray-500 hover:text-gray-700"
+                  >
+                    Clear All
+                  </button>
+                </div>
+              </div>
+              {generatedQuestions.map((question, idx) => (
+                <div key={question.id || idx} className="border border-gray-200 rounded-lg p-4 bg-white">
+                  <div className="flex items-start justify-between mb-3">
+                    <div className="flex items-center space-x-2 flex-wrap gap-2">
+                      {question.id && (
+                        <span className="px-2 py-1 bg-yellow-100 text-yellow-800 text-xs font-medium rounded" title="Saved in database">
+                          Saved as Draft
+                        </span>
+                      )}
+                      {!question.id && (
+                        <span className="px-2 py-1 bg-yellow-100 text-yellow-800 text-xs font-medium rounded" title="Not saved yet">
+                          ⚠ Not Saved
+                        </span>
+                      )}
+                      <span className="px-2 py-1 bg-blue-100 text-blue-800 text-xs font-medium rounded">
+                        {question.questionType}
+                      </span>
+                      <span className="px-2 py-1 bg-gray-100 text-gray-800 text-xs font-medium rounded">
+                        DOK {question.dokLevel}
+                      </span>
+                      <span className="px-2 py-1 bg-purple-100 text-purple-800 text-xs font-medium rounded">
+                        {question.expectedTimeSec}s
+                      </span>
+                    </div>
+                    <div className="flex space-x-2">
+                      <button
+                        type="button"
+                        onClick={() => setEditingGeneratedQuestion({ question, index: idx })}
+                        className="p-2 text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
+                        title="Edit question"
+                      >
+                        <Edit className="h-5 w-5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleApproveQuestion(question, idx)}
+                        disabled={loading}
+                        className="p-2 text-green-600 hover:bg-green-50 rounded-lg transition-colors disabled:opacity-50"
+                        title="Approve and Save"
+                      >
+                        <CheckCircle className="h-5 w-5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleRejectQuestion(question, idx)}
+                        className="p-2 text-red-600 hover:bg-red-50 rounded-lg transition-colors"
+                        title="Reject"
+                      >
+                        <XCircle className="h-5 w-5" />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="prose prose-sm max-w-none mb-3" dangerouslySetInnerHTML={{ __html: question.questionText }} />
+                  {question.description && (
+                    <p className="text-sm text-gray-600 mb-2">Instructions: {question.description}</p>
+                  )}
+                  {question.options && question.options.length > 0 && (
+                    <div className="mt-2">
+                      <p className="text-xs font-medium text-gray-700 mb-1">Options:</p>
+                      <ul className="list-disc list-inside text-sm text-gray-600">
+                        {question.options.map((opt: string, optIdx: number) => (
+                          <li key={optIdx} className={question.correctAnswer === optIdx || (Array.isArray(question.correctAnswerIndices) && question.correctAnswerIndices.includes(optIdx)) ? 'text-green-700 font-medium' : ''}>
+                            {opt}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                  {question.standard && (
+                    <p className="text-xs text-gray-500 mt-2">Standard: {question.standard}</p>
+                  )}
+                  {question.standardFocus && (
+                    <p className="text-xs text-gray-500">Focus: {question.standardFocus}</p>
+                  )}
+                  {(question.feedbackCorrect || question.feedbackIncorrect) && (
+                    <div className="mt-2 space-y-1">
+                      {question.feedbackCorrect && (
+                        <div className="bg-green-50 border border-green-200 rounded p-2 text-xs">
+                          <p className="font-medium text-green-800 mb-1">✓ Correct Feedback:</p>
+                          <p className="text-green-700">{question.feedbackCorrect}</p>
+                        </div>
+                      )}
+                      {question.feedbackIncorrect && (
+                        <div className="bg-red-50 border border-red-200 rounded p-2 text-xs">
+                          <p className="font-medium text-red-800 mb-1">✗ Incorrect Feedback:</p>
+                          <p className="text-red-700">{question.feedbackIncorrect}</p>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Manual Creation Mode */}
+      {mode === 'manual' && (
       <form onSubmit={handleSubmit} className="space-y-6">
         <div>
           <label className="block text-sm font-medium text-gray-700 mb-2">
-            Subject
+            Subject *
           </label>
           <select
             value={formData.subjectId}
             onChange={(e) => setFormData({ ...formData, subjectId: Number(e.target.value) })}
-            className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent disabled:opacity-50 disabled:cursor-not-allowed"
-            disabled={!questionType}
+            className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+            required
           >
             {subjects.map((subject) => (
               <option key={subject.id} value={subject.id}>
@@ -489,6 +1355,9 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
               </option>
             ))}
           </select>
+          <p className="mt-1 text-xs text-gray-500">
+            Select the subject for this question
+          </p>
         </div>
 
         <div>
@@ -499,8 +1368,7 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
             value={formData.gradeId === 0 ? '' : formData.gradeId}
             onChange={(e) => setFormData({ ...formData, gradeId: Number(e.target.value) })}
             required
-            className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent disabled:opacity-50 disabled:cursor-not-allowed"
-            disabled={!questionType}
+            className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
           >
             <option value="">Select a grade</option>
             {grades.map((grade) => (
@@ -1185,6 +2053,26 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
           </div>
         )}
 
+        {/* Standard Focus (Sub-parameter) - Available for all question types */}
+        {questionType && (
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-2">
+              Standard Focus (Optional)
+            </label>
+            <input
+              type="text"
+              value={formData.standardFocus}
+              onChange={(e) => setFormData({ ...formData, standardFocus: e.target.value })}
+              placeholder="e.g., evidence, inference, modeling, procedural fluency"
+              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent disabled:opacity-50 disabled:cursor-not-allowed"
+              disabled={!questionType}
+            />
+            <p className="mt-2 text-sm text-gray-500">
+              Sub-parameter/focus area within the standard. Examples: "evidence" for CCSS ELA Reading, "modeling" for CCSS Math, "data reasoning" for NGSS. Helps with categorization and reporting. Optional field.
+            </p>
+          </div>
+        )}
+
         {/* Content Focus - Available for all question types */}
         {questionType && (
           <div>
@@ -1203,6 +2091,45 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
               Enter the content focus description. This field works with DOK level to provide parameters for AI grading. Optional field.
             </p>
           </div>
+        )}
+
+        {/* Feedback Fields - Available for all question types */}
+        {questionType && (
+          <>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-2">
+                Feedback for Correct Answer (Optional)
+              </label>
+              <textarea
+                value={formData.feedbackCorrect}
+                onChange={(e) => setFormData({ ...formData, feedbackCorrect: e.target.value })}
+                placeholder="Encouraging feedback shown when student answers correctly..."
+                rows={2}
+                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent disabled:opacity-50 disabled:cursor-not-allowed"
+                disabled={!questionType}
+              />
+              <p className="mt-2 text-sm text-gray-500">
+                Optional feedback message displayed when the student answers correctly. Helps reinforce learning.
+              </p>
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-2">
+                Feedback for Incorrect Answer (Optional)
+              </label>
+              <textarea
+                value={formData.feedbackIncorrect}
+                onChange={(e) => setFormData({ ...formData, feedbackIncorrect: e.target.value })}
+                placeholder="Constructive feedback explaining common misconceptions..."
+                rows={2}
+                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent disabled:opacity-50 disabled:cursor-not-allowed"
+                disabled={!questionType}
+              />
+              <p className="mt-2 text-sm text-gray-500">
+                Optional feedback message displayed when the student answers incorrectly. Use this to explain common misconceptions or guide students toward the correct understanding.
+              </p>
+            </div>
+          </>
         )}
 
         <div>
@@ -1354,6 +2281,345 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
           </button>
         </div>
       </form>
+      )}
+
+      {/* Edit Generated Question Modal */}
+      {editingGeneratedQuestion && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-lg shadow-xl max-w-4xl w-full max-h-[90vh] overflow-y-auto">
+            <div className="sticky top-0 bg-white border-b border-gray-200 px-6 py-4 flex items-center justify-between">
+              <h3 className="text-lg font-semibold text-gray-900">Edit Generated Question</h3>
+              <button
+                type="button"
+                onClick={() => setEditingGeneratedQuestion(null)}
+                className="text-gray-400 hover:text-gray-600"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            
+            <div className="p-6 space-y-4">
+              <EditGeneratedQuestionForm
+                question={editingGeneratedQuestion.question}
+                onSave={(editedQuestion) => {
+                  handleSaveEditedQuestion(editedQuestion);
+                }}
+                onCancel={() => setEditingGeneratedQuestion(null)}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+// Edit Generated Question Form Component
+const EditGeneratedQuestionForm = ({ question, onSave, onCancel }: { question: any; onSave: (edited: any) => void; onCancel: () => void }) => {
+  const [editedQuestion, setEditedQuestion] = useState<any>({ ...question });
+
+  const handleChange = (field: string, value: any) => {
+    setEditedQuestion((prev: any) => ({ ...prev, [field]: value }));
+  };
+
+  const handleOptionChange = (index: number, value: string) => {
+    const newOptions = [...(editedQuestion.options || [])];
+    newOptions[index] = value;
+    setEditedQuestion((prev: any) => ({ ...prev, options: newOptions }));
+  };
+
+  const handleAddOption = () => {
+    const newOptions = [...(editedQuestion.options || []), ''];
+    setEditedQuestion((prev: any) => ({ ...prev, options: newOptions }));
+  };
+
+  const handleRemoveOption = (index: number) => {
+    const newOptions = editedQuestion.options.filter((_: any, i: number) => i !== index);
+    setEditedQuestion((prev: any) => ({ ...prev, options: newOptions }));
+  };
+
+  const handleCorrectAnswerChange = (value: any) => {
+    setEditedQuestion((prev: any) => ({ ...prev, correctAnswer: value }));
+  };
+
+  return (
+    <div className="space-y-4">
+      {/* Question Type */}
+      <div>
+        <label className="block text-sm font-medium text-gray-700 mb-1">Question Type</label>
+        <input
+          type="text"
+          value={editedQuestion.questionType || ''}
+          disabled
+          className="w-full px-3 py-2 border border-gray-300 rounded-md bg-gray-50 text-gray-600"
+        />
+      </div>
+
+      {/* DOK Level */}
+      <div>
+        <label className="block text-sm font-medium text-gray-700 mb-1">DOK Level</label>
+        <select
+          value={editedQuestion.dokLevel || 1}
+          onChange={(e) => handleChange('dokLevel', parseInt(e.target.value))}
+          className="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+        >
+          <option value={1}>1 - Recall</option>
+          <option value={2}>2 - Skill/Concept</option>
+          <option value={3}>3 - Strategic Thinking</option>
+          <option value={4}>4 - Extended Thinking</option>
+        </select>
+      </div>
+
+      {/* Question Text */}
+      <div>
+        <label className="block text-sm font-medium text-gray-700 mb-1">Question Text</label>
+        <RichTextEditor
+          value={editedQuestion.questionText || ''}
+          onChange={(value) => handleChange('questionText', value)}
+          placeholder="Enter question text... You can add images, videos, audio, and format text."
+        />
+      </div>
+
+      {/* Options (for MCQ, MultipleSelect, TrueFalse) */}
+      {(editedQuestion.questionType === 'MCQ' || editedQuestion.questionType === 'MultipleSelect' || editedQuestion.questionType === 'TrueFalse') && (
+        <div>
+          <label className="block text-sm font-medium text-gray-700 mb-2">Options</label>
+          <div className="space-y-2">
+            {(editedQuestion.options || []).map((option: string, index: number) => (
+              <div key={index} className="flex items-center space-x-2">
+                <input
+                  type="radio"
+                  name="correctAnswer"
+                  checked={editedQuestion.correctAnswer === index || editedQuestion.correctAnswer === (index === 0 ? 'true' : 'false')}
+                  onChange={() => {
+                    if (editedQuestion.questionType === 'TrueFalse') {
+                      handleCorrectAnswerChange(index === 0 ? 'true' : 'false');
+                    } else {
+                      handleCorrectAnswerChange(index);
+                    }
+                  }}
+                  className="text-blue-600 focus:ring-blue-500"
+                />
+                <input
+                  type="text"
+                  value={option}
+                  onChange={(e) => handleOptionChange(index, e.target.value)}
+                  className="flex-1 px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                  placeholder={`Option ${index + 1}`}
+                />
+                {editedQuestion.questionType !== 'TrueFalse' && editedQuestion.options.length > 2 && (
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveOption(index)}
+                    className="text-red-600 hover:text-red-800"
+                  >
+                    <X className="h-5 w-5" />
+                  </button>
+                )}
+              </div>
+            ))}
+            {editedQuestion.questionType !== 'TrueFalse' && (
+              <button
+                type="button"
+                onClick={handleAddOption}
+                className="flex items-center space-x-1 text-sm text-blue-600 hover:text-blue-800"
+              >
+                <Plus className="h-4 w-4" />
+                <span>Add Option</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Fill in Blank */}
+      {editedQuestion.questionType === 'FillInBlank' && editedQuestion.fillInBlanks && (
+        <div>
+          <label className="block text-sm font-medium text-gray-700 mb-2">Fill-in Blanks</label>
+          <div className="space-y-2">
+            {editedQuestion.fillInBlanks.map((blank: any, index: number) => (
+              <div key={index} className="flex items-center space-x-2">
+                <input
+                  type="text"
+                  value={blank.text || ''}
+                  onChange={(e) => {
+                    const newBlanks = [...editedQuestion.fillInBlanks];
+                    newBlanks[index] = { ...blank, text: e.target.value };
+                    setEditedQuestion((prev: any) => ({ ...prev, fillInBlanks: newBlanks }));
+                  }}
+                  className="flex-1 px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                  placeholder={`Blank ${index + 1}`}
+                />
+                <input
+                  type="number"
+                  value={blank.correctIndex || 0}
+                  onChange={(e) => {
+                    const newBlanks = [...editedQuestion.fillInBlanks];
+                    newBlanks[index] = { ...blank, correctIndex: parseInt(e.target.value) };
+                    setEditedQuestion((prev: any) => ({ ...prev, fillInBlanks: newBlanks }));
+                  }}
+                  className="w-20 px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                  placeholder="Correct"
+                />
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Matching Pairs */}
+      {editedQuestion.questionType === 'Matching' && editedQuestion.matchingPairs && (
+        <div>
+          <label className="block text-sm font-medium text-gray-700 mb-2">Matching Pairs</label>
+          <div className="space-y-2">
+            {editedQuestion.matchingPairs.map((pair: any, index: number) => (
+              <div key={index} className="flex items-center space-x-2">
+                <input
+                  type="text"
+                  value={pair.leftItem || ''}
+                  onChange={(e) => {
+                    const newPairs = [...editedQuestion.matchingPairs];
+                    newPairs[index] = { ...pair, leftItem: e.target.value };
+                    setEditedQuestion((prev: any) => ({ ...prev, matchingPairs: newPairs }));
+                  }}
+                  className="flex-1 px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                  placeholder={`Left item ${index + 1}`}
+                />
+                <span className="text-gray-500">→</span>
+                <input
+                  type="text"
+                  value={pair.rightItem || ''}
+                  onChange={(e) => {
+                    const newPairs = [...editedQuestion.matchingPairs];
+                    newPairs[index] = { ...pair, rightItem: e.target.value };
+                    setEditedQuestion((prev: any) => ({ ...prev, matchingPairs: newPairs }));
+                  }}
+                  className="flex-1 px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                  placeholder={`Right item ${index + 1}`}
+                />
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Standard */}
+      <div>
+        <label className="block text-sm font-medium text-gray-700 mb-1">Standard</label>
+        <input
+          type="text"
+          value={editedQuestion.standard || ''}
+          onChange={(e) => handleChange('standard', e.target.value)}
+          className="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+          placeholder="e.g., CCSS.ELA-LITERACY.RL.3.1"
+        />
+      </div>
+
+      {/* Standard Focus */}
+      <div>
+        <label className="block text-sm font-medium text-gray-700 mb-1">Standard Focus (Optional)</label>
+        <input
+          type="text"
+          value={editedQuestion.standardFocus || ''}
+          onChange={(e) => handleChange('standardFocus', e.target.value)}
+          className="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+          placeholder="e.g., evidence, inference, modeling"
+        />
+        <p className="mt-1 text-xs text-gray-500">Sub-parameter/focus area within the standard</p>
+      </div>
+
+      {/* Content Focus */}
+      <div>
+        <label className="block text-sm font-medium text-gray-700 mb-1">Content Focus</label>
+        <input
+          type="text"
+          value={editedQuestion.contentFocus || ''}
+          onChange={(e) => handleChange('contentFocus', e.target.value)}
+          className="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+          placeholder="e.g., Main idea, Character analysis"
+        />
+      </div>
+
+      {/* Feedback Correct */}
+      <div>
+        <label className="block text-sm font-medium text-gray-700 mb-1">Feedback for Correct Answer (Optional)</label>
+        <textarea
+          value={editedQuestion.feedbackCorrect || ''}
+          onChange={(e) => handleChange('feedbackCorrect', e.target.value)}
+          rows={2}
+          className="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+          placeholder="Encouraging feedback shown when student answers correctly..."
+        />
+      </div>
+
+      {/* Feedback Incorrect */}
+      <div>
+        <label className="block text-sm font-medium text-gray-700 mb-1">Feedback for Incorrect Answer (Optional)</label>
+        <textarea
+          value={editedQuestion.feedbackIncorrect || ''}
+          onChange={(e) => handleChange('feedbackIncorrect', e.target.value)}
+          rows={2}
+          className="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+          placeholder="Constructive feedback explaining common misconceptions..."
+        />
+      </div>
+
+      {/* Expected Time */}
+      <div>
+        <label className="block text-sm font-medium text-gray-700 mb-1">Expected Time (seconds)</label>
+        <input
+          type="number"
+          value={editedQuestion.expectedTimeSec || 30}
+          onChange={(e) => handleChange('expectedTimeSec', parseInt(e.target.value) || 30)}
+          min={1}
+          className="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+        />
+      </div>
+
+      {/* Max Time (Optional) */}
+      <div>
+        <label className="block text-sm font-medium text-gray-700 mb-1">Max Time (seconds) - Optional</label>
+        <input
+          type="number"
+          value={editedQuestion.maxTimeSec || ''}
+          onChange={(e) => handleChange('maxTimeSec', e.target.value ? parseInt(e.target.value) : undefined)}
+          min={editedQuestion.expectedTimeSec || 30}
+          className="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+          placeholder="Optional"
+        />
+      </div>
+
+      {/* Description (for ShortAnswer/Essay) */}
+      {(editedQuestion.questionType === 'ShortAnswer' || editedQuestion.questionType === 'Essay') && (
+        <div>
+          <label className="block text-sm font-medium text-gray-700 mb-1">Description/Instructions</label>
+          <textarea
+            value={editedQuestion.description || ''}
+            onChange={(e) => handleChange('description', e.target.value)}
+            rows={3}
+            className="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+            placeholder="Additional instructions for students..."
+          />
+        </div>
+      )}
+
+      {/* Action Buttons */}
+      <div className="flex items-center justify-end space-x-3 pt-4 border-t">
+        <button
+          type="button"
+          onClick={onCancel}
+          className="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50"
+        >
+          Cancel
+        </button>
+        <button
+          type="button"
+          onClick={() => onSave(editedQuestion)}
+          className="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700"
+        >
+          Save Changes
+        </button>
+      </div>
     </div>
   );
 };

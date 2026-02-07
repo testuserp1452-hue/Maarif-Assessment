@@ -59,6 +59,25 @@ export type QuestionType = 'MCQ' | 'TrueFalse' | 'Matching' | 'FillInBlank' | 'S
 /** Source of the per-question time estimate (future use) */
 export type TimeSource = 'author' | 'AI' | 'empirical';
 
+/** Blueprint requirement - specifies how many questions needed from a standard */
+export interface BlueprintRequirement {
+  id: string; // Unique ID for this requirement
+  standard: string; // Standard code (e.g., "RL.4.1", "CCSS.ELA-LITERACY.RL.4.1")
+  count: number; // Number of questions needed
+  dokLevel?: number | number[]; // Optional: specific DOK level(s)
+  questionType?: QuestionType | QuestionType[]; // Optional: specific question type(s)
+  difficultyRange?: { min: number; max: number }; // Optional: difficulty range
+  standardFocus?: string; // Optional: specific standard focus
+}
+
+/** Blueprint - template for assessment question selection */
+export interface Blueprint {
+  id: string;
+  name: string;
+  requirements: BlueprintRequirement[];
+  totalQuestions: number; // Sum of all requirement counts
+}
+
 export interface Question {
   id: number;
   subjectId: number;
@@ -69,7 +88,13 @@ export interface Question {
   difficultyLevel: number;
   dokLevel?: number; // Depth of Knowledge level (1-4)
   standard?: string; // Standard identifier (e.g., NGSS, CGSA)
+  /** Sub-parameter/focus area within the standard (e.g., "evidence", "inference", "modeling") - suggested by AI or set by author */
+  standardFocus?: string;
   contentFocus?: string; // Content Focus description - parameters for DOK level used in AI grading
+  /** Feedback message shown when student answers correctly */
+  feedbackCorrect?: string;
+  /** Feedback message shown when student answers incorrectly (or common misconceptions) */
+  feedbackIncorrect?: string;
   questionType?: QuestionType;
   correctAnswer?: string; // For non-MCQ types
   questionMetadata?: any; // For complex question types (e.g., FillInBlank blanks structure)
@@ -79,6 +104,8 @@ export interface Question {
   maxTimeSec?: number;
   /** Optional: author | AI | empirical (future) */
   timeSource?: TimeSource;
+  /** Question lifecycle status: Draft, Operational, Rejected, Retired */
+  status?: 'Draft' | 'Operational' | 'Rejected' | 'Retired';
   createdBy?: number;
   createdAt?: string;
   createdByUsername?: string;
@@ -154,6 +181,8 @@ export interface AssessmentResult {
     correct: number; // 1 or 0
     reason: string; // Explanation
   };
+  feedbackCorrect?: string; // Feedback shown when answer is correct
+  feedbackIncorrect?: string; // Feedback shown when answer is incorrect
 }
 
 export interface DifficultyProgression {
@@ -218,6 +247,8 @@ export interface DetailedAssessmentResults {
     dateTaken: string;
     duration: number;
     mode?: 'Standard' | 'Adaptive';
+    archetype?: string;
+    archetypeDescription?: string;
   };
   statistics: {
     totalQuestions: number;
