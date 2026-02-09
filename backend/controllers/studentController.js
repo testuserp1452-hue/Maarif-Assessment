@@ -556,6 +556,8 @@ export const submitAnswer = async (req, res) => {
         [assessmentId]
       );
       
+      console.log(`[SHUFFLE-CHECK] Assessment ${assessmentId}, option_sequence: ${assignmentResult[0]?.option_sequence}`);
+      
       if (assignmentResult.length > 0 && assignmentResult[0].option_sequence === 'random') {
         // Get assignment ID for seed calculation
         const assignmentIdResult = await executeQuery(
@@ -578,9 +580,13 @@ export const submitAnswer = async (req, res) => {
           // Create deterministic seed based on assignmentId + questionId + studentId (same as in startStandardAssignment)
           const seed = assignmentId * 1000000 + questionId * 1000 + studentId;
           
+          console.log(`[SHUFFLE-CHECK] Question ${questionId}: Original options: ${JSON.stringify(originalOptions)}, original correct index: ${questionWithOptions[0].correct_option_index}, seed: ${seed}`);
+          
           // Create mapping: original index -> shuffled index
           const optionsWithIndex = originalOptions.map((opt, idx) => ({ opt, originalIdx: idx }));
           const shuffled = shuffleWithSeed([...optionsWithIndex], seed);
+          
+          console.log(`[SHUFFLE-CHECK] Shuffled options: ${JSON.stringify(shuffled.map(s => s.opt))}`);
           
           // Create reverse mapping: shuffled index -> original index
           optionShuffleMap = shuffled.map((item, shuffledIdx) => ({
@@ -590,6 +596,8 @@ export const submitAnswer = async (req, res) => {
           
           // Find the shuffled position of the original correct index
           shuffledCorrectIndex = shuffled.findIndex(item => item.originalIdx === questionWithOptions[0].correct_option_index);
+          
+          console.log(`[SHUFFLE-CHECK] Shuffled correct index: ${shuffledCorrectIndex}`);
           
           // For MultipleSelect, map all correct indices
           if (question.question_type === 'MultipleSelect' && questionWithOptions[0].correct_answer) {
@@ -866,6 +874,8 @@ export const submitAnswer = async (req, res) => {
       const correctIndexToCompare = optionShuffleMap ? shuffledCorrectIndex : question.correct_option_index;
       isCorrect = answerIndex === correctIndexToCompare;
       finalAnswerIndex = answerIndex;
+      
+      console.log(`[ANSWER-CHECK] Question ${questionId}: answerIndex=${answerIndex}, correctIndexToCompare=${correctIndexToCompare}, isCorrect=${isCorrect}, hasShuffleMap=${!!optionShuffleMap}, shuffledCorrectIndex=${shuffledCorrectIndex}, dbCorrectIndex=${question.correct_option_index}`);
     }
 
     // For Standard mode, get the question order from the request or calculate from existing responses
@@ -1672,24 +1682,36 @@ export const getAssessmentResults = async (req, res) => {
         }
       } else if (response.question_type === 'TrueFalse') {
         // For TrueFalse: selectedAnswer is 0 or 1 (or "true"/"false")
-        if (parsedSelectedAnswer === 0 || parsedSelectedAnswer === '0' || parsedSelectedAnswer === 'false') {
+        // In Standard mode with random options, we need to re-shuffle to get the correct text
+        let displayOptions = options;
+        let displayCorrectIndex = response.correct_option_index;
+        
+        if (isStandardMode && optionSequence === 'random' && options.length > 0) {
+          // Re-shuffle options using the same seed
+          const seed = assignmentId * 1000000 + response.question_id * 1000 + studentId;
+          const optionsWithIndex = options.map((opt, idx) => ({ opt, originalIdx: idx }));
+          const shuffled = shuffleWithSeed([...optionsWithIndex], seed);
+          
+          displayOptions = shuffled.map((item) => item.opt);
+          displayCorrectIndex = shuffled.findIndex(item => item.originalIdx === response.correct_option_index);
+        }
+        
+        // Use the (potentially shuffled) options array to get the text value
+        if (parsedSelectedAnswer !== null && parsedSelectedAnswer !== undefined && displayOptions.length >= 2) {
+          formattedSelectedAnswer = displayOptions[Number(parsedSelectedAnswer)] || 'N/A';
+        } else if (parsedSelectedAnswer === 0 || parsedSelectedAnswer === '0' || parsedSelectedAnswer === 'false') {
           formattedSelectedAnswer = 'False';
         } else if (parsedSelectedAnswer === 1 || parsedSelectedAnswer === '1' || parsedSelectedAnswer === 'true') {
           formattedSelectedAnswer = 'True';
-        } else if (options.length >= 2) {
-          // Fallback to options array
-          formattedSelectedAnswer = options[Number(parsedSelectedAnswer)] || 'N/A';
         }
         
         // Format correct answer
-        if (response.correct_option_index !== null && response.correct_option_index !== undefined) {
-          if (response.correct_option_index === 0 || response.correct_option_index === '0' || response.correct_option_index === 'false') {
-            formattedCorrectAnswer = 'False';
-          } else if (response.correct_option_index === 1 || response.correct_option_index === '1' || response.correct_option_index === 'true') {
-            formattedCorrectAnswer = 'True';
-          } else if (options.length >= 2) {
-            formattedCorrectAnswer = options[Number(response.correct_option_index)] || 'N/A';
-          }
+        if (displayCorrectIndex !== null && displayCorrectIndex !== undefined && displayOptions.length >= 2) {
+          formattedCorrectAnswer = displayOptions[Number(displayCorrectIndex)] || 'N/A';
+        } else if (response.correct_option_index === 0 || response.correct_option_index === '0' || response.correct_option_index === 'false') {
+          formattedCorrectAnswer = 'False';
+        } else if (response.correct_option_index === 1 || response.correct_option_index === '1' || response.correct_option_index === 'true') {
+          formattedCorrectAnswer = 'True';
         }
       } else if (response.question_type === 'ShortAnswer' || response.question_type === 'Essay') {
         // For ShortAnswer and Essay: selected_option_index contains the text answer directly
@@ -2106,22 +2128,37 @@ export const getLatestAssessmentDetails = async (req, res) => {
           console.error('Error parsing correct answer for MultipleSelect:', e);
         }
       } else if (response.question_type === 'TrueFalse') {
-        if (parsedSelectedAnswer === 0 || parsedSelectedAnswer === '0' || parsedSelectedAnswer === 'false') {
+        // For TrueFalse: selectedAnswer is 0 or 1 (or "true"/"false")
+        // In Standard mode with random options, we need to re-shuffle to get the correct text
+        let displayOptions = options;
+        let displayCorrectIndex = response.correct_option_index;
+        
+        if (isStandardMode2 && optionSequence2 === 'random' && options.length > 0) {
+          // Re-shuffle options using the same seed
+          const seed = assignmentId2 * 1000000 + response.question_id * 1000 + studentId;
+          const optionsWithIndex = options.map((opt, idx) => ({ opt, originalIdx: idx }));
+          const shuffled = shuffleWithSeed([...optionsWithIndex], seed);
+          
+          displayOptions = shuffled.map((item) => item.opt);
+          displayCorrectIndex = shuffled.findIndex(item => item.originalIdx === response.correct_option_index);
+        }
+        
+        // Use the (potentially shuffled) options array to get the text value
+        if (parsedSelectedAnswer !== null && parsedSelectedAnswer !== undefined && displayOptions.length >= 2) {
+          formattedSelectedAnswer = displayOptions[Number(parsedSelectedAnswer)] || 'N/A';
+        } else if (parsedSelectedAnswer === 0 || parsedSelectedAnswer === '0' || parsedSelectedAnswer === 'false') {
           formattedSelectedAnswer = 'False';
         } else if (parsedSelectedAnswer === 1 || parsedSelectedAnswer === '1' || parsedSelectedAnswer === 'true') {
           formattedSelectedAnswer = 'True';
-        } else if (options.length >= 2) {
-          formattedSelectedAnswer = options[Number(parsedSelectedAnswer)] || 'N/A';
         }
         
-        if (response.correct_option_index !== null && response.correct_option_index !== undefined) {
-          if (response.correct_option_index === 0 || response.correct_option_index === '0' || response.correct_option_index === 'false') {
-            formattedCorrectAnswer = 'False';
-          } else if (response.correct_option_index === 1 || response.correct_option_index === '1' || response.correct_option_index === 'true') {
-            formattedCorrectAnswer = 'True';
-          } else if (options.length >= 2) {
-            formattedCorrectAnswer = options[Number(response.correct_option_index)] || 'N/A';
-          }
+        // Format correct answer
+        if (displayCorrectIndex !== null && displayCorrectIndex !== undefined && displayOptions.length >= 2) {
+          formattedCorrectAnswer = displayOptions[Number(displayCorrectIndex)] || 'N/A';
+        } else if (response.correct_option_index === 0 || response.correct_option_index === '0' || response.correct_option_index === 'false') {
+          formattedCorrectAnswer = 'False';
+        } else if (response.correct_option_index === 1 || response.correct_option_index === '1' || response.correct_option_index === 'true') {
+          formattedCorrectAnswer = 'True';
         }
       } else if (response.question_type === 'ShortAnswer' || response.question_type === 'Essay') {
         // For ShortAnswer and Essay: selected_option_index contains the text answer directly

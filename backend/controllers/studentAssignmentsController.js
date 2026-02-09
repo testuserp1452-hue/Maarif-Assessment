@@ -64,12 +64,7 @@ export const getStudentAssignments = async (req, res) => {
         ast.due_date as dueDate,
         ast.is_completed as isCompleted,
         ast.completed_at as completedAt,
-        CASE 
-          WHEN EXISTS (
-            SELECT 1 FROM assignment_questions aq WHERE aq.assignment_id = a.id
-          ) THEN 'Standard'
-          ELSE 'Adaptive'
-        END as mode
+        a.assignment_mode as mode
       FROM assignments a
       JOIN assignment_students ast ON a.id = ast.assignment_id
       JOIN subjects s ON a.subject_id = s.id
@@ -104,12 +99,7 @@ export const getStudentAssignments = async (req, res) => {
         NULL as dueDate,
         0 as isCompleted,
         NULL as completedAt,
-        CASE 
-          WHEN EXISTS (
-            SELECT 1 FROM assignment_questions aq WHERE aq.assignment_id = a.id
-          ) THEN 'Standard'
-          ELSE 'Adaptive'
-        END as mode
+  a.assignment_mode as mode
       FROM assignments a
       JOIN subjects s ON a.subject_id = s.id
       JOIN grades g ON a.grade_id = g.id
@@ -185,12 +175,7 @@ export const getCompletedAssignments = async (req, res) => {
         ass.correct_answers as correctAnswers,
         ass.total_questions as assessmentTotalQuestions,
         ass.duration_minutes as durationMinutes,
-        CASE 
-          WHEN EXISTS (
-            SELECT 1 FROM assignment_questions aq WHERE aq.assignment_id = a.id
-          ) THEN 'Standard'
-          ELSE 'Adaptive'
-        END as mode
+        a.assignment_mode as mode
       FROM assignments a
       JOIN assignment_students ast ON a.id = ast.assignment_id
       JOIN subjects s ON a.subject_id = s.id
@@ -221,12 +206,7 @@ export const getCompletedAssignments = async (req, res) => {
         ass.correct_answers as correctAnswers,
         ass.total_questions as assessmentTotalQuestions,
         ass.duration_minutes as durationMinutes,
-        CASE 
-          WHEN EXISTS (
-            SELECT 1 FROM assignment_questions aq WHERE aq.assignment_id = a.id
-          ) THEN 'Standard'
-          ELSE 'Adaptive'
-        END as mode
+        a.assignment_mode as mode
       FROM assignments a
       JOIN subjects s ON a.subject_id = s.id
       JOIN grades g ON a.grade_id = g.id
