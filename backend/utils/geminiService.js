@@ -253,7 +253,18 @@ function createGradingPrompt({ questionText, dokLevel, description, studentRespo
 
 **CRITICAL GRADING GUIDELINES:**
 
-1. **Grade-Appropriate Expectations:**
+1. **MANDATORY VALIDATION - Answer Must Address the Question:**
+   - FIRST, check if the student's response is MEANINGFUL and actually ANSWERS the question asked.
+   - REJECT answers that:
+     * Are just copies or near-copies of the question text itself
+     * Are random text, gibberish, or unrelated to the question
+     * Do not attempt to answer what was asked (e.g., repeating "What happened at the beginning?" instead of answering)
+     * Are just the question rephrased or repeated with minor changes
+   - For an answer to be CORRECT, it must provide NEW information that answers the question, not just echo the question.
+   - Example REJECT: Q: "What happened at the beginning?" A: "What happened at the beginning of the story?" → INCORRECT
+   - Example ACCEPT: Q: "What happened at the beginning?" A: "The story started with a little girl finding a magic key." → CORRECT
+
+2. **Grade-Appropriate Expectations:**
 ${isEarlyElementary ? `   - This is an EARLY ELEMENTARY student (Grade ${gradeNum}). Expect simple, age-appropriate responses.
    - For Grade ${gradeNum}, DOK Level ${dokLevel} expectations should be ADJUSTED DOWNWARD.
    - A simple, direct answer that addresses the question is often sufficient, even for DOK Level ${dokLevel}.
@@ -265,26 +276,30 @@ ${isMiddleSchool ? `   - This is a MIDDLE SCHOOL student (Grade ${gradeNum}). Ex
    - DOK Level ${dokLevel} expectations apply, but be understanding of developing skills.` : ''}
 ${isHighSchool ? `   - This is a HIGH SCHOOL student (Grade ${gradeNum}). Full DOK Level ${dokLevel} expectations apply.` : ''}
 
-2. **Lenient Grading Standard (50% Rule):**
-   - Mark the answer as CORRECT (correct: 1) if it demonstrates AT LEAST 50% understanding or addresses the question meaningfully.
-   - Even partial understanding or partially correct answers should be marked as CORRECT.
-   - Only mark as INCORRECT (correct: 0) if the answer is completely wrong, off-topic, or shows no understanding.
+3. **Lenient Grading Standard (50% Rule) - ONLY for Valid Answers:**
+   - The 50% rule ONLY applies to answers that pass the mandatory validation above.
+   - For answers that actually address the question: mark as CORRECT (correct: 1) if they demonstrate AT LEAST 50% understanding.
+   - Even partial understanding or partially correct answers that address the question should be marked as CORRECT.
+   - Mark as INCORRECT (correct: 0) if the answer fails validation (copies question, off-topic, gibberish) OR shows no understanding of the topic.
 
-3. **DOK Level Expectations Adjusted for Grade:**
+4. **DOK Level Expectations Adjusted for Grade:**
    - DOK Level 1: Simple recall is sufficient. For Grade ${gradeNum || 'any'}, a basic fact or simple answer is acceptable.
    - DOK Level 2: Basic application or simple explanation. For Grade ${gradeNum || 'any'}, a simple reason or basic connection is acceptable.
    - DOK Level 3: Strategic thinking. For Grade ${gradeNum || 'any'}, expect basic reasoning, not complex analysis.
    - DOK Level 4: Extended thinking. For Grade ${gradeNum || 'any'}, expect some evidence or reasoning, not research-level depth.
 
-4. **Feedback Guidelines:**
+5. **Feedback Guidelines:**
    - NEVER use phrases like "try again", "retry", "attempt again", or "you can change your answer".
    - Students CANNOT edit their answers after submission.
    - Provide CONSTRUCTIVE feedback that acknowledges what they got right.
    - If marking as correct, provide ENCOURAGING feedback.
-   - If marking as incorrect, provide HELPFUL feedback explaining what was missing, NOT instructions to try again.
+   - If marking as INCORRECT (especially for copying the question), be clear: "Your answer appears to be a copy of the question. Please make sure to answer what is being asked, not repeat the question."
 
 **Your Task:**
-Evaluate the student's response with GRADE-APPROPRIATE expectations. Be LENIENT - if the answer shows 50% or more understanding, mark it as CORRECT.
+Evaluate the student's response following this ORDER:
+1. FIRST: Check if the answer passes MANDATORY VALIDATION (not a copy of the question, not gibberish, actually attempts to answer)
+2. SECOND: If it passes validation, apply the 50% understanding rule with grade-appropriate expectations
+3. Mark as INCORRECT if it fails step 1, regardless of any keywords or partial matches
 
 **Response Format:**
 You MUST respond with ONLY a valid JSON object in this exact format:
@@ -294,8 +309,8 @@ You MUST respond with ONLY a valid JSON object in this exact format:
 }
 
 Where:
-- "correct" is either 1 (acceptable/correct - use if 50%+ understanding) or 0 (only if completely wrong/off-topic)
-- "reason" is a brief 1-2 line explanation that is ENCOURAGING and CONSTRUCTIVE. Never use "try again" language.
+- "correct" is either 1 (acceptable/correct - ONLY if answer passes validation AND shows 50%+ understanding) or 0 (if answer fails validation OR shows no understanding)
+- "reason" is a brief 1-2 line explanation. For INCORRECT answers due to copying the question, clearly state: "Your answer appears to be a copy of the question text. Please make sure to answer what is being asked, not repeat the question."
 
 **Example Responses:**
 
@@ -305,13 +320,19 @@ For a CORRECT answer (Grade 1, DOK 2):
   "reason": "Great job! You identified your favorite color and gave a reason. Your answer shows good thinking for Grade 1."
 }
 
-For an INCORRECT answer (only if completely wrong):
+For an INCORRECT answer (copying the question):
 {
   "correct": 0,
-  "reason": "Your answer doesn't match the question. Remember to read the question carefully and answer what is being asked."
+  "reason": "Your answer appears to be a copy of the question text. Please make sure to answer what is being asked, not repeat the question."
 }
 
-Now evaluate the student's response with GRADE-APPROPRIATE, LENIENT standards and provide your JSON response:`;
+For an INCORRECT answer (off-topic/gibberish):
+{
+  "correct": 0,
+  "reason": "Your answer doesn't address the question. Please provide a response that answers what was asked."
+}
+
+Now evaluate the student's response with STRICT validation first, then grade-appropriate, lenient standards. Provide your JSON response:`;
 }
 
 /**
@@ -978,23 +999,34 @@ ${questionTypes.map(qt => `- ${qt.count}x ${qt.type}`).join('\n')}
 
 **Requirements for Each Question:**
 
-1. **Core Content:**
+1. **CRITICAL CONSTRAINT - Self-Contained Questions Only:**
+   - All questions MUST be self-contained and answerable WITHOUT external context.
+   - DO NOT generate questions about:
+     * Specific stories, chapters, or texts (e.g., "What happened at the beginning of the story?")
+     * Characters from books (e.g., "Who is the main character? Describe them.")
+     * Plot points that require reading a specific text (e.g., "What is the problem in the story?")
+     * Any content that assumes knowledge of curriculum materials not provided
+   - ONLY generate questions that provide all necessary information within the question itself.
+   - Example GOOD: "Which of the following is the capital of France?" (self-contained)
+   - Example BAD: "What is the main idea of the story we read?" (requires external context)
+
+2. **Core Content:**
    - questionText: Clear, grade-appropriate question stem
    - description: Instructions/guidance (especially for ShortAnswer/Essay)
    - options: Array of 4 options for MCQ/MultipleSelect, 2 for TrueFalse, empty for others
    - correctAnswer: Correct answer(s) in appropriate format
 
-2. **Quality Layer:**
+3. **Quality Layer:**
    - feedbackCorrect: Encouraging feedback for correct answer
    - feedbackIncorrect: Constructive feedback explaining common misconceptions
    - expectedTimeSec: Realistic time estimate (30s for MCQ/TrueFalse, 60-120s for ShortAnswer/Essay, etc.)
 
-3. **Tagging Layer:**
+4. **Tagging Layer:**
    - standard: The standard code/framework provided
    - standardFocus: Sub-parameter/focus area within the standard (e.g., "evidence", "inference", "modeling")
    - dokLevel: Appropriate DOK level (1-4) based on question complexity
    - contentFocus: Content focus description aligned with DOK level
-   - difficultyLevel: Growth Metric Score (100-350) appropriate for grade and DOK level
+   - difficultyLevel: Growth Metric Score (100-350) Where 100 means easiest questions possible based on the context and 350 means the most difficult questions possible based appropriate for grade and DOK level
    - competencyIds: Array of 1-3 competency IDs (from the available competencies list) that are most relevant to this question. Use the competency IDs provided in the list above.
 
 **Question Type Specifications:**
@@ -1002,7 +1034,7 @@ ${questionTypes.map(qt => `- ${qt.count}x ${qt.type}`).join('\n')}
 - **MCQ (Multiple Choice)**: 4 options, one correct, clear distractors
 - **MultipleSelect**: 4 options, 2-3 correct answers
 - **TrueFalse**: 2 options (True/False), one correct
-- **FillInBlank**: Question text with blanks (use ___ or {0}, {1}). MUST provide fillInBlanks array: [{"options": ["option1", "option2", ...], "correctIndex": 0}, ...]. Each blank MUST have at least 2 options.
+- **FillInBlank**: Question text with blanks (use ___ or {0}, {1}). MUST provide fillInBlanks array: [{"options": ["option1", "option2", ...], "correctIndex": 0}, ...]. Each blank MUST have at least 2 options. And for each blank compulsarily use 3 underscores (___) ONLY, not 4 not 2, 3 Underscores exactly for each blank.
 - **Matching**: Left column items and right column items, provide correct pairs. MUST provide matchingPairs array: [{"leftItem": "item1", "rightItem": "match1", "correctMatch": 0}, ...] OR questionMetadata with leftItems/rightItems/correctPairs structure.
 - **ShortAnswer**: Open-ended, requires 2-3 sentence response, max 100 words
 - **Essay**: Open-ended, requires detailed response, no word limit
@@ -1104,8 +1136,61 @@ Now generate the questions:`;
       throw new Error('AI response is not an array of questions');
     }
     
+    // Filter out questions that require external curriculum context
+    const forbiddenPatterns = [
+      /what happened at the beginning/i,
+      /what happened at the end/i,
+      /what happened in the story/i,
+      /what happened in the chapter/i,
+      /who is the main character/i,
+      /describe the main character/i,
+      /what is the problem in the story/i,
+      /what is the solution in the story/i,
+      /what is the main idea of the story/i,
+      /what do you think will happen next/i,
+      /why did the character/i,
+      /how did the character/i,
+      /what did the character do/i,
+      /in the story we read/i,
+      /in the chapter we read/i,
+      /according to the story/i,
+      /according to the passage/i,
+      /in the passage/i,
+      /the story describes/i,
+      /the author describes/i,
+      /based on the story/i,
+      /based on the passage/i,
+      /based on the text/i,
+      /from the story/i,
+      /from the passage/i,
+      /read about/i,
+      /we learned about/i
+    ];
+    
+    const filteredQuestions = parsed.filter((q, idx) => {
+      const questionText = (q.questionText || '').toLowerCase();
+      const description = (q.description || '').toLowerCase();
+      const combinedText = questionText + ' ' + description;
+      
+      for (const pattern of forbiddenPatterns) {
+        if (pattern.test(combinedText)) {
+          console.warn(`[AI FILTER] Rejected question ${idx + 1}: "${q.questionText}" - Requires external context`);
+          return false;
+        }
+      }
+      return true;
+    });
+    
+    if (filteredQuestions.length < parsed.length) {
+      console.warn(`[AI FILTER] Filtered out ${parsed.length - filteredQuestions.length} questions that require external curriculum context`);
+    }
+    
+    if (filteredQuestions.length === 0) {
+      throw new Error('All generated questions were filtered out because they require external curriculum context. Please try again with different parameters.');
+    }
+    
     // Validate each question has required fields
-    const validatedQuestions = parsed.map((q, idx) => {
+    const validatedQuestions = filteredQuestions.map((q, idx) => {
       if (!q.questionType || !q.questionText) {
         throw new Error(`Question ${idx + 1} is missing required fields (questionType, questionText)`);
       }

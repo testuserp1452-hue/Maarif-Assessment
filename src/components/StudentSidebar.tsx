@@ -5,7 +5,7 @@ import {
   FileText,
   BarChart3,
   Menu,
-  X
+  ArrowLeft
 } from 'lucide-react';
 
 interface StudentSidebarProps {
@@ -26,9 +26,9 @@ const StudentSidebar: React.FC<StudentSidebarProps> = ({
         {/* Sidebar Toggle Button */}
         <button
           onClick={() => setSidebarOpen(!sidebarOpen)}
-          className="w-full flex items-center justify-center p-2 mb-4 text-gray-600 hover:bg-gray-100 rounded-lg transition-colors"
+          className="w-full flex items-center justify-end p-2 mb-4 text-gray-600 rounded-lg transition-colors"
         >
-          {sidebarOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+          {sidebarOpen ? <ArrowLeft className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
         </button>
 
         {/* Navigation Items */}

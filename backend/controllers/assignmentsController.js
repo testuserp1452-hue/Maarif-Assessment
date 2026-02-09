@@ -109,8 +109,8 @@ export const createAssignment = async (req, res) => {
       const [assignmentResult] = await connection.execute(`
         INSERT INTO assignments 
         (name, description, subject_id, grade_id, created_by, time_limit_minutes, 
-         total_questions, is_active, is_published, question_sequence, option_sequence, difficulty_level, start_date, end_date, computed_duration_sec, target_duration_sec, buffer_percent)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         total_questions, is_active, is_published, question_sequence, option_sequence, difficulty_level, start_date, end_date, computed_duration_sec, target_duration_sec, buffer_percent, assignment_mode)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `, [
         general.title,
         general.description || null,
@@ -128,7 +128,8 @@ export const createAssignment = async (req, res) => {
         endDateTime,
         computedDurationSec,
         targetDurationSec,
-        bufferPercent
+        bufferPercent,
+        mode || 'Adaptive'
       ]);
 
       const assignmentId = assignmentResult.insertId;
@@ -218,6 +219,7 @@ export const createAssignment = async (req, res) => {
           a.question_sequence as questionSequence,
           a.option_sequence as optionSequence,
           a.difficulty_level as difficultyLevel,
+          a.assignment_mode as mode,
           a.created_at as createdAt,
           a.computed_duration_sec as computedDurationSec,
           a.target_duration_sec as targetDurationSec,
@@ -270,6 +272,7 @@ export const getAllAssignments = async (req, res) => {
         a.question_sequence as questionSequence,
         a.option_sequence as optionSequence,
         a.difficulty_level as difficultyLevel,
+        a.assignment_mode as mode,
         a.created_at as createdAt,
         a.updated_at as updatedAt,
         a.computed_duration_sec as computedDurationSec,
@@ -277,13 +280,7 @@ export const getAllAssignments = async (req, res) => {
         a.buffer_percent as bufferPercent,
         s.name as subjectName,
         g.display_name as gradeName,
-        u.username as createdByName,
-        CASE 
-          WHEN EXISTS (
-            SELECT 1 FROM assignment_questions aq WHERE aq.assignment_id = a.id
-          ) THEN 'Standard'
-          ELSE 'Adaptive'
-        END as mode
+        u.username as createdByName
       FROM assignments a
       JOIN subjects s ON a.subject_id = s.id
       JOIN grades g ON a.grade_id = g.id
@@ -320,6 +317,7 @@ export const getAssignmentById = async (req, res) => {
         a.question_sequence as questionSequence,
         a.option_sequence as optionSequence,
         a.difficulty_level as difficultyLevel,
+        a.assignment_mode as mode,
         a.created_at as createdAt,
         a.updated_at as updatedAt,
         a.computed_duration_sec as computedDurationSec,
