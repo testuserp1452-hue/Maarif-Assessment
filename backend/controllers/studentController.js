@@ -927,19 +927,41 @@ export const submitAnswer = async (req, res) => {
     if (elapsedMinutes >= session.timeLimitMinutes) {
       const duration = elapsedMinutes;
 
-      // Calculate average difficulty across all attempted questions in this assessment
-      const avgResult = await executeQuery(
-        'SELECT AVG(question_difficulty) as avg_difficulty FROM assessment_responses WHERE assessment_id = ?',
-        [assessmentId]
-      );
-      const ritScore = Math.round(avgResult[0].avg_difficulty || question.difficulty_level);
-
       // Calculate correct answers count
       const correctAnswersResult = await executeQuery(
         'SELECT COUNT(*) as correct_count FROM assessment_responses WHERE assessment_id = ? AND is_correct = 1',
         [assessmentId]
       );
       const correctAnswers = correctAnswersResult[0].correct_count;
+
+      let ritScore;
+      const totalResponses = session.questionCount;
+      
+      // For Standard mode: Use corrected formula based on accuracy and correct question difficulty
+      if (assessment.assessment_mode === 'Standard' && totalResponses > 0) {
+        const accuracy = correctAnswers / totalResponses;
+        
+        // Calculate average difficulty of CORRECT questions only
+        const avgCorrectResult = await executeQuery(
+          'SELECT AVG(question_difficulty) as avg_correct_difficulty FROM assessment_responses WHERE assessment_id = ? AND is_correct = 1',
+          [assessmentId]
+        );
+        const avgCorrectDifficulty = avgCorrectResult[0].avg_correct_difficulty || 0;
+        
+        // Apply corrected Standard mode formula:
+        // FinalScore = (AvgDifficultyOfCorrectQuestions × Accuracy) + (100 × (1 - Accuracy))
+        ritScore = Math.round((avgCorrectDifficulty * accuracy) + (100 * (1 - accuracy)));
+        
+        console.log(`[TIME-SCORE-Standard] Assessment ${assessmentId}: avgCorrect=${avgCorrectDifficulty}, accuracy=${accuracy}, score=${ritScore}`);
+      } else {
+        // For Adaptive mode: Use average difficulty of all attempted questions
+        const avgResult = await executeQuery(
+          'SELECT AVG(question_difficulty) as avg_difficulty FROM assessment_responses WHERE assessment_id = ?',
+          [assessmentId]
+        );
+        ritScore = Math.round(avgResult[0].avg_difficulty || question.difficulty_level);
+        console.log(`[TIME-SCORE-Adaptive] Assessment ${assessmentId}: avgDifficulty=${avgResult[0].avg_difficulty}, score=${ritScore}`);
+      }
 
       // Update assessment with Growth Metric score
       await executeQuery(
@@ -1000,19 +1022,41 @@ export const submitAnswer = async (req, res) => {
     if (session.questionCount >= session.maxQuestions) {
       const duration = Math.round((Date.now() - session.startTime) / 60000); // minutes
 
-      // Calculate average difficulty across all attempted questions in this assessment
-      const avgResult = await executeQuery(
-        'SELECT AVG(question_difficulty) as avg_difficulty FROM assessment_responses WHERE assessment_id = ?',
-        [assessmentId]
-      );
-      const ritScore = Math.round(avgResult[0].avg_difficulty || question.difficulty_level);
-
       // Calculate correct answers count
       const correctAnswersResult = await executeQuery(
         'SELECT COUNT(*) as correct_count FROM assessment_responses WHERE assessment_id = ? AND is_correct = 1',
         [assessmentId]
       );
       const correctAnswers = correctAnswersResult[0].correct_count;
+
+      let ritScore;
+      
+      // For Standard mode: Use corrected formula based on accuracy and correct question difficulty
+      if (assessment.assessment_mode === 'Standard') {
+        const totalResponses = session.questionCount;
+        const accuracy = totalResponses > 0 ? correctAnswers / totalResponses : 0;
+        
+        // Calculate average difficulty of CORRECT questions only
+        const avgCorrectResult = await executeQuery(
+          'SELECT AVG(question_difficulty) as avg_correct_difficulty FROM assessment_responses WHERE assessment_id = ? AND is_correct = 1',
+          [assessmentId]
+        );
+        const avgCorrectDifficulty = avgCorrectResult[0].avg_correct_difficulty || 0;
+        
+        // Apply corrected Standard mode formula:
+        // FinalScore = (AvgDifficultyOfCorrectQuestions × Accuracy) + (100 × (1 - Accuracy))
+        ritScore = Math.round((avgCorrectDifficulty * accuracy) + (100 * (1 - accuracy)));
+        
+        console.log(`[DYNAMIC-SCORE-Standard] Assessment ${assessmentId}: avgCorrect=${avgCorrectDifficulty}, accuracy=${accuracy}, score=${ritScore}`);
+      } else {
+        // For Adaptive mode: Use average difficulty of all attempted questions
+        const avgResult = await executeQuery(
+          'SELECT AVG(question_difficulty) as avg_difficulty FROM assessment_responses WHERE assessment_id = ?',
+          [assessmentId]
+        );
+        ritScore = Math.round(avgResult[0].avg_difficulty || question.difficulty_level);
+        console.log(`[DYNAMIC-SCORE-Adaptive] Assessment ${assessmentId}: avgDifficulty=${avgResult[0].avg_difficulty}, score=${ritScore}`);
+      }
 
       // Update assessment with Growth Metric score
       await executeQuery(
@@ -1091,19 +1135,28 @@ export const submitAnswer = async (req, res) => {
         const startTime = assessment.created_at ? new Date(assessment.created_at).getTime() : Date.now();
         const duration = Math.round((Date.now() - startTime) / 60000);
         
-        // Calculate average difficulty across all attempted questions
-        const avgResult = await executeQuery(
-          'SELECT AVG(question_difficulty) as avg_difficulty FROM assessment_responses WHERE assessment_id = ?',
-          [assessmentId]
-        );
-        const ritScore = Math.round(avgResult[0].avg_difficulty || question.difficulty_level);
-        
         // Calculate correct answers count
         const correctAnswersResult = await executeQuery(
           'SELECT COUNT(*) as correct_count FROM assessment_responses WHERE assessment_id = ? AND is_correct = 1',
           [assessmentId]
         );
         const correctAnswers = correctAnswersResult[0].correct_count;
+        
+        // Calculate accuracy
+        const accuracy = correctAnswers / totalResponses;
+        
+        // For Standard mode: Calculate average difficulty of CORRECT questions only
+        const avgCorrectResult = await executeQuery(
+          'SELECT AVG(question_difficulty) as avg_correct_difficulty FROM assessment_responses WHERE assessment_id = ? AND is_correct = 1',
+          [assessmentId]
+        );
+        const avgCorrectDifficulty = avgCorrectResult[0].avg_correct_difficulty || 0;
+        
+        // Apply corrected Standard mode formula:
+        // FinalScore = (AvgDifficultyOfCorrectQuestions × Accuracy) + (100 × (1 - Accuracy))
+        const ritScore = Math.round((avgCorrectDifficulty * accuracy) + (100 * (1 - accuracy)));
+        
+        console.log(`[STANDARD-SCORE] Assessment ${assessmentId}: avgCorrect=${avgCorrectDifficulty}, accuracy=${accuracy}, score=${ritScore}`);
         
         // Update assessment with Growth Metric score
         await executeQuery(
