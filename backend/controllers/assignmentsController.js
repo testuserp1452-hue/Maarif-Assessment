@@ -71,6 +71,35 @@ export const createAssignment = async (req, res) => {
       // Start transaction (must use query, not execute for transaction commands)
       await connection.query('START TRANSACTION');
 
+      // Duration intelligence: compute from questions (Standard mode) and store target/buffer
+      let computedDurationSec = null;
+      if (mode === 'Standard' && questions && questions.length > 0) {
+        const placeholders = questions.map(() => '?').join(',');
+        const [sumRows] = await connection.execute(
+          `SELECT COALESCE(SUM(expected_time_sec), 0) as total FROM questions WHERE id IN (${placeholders})`,
+          questions
+        );
+        computedDurationSec = sumRows[0]?.total ?? 0;
+      }
+      const bufferPercent = general.bufferPercent != null && !isNaN(general.bufferPercent)
+        ? Math.min(100, Math.max(0, Number(general.bufferPercent)))
+        : 0;
+      
+      // Auto-compute timeLimitMinutes if not provided (from computed duration + buffer)
+      let finalTimeLimitMinutes = general.timeLimitMinutes;
+      if ((finalTimeLimitMinutes == null || finalTimeLimitMinutes === 0) && computedDurationSec != null && computedDurationSec > 0) {
+        const bufferSec = Math.round(computedDurationSec * (bufferPercent / 100));
+        const finalDurationSec = computedDurationSec + bufferSec;
+        finalTimeLimitMinutes = Math.ceil(finalDurationSec / 60); // Round up to nearest minute
+      } else if (finalTimeLimitMinutes == null || finalTimeLimitMinutes === 0) {
+        // Fallback for Adaptive mode or when no questions yet
+        finalTimeLimitMinutes = 30; // Default
+      }
+      
+      const targetDurationSec = (finalTimeLimitMinutes != null && finalTimeLimitMinutes > 0)
+        ? Math.round(Number(finalTimeLimitMinutes) * 60)
+        : null;
+
       // Create assignment record
       // Start date: automatically set to 00:00:00
       const startDateTime = `${assign.startDate} ${startTime}:00`;
@@ -80,15 +109,15 @@ export const createAssignment = async (req, res) => {
       const [assignmentResult] = await connection.execute(`
         INSERT INTO assignments 
         (name, description, subject_id, grade_id, created_by, time_limit_minutes, 
-         total_questions, is_active, is_published, question_sequence, option_sequence, difficulty_level, start_date, end_date)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         total_questions, is_active, is_published, question_sequence, option_sequence, difficulty_level, start_date, end_date, computed_duration_sec, target_duration_sec, buffer_percent)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `, [
         general.title,
         general.description || null,
         general.subjectId,
         general.gradeId,
         createdBy,
-        general.timeLimitMinutes,
+        finalTimeLimitMinutes,
         general.questionCount,
         1, // is_active
         1, // is_published (published by default)
@@ -96,7 +125,10 @@ export const createAssignment = async (req, res) => {
         general.optionSequence || 'fixed',
         general.difficultyLevel || 225,
         startDateTime,
-        endDateTime
+        endDateTime,
+        computedDurationSec,
+        targetDurationSec,
+        bufferPercent
       ]);
 
       const assignmentId = assignmentResult.insertId;
@@ -187,6 +219,9 @@ export const createAssignment = async (req, res) => {
           a.option_sequence as optionSequence,
           a.difficulty_level as difficultyLevel,
           a.created_at as createdAt,
+          a.computed_duration_sec as computedDurationSec,
+          a.target_duration_sec as targetDurationSec,
+          a.buffer_percent as bufferPercent,
           s.name as subjectName,
           g.display_name as gradeName
         FROM assignments a
@@ -237,6 +272,9 @@ export const getAllAssignments = async (req, res) => {
         a.difficulty_level as difficultyLevel,
         a.created_at as createdAt,
         a.updated_at as updatedAt,
+        a.computed_duration_sec as computedDurationSec,
+        a.target_duration_sec as targetDurationSec,
+        a.buffer_percent as bufferPercent,
         s.name as subjectName,
         g.display_name as gradeName,
         u.username as createdByName,
@@ -284,6 +322,9 @@ export const getAssignmentById = async (req, res) => {
         a.difficulty_level as difficultyLevel,
         a.created_at as createdAt,
         a.updated_at as updatedAt,
+        a.computed_duration_sec as computedDurationSec,
+        a.target_duration_sec as targetDurationSec,
+        a.buffer_percent as bufferPercent,
         s.name as subjectName,
         g.display_name as gradeName
       FROM assignments a
@@ -354,11 +395,48 @@ export const updateAssignment = async (req, res) => {
 
       // Update assignment
       if (general) {
+        const bufferPercent = general.bufferPercent != null && !isNaN(general.bufferPercent)
+          ? Math.min(100, Math.max(0, Number(general.bufferPercent)))
+          : 0;
+        
+        // Get computed duration if questions exist (for auto-computation)
+        let computedDurationSec = null;
+        if (questions && Array.isArray(questions) && questions.length > 0) {
+          const placeholders = questions.map(() => '?').join(',');
+          const [sumRows] = await connection.execute(
+            `SELECT COALESCE(SUM(expected_time_sec), 0) as total FROM questions WHERE id IN (${placeholders})`,
+            questions
+          );
+          computedDurationSec = sumRows[0]?.total ?? 0;
+        } else {
+          // Get existing computed duration from assignment
+          const [existing] = await connection.execute(
+            'SELECT computed_duration_sec FROM assignments WHERE id = ?',
+            [id]
+          );
+          computedDurationSec = existing[0]?.computed_duration_sec ?? null;
+        }
+        
+        // Auto-compute timeLimitMinutes if not provided
+        let finalTimeLimitMinutes = general.timeLimitMinutes;
+        if ((finalTimeLimitMinutes == null || finalTimeLimitMinutes === 0) && computedDurationSec != null && computedDurationSec > 0) {
+          const bufferSec = Math.round(computedDurationSec * (bufferPercent / 100));
+          const finalDurationSec = computedDurationSec + bufferSec;
+          finalTimeLimitMinutes = Math.ceil(finalDurationSec / 60);
+        } else if (finalTimeLimitMinutes == null || finalTimeLimitMinutes === 0) {
+          finalTimeLimitMinutes = 30; // Default fallback
+        }
+        
+        const targetDurationSec = (finalTimeLimitMinutes != null && finalTimeLimitMinutes > 0)
+          ? Math.round(Number(finalTimeLimitMinutes) * 60)
+          : null;
+        
         await connection.execute(`
           UPDATE assignments 
           SET name = ?, description = ?, subject_id = ?, grade_id = ?,
               time_limit_minutes = ?, total_questions = ?,
               question_sequence = ?, option_sequence = ?, difficulty_level = ?,
+              target_duration_sec = ?, buffer_percent = ?,
               updated_at = CURRENT_TIMESTAMP
           WHERE id = ?
         `, [
@@ -366,11 +444,13 @@ export const updateAssignment = async (req, res) => {
           general.description || null,
           general.subjectId,
           general.gradeId,
-          general.timeLimitMinutes,
+          finalTimeLimitMinutes,
           general.questionCount,
           general.questionSequence || 'fixed',
           general.optionSequence || 'fixed',
           general.difficultyLevel || 225,
+          targetDurationSec,
+          bufferPercent,
           id
         ]);
       }
@@ -387,6 +467,31 @@ export const updateAssignment = async (req, res) => {
             (assignment_id, question_id, question_order, points)
             VALUES (?, ?, ?, ?)
           `, [id, questions[i], i + 1, 1.00]);
+        }
+        // Recompute duration from questions
+        const placeholders = questions.map(() => '?').join(',');
+        const [sumRows] = await connection.execute(
+          `SELECT COALESCE(SUM(expected_time_sec), 0) as total FROM questions WHERE id IN (${placeholders})`,
+          questions
+        );
+        const computedDurationSec = sumRows[0]?.total ?? 0;
+        await connection.execute(
+          'UPDATE assignments SET computed_duration_sec = ? WHERE id = ?',
+          [computedDurationSec, id]
+        );
+        
+        // If timeLimitMinutes was null, recompute it now
+        if (general && (!general.timeLimitMinutes || general.timeLimitMinutes === 0)) {
+          const bufferPercent = general.bufferPercent != null && !isNaN(general.bufferPercent)
+            ? Math.min(100, Math.max(0, Number(general.bufferPercent)))
+            : 0;
+          const bufferSec = Math.round(computedDurationSec * (bufferPercent / 100));
+          const finalDurationSec = computedDurationSec + bufferSec;
+          const autoTimeLimit = Math.ceil(finalDurationSec / 60);
+          await connection.execute(
+            'UPDATE assignments SET time_limit_minutes = ?, target_duration_sec = ? WHERE id = ?',
+            [autoTimeLimit, Math.round(autoTimeLimit * 60), id]
+          );
         }
       }
 
@@ -407,7 +512,10 @@ export const updateAssignment = async (req, res) => {
           a.question_sequence as questionSequence,
           a.option_sequence as optionSequence,
           a.difficulty_level as difficultyLevel,
-          a.updated_at as updatedAt
+          a.updated_at as updatedAt,
+          a.computed_duration_sec as computedDurationSec,
+          a.target_duration_sec as targetDurationSec,
+          a.buffer_percent as bufferPercent
         FROM assignments a
         WHERE a.id = ?
       `, [id]);

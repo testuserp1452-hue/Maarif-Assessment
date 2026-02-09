@@ -864,6 +864,23 @@ const ResultsPage: React.FC = () => {
             )}
           </div>
 
+          {/* Archetype Section */}
+          {results.assessment.archetype && (
+            <div className="mt-6 mb-6">
+              <div className="bg-gradient-to-r from-amber-50 via-orange-50 to-amber-50 border border-orange-200 rounded-xl p-6 text-center">
+                <div className="mb-2">
+                  <span className="text-2xl font-bold text-gray-900">You are a </span>
+                  <span className="text-2xl font-bold text-orange-700">{results.assessment.archetype}</span>
+                </div>
+                {results.assessment.archetypeDescription && (
+                  <p className="text-lg text-gray-700 italic">
+                    {results.assessment.archetypeDescription}
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
+
           {/* Detailed Stats Grid */}
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
             <div className="bg-emerald-50 p-6 rounded-xl border border-emerald-200">
@@ -1213,6 +1230,46 @@ const ResultsPage: React.FC = () => {
                           response.isCorrect ? 'text-emerald-700' : 'text-red-700'
                         }`}>
                           {response.aiGradingResult.reason}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                )}
+                
+                {/* Show Feedback for non-essay/short-answer questions */}
+                {response.questionType !== 'ShortAnswer' && response.questionType !== 'Essay' && (
+                  <div className={`mt-3 p-3 rounded-lg border ${
+                    response.isCorrect 
+                      ? 'bg-emerald-50 border-emerald-200' 
+                      : 'bg-amber-50 border-amber-200'
+                  }`}>
+                    <div className="flex items-start space-x-2">
+                      <div className={`mt-0.5 flex-shrink-0 ${
+                        response.isCorrect ? 'text-emerald-600' : 'text-amber-600'
+                      }`}>
+                        {response.isCorrect ? (
+                          <svg className="h-4 w-4" fill="currentColor" viewBox="0 0 20 20">
+                            <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
+                          </svg>
+                        ) : (
+                          <svg className="h-4 w-4" fill="currentColor" viewBox="0 0 20 20">
+                            <path fillRule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7 4a1 1 0 11-2 0 1 1 0 012 0zm-1-9a1 1 0 00-1 1v4a1 1 0 102 0V6a1 1 0 00-1-1z" clipRule="evenodd" />
+                          </svg>
+                        )}
+                      </div>
+                      <div className="flex-1">
+                        <p className={`text-sm font-medium ${
+                          response.isCorrect ? 'text-emerald-800' : 'text-amber-800'
+                        }`}>
+                          {response.isCorrect ? 'Feedback' : 'Feedback'}
+                        </p>
+                        <p className={`text-sm mt-1 ${
+                          response.isCorrect ? 'text-emerald-700' : 'text-amber-700'
+                        }`}>
+                          {response.isCorrect 
+                            ? (response.feedbackCorrect || 'Well done! You answered correctly.')
+                            : (response.feedbackIncorrect || 'Review this concept and try again.')
+                          }
                         </p>
                       </div>
                     </div>

@@ -1,5 +1,5 @@
 import jsPDF from 'jspdf';
-import maarifLogo from '../images/Marrif_V 1.1.png';
+import maarifLogo from '../images/maarif_logo.png';
 
 // Helper to load Maarif logo as base64
 const loadLogoAsBase64 = async (): Promise<string | null> => {
@@ -23,7 +23,7 @@ const loadLogoAsBase64 = async (): Promise<string | null> => {
     } catch (e) {
       console.warn('Failed to load logo via import:', e);
     }
-    const fallbackPaths = ['/src/images/Marrif_V 1.1.png', '/images/Marrif_V 1.1.png', './src/images/Marrif_V 1.1.png'];
+    const fallbackPaths = ['/src/images/maarif_logo.png', '/images/maarif_logo.png', './src/images/maarif_logo.png'];
     for (const path of fallbackPaths) {
       try {
         const response = await fetch(path);

@@ -1,6 +1,7 @@
 import { executeQuery } from '../config/database.js';
 import bcrypt from 'bcryptjs';
 import { convertImagePlaceholders } from '../utils/imagePlaceholder.js';
+import { generateQuestions as generateQuestionsAI } from '../utils/geminiService.js';
 
 // Seeded random number generator for deterministic shuffling (for option shuffling)
 function seededRandom(seed) {
@@ -1080,7 +1081,7 @@ export const createBulkQuestions = async (req, res) => {
 // Create new question
 export const createQuestion = async (req, res) => {
   try {
-    let { subjectId, gradeId, questionText, options, correctOptionIndex, difficultyLevel, dokLevel, standard, contentFocus, competencies, questionType, correctAnswer, questionMetadata } = req.body;
+    let { subjectId, gradeId, questionText, options, correctOptionIndex, difficultyLevel, dokLevel, standard, standardFocus, contentFocus, feedbackCorrect, feedbackIncorrect, competencies, questionType, correctAnswer, questionMetadata, expectedTimeSec, maxTimeSec, timeSource, status } = req.body;
 
     // Convert image placeholders to img tags in question text
     questionText = convertImagePlaceholders(questionText, req);
@@ -1380,11 +1381,21 @@ export const createQuestion = async (req, res) => {
       finalQuestionMetadata = typeof questionMetadata === 'string' ? questionMetadata : JSON.stringify(questionMetadata);
     }
 
+    // Per-question expected time (mandatory); optional maxTimeSec, timeSource
+    const expectedTime = expectedTimeSec !== undefined && expectedTimeSec !== null && Number(expectedTimeSec) >= 1
+      ? Math.min(3600, Math.max(1, Number(expectedTimeSec)))
+      : 30;
+    const maxTime = maxTimeSec !== undefined && maxTimeSec !== null && Number(maxTimeSec) >= 1 ? Number(maxTimeSec) : null;
+    const timeSourceVal = timeSource && ['author', 'AI', 'empirical'].includes(String(timeSource).toLowerCase()) ? String(timeSource).toLowerCase() : null;
+
     // Insert question - set dok_level for all question types (required for ShortAnswer/Essay, optional for others)
     const finalDokLevel = dokLevel !== undefined && dokLevel !== null ? dokLevel : null;
+    // Validate status - default to 'Draft' for AI-generated, 'Operational' for manual creation
+    const validStatuses = ['Draft', 'Operational', 'Rejected', 'Retired'];
+    const questionStatus = status && validStatuses.includes(status) ? status : (timeSourceVal === 'AI' ? 'Draft' : 'Operational');
     const result = await executeQuery(
-      'INSERT INTO questions (subject_id, grade_id, question_text, question_type, options, correct_option_index, correct_answer, question_metadata, difficulty_level, dok_level, standard, content_focus, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-      [subjectId, gradeId, questionText, qType, JSON.stringify(optionsArray), finalCorrectOptionIndex, finalCorrectAnswer, finalQuestionMetadata, difficultyLevel, finalDokLevel, standard || null, contentFocus || null, req.user.id]
+      'INSERT INTO questions (subject_id, grade_id, question_text, question_type, options, correct_option_index, correct_answer, question_metadata, difficulty_level, dok_level, standard, standard_focus, content_focus, feedback_correct, feedback_incorrect, created_by, expected_time_sec, max_time_sec, time_source, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      [subjectId, gradeId, questionText, qType, JSON.stringify(optionsArray), finalCorrectOptionIndex, finalCorrectAnswer, finalQuestionMetadata, difficultyLevel, finalDokLevel, standard || null, standardFocus || null, contentFocus || null, feedbackCorrect || null, feedbackIncorrect || null, req.user.id, expectedTime, maxTime, timeSourceVal, questionStatus]
     );
     
     // Verify the inserted data
@@ -1398,17 +1409,30 @@ export const createQuestion = async (req, res) => {
 
     // Insert competency relationships if provided
     if (competencies && Array.isArray(competencies) && competencies.length > 0) {
-      for (const comp of competencies) {
-        await executeQuery(
-          'INSERT INTO questions_competencies (question_id, competency_id, weight) VALUES (?, ?, ?)',
-          [result.insertId, comp.id, 100]
-        );
+      // Filter out invalid competency IDs (0, null, undefined) and duplicates
+      const validCompetencies = competencies
+        .filter(comp => comp && comp.id && Number(comp.id) > 0)
+        .map(comp => Number(comp.id));
+      
+      // Remove duplicates
+      const uniqueCompetencyIds = [...new Set(validCompetencies)];
+      
+      for (const competencyId of uniqueCompetencyIds) {
+        try {
+          await executeQuery(
+            'INSERT IGNORE INTO questions_competencies (question_id, competency_id, weight) VALUES (?, ?, ?)',
+            [result.insertId, competencyId, 100]
+          );
+        } catch (err) {
+          // Log but don't fail the entire question creation if competency insertion fails
+          console.error(`Failed to insert competency ${competencyId} for question ${result.insertId}:`, err);
+        }
       }
     }
 
     // Get the created question
     const questions = await executeQuery(
-      'SELECT id, subject_id, grade_id, question_text, question_type, options, correct_option_index, correct_answer, question_metadata, difficulty_level, dok_level, standard, content_focus, created_at FROM questions WHERE id = ?',
+      'SELECT id, subject_id, grade_id, question_text, question_type, options, correct_option_index, correct_answer, question_metadata, difficulty_level, dok_level, standard, standard_focus, content_focus, feedback_correct, feedback_incorrect, created_at, expected_time_sec, max_time_sec, time_source, status FROM questions WHERE id = ?',
       [result.insertId]
     );
 
@@ -1448,8 +1472,15 @@ export const createQuestion = async (req, res) => {
         difficultyLevel: question.difficulty_level,
         dokLevel: question.dok_level,
         standard: question.standard,
+        standardFocus: question.standard_focus,
         contentFocus: question.content_focus,
-        createdAt: question.created_at
+        feedbackCorrect: question.feedback_correct,
+        feedbackIncorrect: question.feedback_incorrect,
+        status: question.status || 'Operational',
+        createdAt: question.created_at,
+        expectedTimeSec: question.expected_time_sec ?? 30,
+        maxTimeSec: question.max_time_sec ?? undefined,
+        timeSource: question.time_source ?? undefined
       }
     });
 
@@ -1482,8 +1513,15 @@ export const getQuestionById = async (req, res) => {
         q.difficulty_level,
         q.dok_level,
         q.standard,
+        q.standard_focus,
         q.content_focus,
+        q.feedback_correct,
+        q.feedback_incorrect,
+        q.status,
         q.created_at,
+        q.expected_time_sec,
+        q.max_time_sec,
+        q.time_source,
         u.username as created_by_username,
         g.display_name as grade_name
       FROM questions q
@@ -1564,7 +1602,10 @@ export const getQuestionById = async (req, res) => {
       competencies: competencyRelationships,
       createdAt: question.created_at,
       createdByUsername: question.created_by_username,
-      gradeName: question.grade_name
+      gradeName: question.grade_name,
+      expectedTimeSec: question.expected_time_sec ?? 30,
+      maxTimeSec: question.max_time_sec ?? undefined,
+      timeSource: question.time_source ?? undefined
     });
 
   } catch (error) {
@@ -1584,8 +1625,10 @@ export const getQuestionsBySubject = async (req, res) => {
     const limit = parseInt(req.query.limit) || 20;
     const offset = (page - 1) * limit;
     const gradeId = req.query.gradeId && req.query.gradeId !== 'null' ? parseInt(req.query.gradeId) : null;
+    // Status filter: if not specified, exclude Rejected by default. If 'all', show all. Otherwise filter by status.
+    const statusFilter = req.query.status;
     
-    console.log(`Pagination params: page=${page}, limit=${limit}, offset=${offset}, gradeId=${gradeId}, raw gradeId from query: ${req.query.gradeId}`);
+    console.log(`Pagination params: page=${page}, limit=${limit}, offset=${offset}, gradeId=${gradeId}, status=${statusFilter}, raw gradeId from query: ${req.query.gradeId}`);
 
     // Check if subject exists
     const subjects = await executeQuery(
@@ -1600,7 +1643,7 @@ export const getQuestionsBySubject = async (req, res) => {
       });
     }
 
-    // Get total count of questions for this subject (with grade filter)
+    // Get total count of questions for this subject (with grade and status filters)
     let countQuery = `
       SELECT COUNT(*) as total
       FROM questions q
@@ -1611,6 +1654,17 @@ export const getQuestionsBySubject = async (req, res) => {
     if (gradeId) {
       countQuery += ` AND q.grade_id = ?`;
       countParams.push(gradeId);
+    }
+    
+    // Status filtering: exclude Draft and Rejected by default (only show Operational)
+    if (statusFilter === 'all') {
+      // Show all including Draft and Rejected
+    } else if (statusFilter && ['Draft', 'Operational', 'Rejected', 'Retired'].includes(statusFilter)) {
+      countQuery += ` AND q.status = ?`;
+      countParams.push(statusFilter);
+    } else {
+      // Default: only show Operational (exclude Draft and Rejected)
+      countQuery += ` AND (q.status = 'Operational' OR q.status IS NULL)`;
     }
     
     const countResult = await executeQuery(countQuery, countParams);
@@ -1644,7 +1698,16 @@ export const getQuestionsBySubject = async (req, res) => {
         q.question_metadata,
         q.difficulty_level,
         q.dok_level,
+        q.standard,
+        q.standard_focus,
+        q.content_focus,
+        q.feedback_correct,
+        q.feedback_incorrect,
+        q.status,
         q.created_at,
+        q.expected_time_sec,
+        q.max_time_sec,
+        q.time_source,
         u.username as created_by_username,
         g.display_name as grade_name
       FROM questions q
@@ -1657,6 +1720,17 @@ export const getQuestionsBySubject = async (req, res) => {
     if (gradeId) {
       questionsQuery += ` AND q.grade_id = ?`;
       questionsParams.push(gradeId);
+    }
+    
+    // Status filtering: exclude Draft and Rejected by default (only show Operational)
+    if (statusFilter === 'all') {
+      // Show all including Draft and Rejected
+    } else if (statusFilter && ['Draft', 'Operational', 'Rejected', 'Retired'].includes(statusFilter)) {
+      questionsQuery += ` AND q.status = ?`;
+      questionsParams.push(statusFilter);
+    } else {
+      // Default: only show Operational (exclude Draft and Rejected)
+      questionsQuery += ` AND (q.status = 'Operational' OR q.status IS NULL)`;
     }
     
     questionsQuery += ` ORDER BY q.created_at DESC LIMIT ${limit} OFFSET ${offset}`;
@@ -1727,10 +1801,19 @@ export const getQuestionsBySubject = async (req, res) => {
         questionMetadata: parsedMetadata,
         difficultyLevel: q.difficulty_level,
         dokLevel: q.dok_level,
+        standard: q.standard,
+        standardFocus: q.standard_focus,
+        contentFocus: q.content_focus,
+        feedbackCorrect: q.feedback_correct,
+        feedbackIncorrect: q.feedback_incorrect,
+        status: q.status || 'Operational',
         createdBy: q.created_by,
         createdAt: q.created_at,
         createdByUsername: q.created_by_username,
-        gradeName: q.grade_name
+        gradeName: q.grade_name,
+        expectedTimeSec: q.expected_time_sec ?? 30,
+        maxTimeSec: q.max_time_sec ?? undefined,
+        timeSource: q.time_source ?? undefined
       };
     });
 
@@ -1759,7 +1842,7 @@ export const getQuestionsBySubject = async (req, res) => {
 export const updateQuestion = async (req, res) => {
   try {
     const { id } = req.params;
-    let { subjectId, gradeId, questionText, options, correctOptionIndex, difficultyLevel, dokLevel, standard, contentFocus, competencies, questionType, correctAnswer, questionMetadata } = req.body;
+    let { subjectId, gradeId, questionText, options, correctOptionIndex, difficultyLevel, dokLevel, standard, standardFocus, contentFocus, feedbackCorrect, feedbackIncorrect, competencies, questionType, correctAnswer, questionMetadata, expectedTimeSec, maxTimeSec, timeSource, status } = req.body;
 
     // Convert image placeholders to img tags in question text
     questionText = convertImagePlaceholders(questionText, req);
@@ -2059,9 +2142,15 @@ export const updateQuestion = async (req, res) => {
 
     // Update question - set dok_level for all question types (required for ShortAnswer/Essay, optional for others)
     const finalDokLevel = dokLevel !== undefined && dokLevel !== null ? dokLevel : null;
+    const expectedTime = expectedTimeSec !== undefined && expectedTimeSec !== null && Number(expectedTimeSec) >= 1
+      ? Math.min(3600, Math.max(1, Number(expectedTimeSec)))
+      : null; // null = leave existing value
+    const maxTime = maxTimeSec !== undefined && maxTimeSec !== null && Number(maxTimeSec) >= 1 ? Number(maxTimeSec) : null;
+    const timeSourceVal = timeSource !== undefined ? (timeSource && ['author', 'AI', 'empirical'].includes(String(timeSource).toLowerCase()) ? String(timeSource).toLowerCase() : null) : null;
+
     await executeQuery(
-      'UPDATE questions SET subject_id = ?, grade_id = ?, question_text = ?, question_type = ?, options = ?, correct_option_index = ?, correct_answer = ?, question_metadata = ?, difficulty_level = ?, dok_level = ?, standard = ?, content_focus = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
-      [subjectId, gradeId, questionText, qType, JSON.stringify(optionsArray), finalCorrectOptionIndex, finalCorrectAnswer, finalQuestionMetadata, difficultyLevel, finalDokLevel, standard || null, contentFocus || null, id]
+      'UPDATE questions SET subject_id = ?, grade_id = ?, question_text = ?, question_type = ?, options = ?, correct_option_index = ?, correct_answer = ?, question_metadata = ?, difficulty_level = ?, dok_level = ?, standard = ?, standard_focus = ?, content_focus = ?, feedback_correct = ?, feedback_incorrect = ?, updated_at = CURRENT_TIMESTAMP, expected_time_sec = COALESCE(?, expected_time_sec), max_time_sec = ?, time_source = ?, status = COALESCE(?, status) WHERE id = ?',
+      [subjectId, gradeId, questionText, qType, JSON.stringify(optionsArray), finalCorrectOptionIndex, finalCorrectAnswer, finalQuestionMetadata, difficultyLevel, finalDokLevel, standard || null, standardFocus || null, contentFocus || null, feedbackCorrect || null, feedbackIncorrect || null, expectedTime, maxTime, timeSourceVal, status || null, id]
     );
 
     // Update competency relationships
@@ -2070,11 +2159,24 @@ export const updateQuestion = async (req, res) => {
     
     // Then, insert new relationships if provided
     if (competencies && Array.isArray(competencies) && competencies.length > 0) {
-      for (const comp of competencies) {
-        await executeQuery(
-          'INSERT INTO questions_competencies (question_id, competency_id, weight) VALUES (?, ?, ?)',
-          [id, comp.id, 100]
-        );
+      // Filter out invalid competency IDs (0, null, undefined) and duplicates
+      const validCompetencies = competencies
+        .filter(comp => comp && comp.id && Number(comp.id) > 0)
+        .map(comp => Number(comp.id));
+      
+      // Remove duplicates
+      const uniqueCompetencyIds = [...new Set(validCompetencies)];
+      
+      for (const competencyId of uniqueCompetencyIds) {
+        try {
+          await executeQuery(
+            'INSERT INTO questions_competencies (question_id, competency_id, weight) VALUES (?, ?, ?)',
+            [id, competencyId, 100]
+          );
+        } catch (err) {
+          // Log but don't fail the entire question update if competency insertion fails
+          console.error(`Failed to insert competency ${competencyId} for question ${id}:`, err);
+        }
       }
     }
 
@@ -2093,8 +2195,15 @@ export const updateQuestion = async (req, res) => {
         q.difficulty_level,
         q.dok_level,
         q.standard,
+        q.standard_focus,
         q.content_focus,
+        q.feedback_correct,
+        q.feedback_incorrect,
+        q.status,
         q.created_at,
+        q.expected_time_sec,
+        q.max_time_sec,
+        q.time_source,
         u.username as created_by_username,
         g.display_name as grade_name
       FROM questions q
@@ -2139,9 +2248,16 @@ export const updateQuestion = async (req, res) => {
         difficultyLevel: question.difficulty_level,
         dokLevel: question.dok_level,
         standard: question.standard,
+        standardFocus: question.standard_focus,
         contentFocus: question.content_focus,
+        feedbackCorrect: question.feedback_correct,
+        feedbackIncorrect: question.feedback_incorrect,
+        status: question.status || 'Operational',
         createdAt: question.created_at,
-        createdByUsername: question.created_by_username
+        createdByUsername: question.created_by_username,
+        expectedTimeSec: question.expected_time_sec ?? 30,
+        maxTimeSec: question.max_time_sec ?? undefined,
+        timeSource: question.time_source ?? undefined
       }
     });
 
@@ -2538,21 +2654,26 @@ export const getSubjectPerformanceDashboard = async (req, res) => {
         ORDER BY (eoy_avg - boy_avg) DESC
       `, params);
 
-      // Get year-over-year trends - use year column if exists, otherwise use created_at
+      // Get year-over-year trends by (year, assessment_period) so x-axis shows 2022 BOY, 2022 EOY, etc.
+      // Exclude NULL assessment_period so we get distinct BOY and EOY rows (no NULL group).
       yearTrends = await executeQuery(`
         SELECT 
           s.id as subject_id,
           s.name as subject_name,
           COALESCE(a.year, YEAR(a.created_at)) as year,
+          a.assessment_period,
           AVG(a.rit_score) as average_rit_score,
           COUNT(DISTINCT a.student_id) as student_count
         FROM assessments a
         JOIN users u ON a.student_id = u.id
         JOIN subjects s ON a.subject_id = s.id
         ${whereClause}
-        GROUP BY s.id, s.name, COALESCE(a.year, YEAR(a.created_at))
+        AND a.assessment_period IS NOT NULL
+        GROUP BY s.id, s.name, COALESCE(a.year, YEAR(a.created_at)), a.assessment_period
         HAVING AVG(a.rit_score) > 0
-        ORDER BY s.name, COALESCE(a.year, YEAR(a.created_at))
+        ORDER BY COALESCE(a.year, YEAR(a.created_at)) ASC,
+          CASE a.assessment_period WHEN 'BOY' THEN 1 WHEN 'EOY' THEN 2 ELSE 3 END ASC,
+          s.name
       `, params);
       
       console.log(`Found ${growthRates.length} growth rate records and ${yearTrends.length} year trend records`);
@@ -3435,12 +3556,17 @@ export const importQuestionsFromCSV = async (req, res) => {
         const description = row.description ? row.description.trim() : '';
         const difficultyLevel = parseInt(row.difficultyLevel);
         const dokLevel = row.dokLevel ? parseInt(row.dokLevel) : null;
-        // Initialize standard and contentFocus early to avoid ReferenceError
+        // Initialize standard, standardFocus, and contentFocus early to avoid ReferenceError
         let standard = null;
+        let standardFocus = null;
         let contentFocus = null;
         if (row.standard !== undefined && row.standard !== null) {
           standard = typeof row.standard === 'string' ? row.standard.trim() : String(row.standard).trim();
           if (standard === '') standard = null;
+        }
+        if (row.standardFocus !== undefined && row.standardFocus !== null) {
+          standardFocus = typeof row.standardFocus === 'string' ? row.standardFocus.trim() : String(row.standardFocus).trim();
+          if (standardFocus === '') standardFocus = null;
         }
         if (row.contentFocus !== undefined && row.contentFocus !== null) {
           contentFocus = typeof row.contentFocus === 'string' ? row.contentFocus.trim() : String(row.contentFocus).trim();
@@ -3869,9 +3995,14 @@ export const importQuestionsFromCSV = async (req, res) => {
 
         // Insert question - set dok_level for all question types (required for ShortAnswer/Essay, optional for others)
         const finalDokLevel = dokLevel !== null && !isNaN(dokLevel) ? dokLevel : null;
+        const expectedTime = (row.expectedTimeSec !== undefined && row.expectedTimeSec !== null && Number(row.expectedTimeSec) >= 1)
+          ? Math.min(3600, Math.max(1, Number(row.expectedTimeSec)))
+          : 30;
+        const feedbackCorrect = row.feedbackCorrect ? row.feedbackCorrect.trim() : null;
+        const feedbackIncorrect = row.feedbackIncorrect ? row.feedbackIncorrect.trim() : null;
         const insertResult = await executeQuery(
-          'INSERT INTO questions (subject_id, grade_id, question_text, question_type, options, correct_option_index, correct_answer, question_metadata, difficulty_level, dok_level, standard, content_focus, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-          [subjectId, gradeId, questionText, qType, JSON.stringify(options), correctOptionIndex, finalCorrectAnswer, finalQuestionMetadata, difficultyLevel, finalDokLevel, standard, contentFocus, userId]
+          'INSERT INTO questions (subject_id, grade_id, question_text, question_type, options, correct_option_index, correct_answer, question_metadata, difficulty_level, dok_level, standard, standard_focus, content_focus, feedback_correct, feedback_incorrect, created_by, expected_time_sec) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+          [subjectId, gradeId, questionText, qType, JSON.stringify(options), correctOptionIndex, finalCorrectAnswer, finalQuestionMetadata, difficultyLevel, finalDokLevel, standard, standardFocus, contentFocus, feedbackCorrect, feedbackIncorrect, userId, expectedTime]
         );
 
         const newQuestionId = insertResult.insertId;
@@ -3893,13 +4024,28 @@ export const importQuestionsFromCSV = async (req, res) => {
 
         // Insert competency relationships with equal weight distribution
         if (competencyIds.length > 0) {
-          const weightPerCompetency = 100 / competencyIds.length; // Distribute weight equally
+          // Filter out invalid competency IDs (0, null, undefined) and duplicates
+          const validCompetencyIds = competencyIds
+            .filter(id => id && Number(id) > 0)
+            .map(id => Number(id));
           
-          for (const competencyId of competencyIds) {
-            await executeQuery(
-              'INSERT INTO questions_competencies (question_id, competency_id, weight) VALUES (?, ?, ?)',
-              [newQuestionId, competencyId, weightPerCompetency]
-            );
+          // Remove duplicates
+          const uniqueCompetencyIds = [...new Set(validCompetencyIds)];
+          
+          if (uniqueCompetencyIds.length > 0) {
+            const weightPerCompetency = 100 / uniqueCompetencyIds.length; // Distribute weight equally
+            
+            for (const competencyId of uniqueCompetencyIds) {
+              try {
+                await executeQuery(
+                  'INSERT IGNORE INTO questions_competencies (question_id, competency_id, weight) VALUES (?, ?, ?)',
+                  [newQuestionId, competencyId, weightPerCompetency]
+                );
+              } catch (err) {
+                // Log but don't fail the entire import if competency insertion fails
+                console.error(`Failed to insert competency ${competencyId} for question ${newQuestionId}:`, err);
+              }
+            }
           }
         }
 
@@ -4520,6 +4666,110 @@ export const getStudentAssessmentResponses = async (req, res) => {
     res.status(500).json({
       error: 'Failed to fetch assessment responses',
       code: 'FETCH_RESPONSES_ERROR'
+    });
+  }
+};
+
+// Generate questions using AI
+export const generateQuestions = async (req, res) => {
+  try {
+    const {
+      subjectId,
+      gradeId,
+      questionTypes, // Array of {type: string, count: number}
+      dokLevels, // Array of numbers [1,2,3,4] or ['all']
+      standard,
+      contextTopic,
+      totalQuestions,
+      difficultyRange,
+      imagesAllowed,
+      constraints
+    } = req.body;
+
+    // Validate required fields
+    if (!subjectId || !gradeId || !questionTypes || !dokLevels || !totalQuestions) {
+      return res.status(400).json({
+        error: 'Missing required fields: subjectId, gradeId, questionTypes, dokLevels, totalQuestions',
+        code: 'MISSING_FIELDS'
+      });
+    }
+
+    // Validate questionTypes
+    if (!Array.isArray(questionTypes) || questionTypes.length === 0) {
+      return res.status(400).json({
+        error: 'questionTypes must be a non-empty array',
+        code: 'INVALID_QUESTION_TYPES'
+      });
+    }
+
+    // Validate total matches sum of counts
+    const totalFromTypes = questionTypes.reduce((sum, qt) => sum + (qt.count || 0), 0);
+    if (totalFromTypes !== totalQuestions) {
+      return res.status(400).json({
+        error: `Total questions (${totalQuestions}) must match sum of question type counts (${totalFromTypes})`,
+        code: 'QUESTION_COUNT_MISMATCH'
+      });
+    }
+
+    // Get subject and grade names
+    const subjects = await executeQuery('SELECT name FROM subjects WHERE id = ?', [subjectId]);
+    const grades = await executeQuery('SELECT display_name FROM grades WHERE id = ?', [gradeId]);
+
+    if (!subjects || subjects.length === 0) {
+      return res.status(404).json({
+        error: 'Subject not found',
+        code: 'SUBJECT_NOT_FOUND'
+      });
+    }
+
+    if (!grades || grades.length === 0) {
+      return res.status(404).json({
+        error: 'Grade not found',
+        code: 'GRADE_NOT_FOUND'
+      });
+    }
+
+    const subjectName = subjects[0].name;
+    const gradeName = grades[0].display_name;
+
+    // Fetch active competencies for the subject/grade context
+    const competencies = await executeQuery(
+      'SELECT id, code, name, description FROM competencies WHERE is_active = 1 ORDER BY code ASC'
+    );
+
+    // Generate questions using AI
+    const generatedQuestions = await generateQuestionsAI({
+      subjectId,
+      subjectName,
+      gradeId,
+      gradeName,
+      questionTypes,
+      dokLevels,
+      standard: standard || '',
+      contextTopic: contextTopic || '',
+      totalQuestions,
+      competencies: competencies || [],
+      options: {
+        difficultyRange,
+        imagesAllowed: imagesAllowed !== false, // Default to true unless explicitly false
+        constraints: constraints || ''
+      }
+    });
+
+    // Return generated questions (they will be saved as drafts after admin approval)
+    res.json({
+      success: true,
+      questions: generatedQuestions,
+      count: generatedQuestions.length,
+      message: `Successfully generated ${generatedQuestions.length} question(s)`
+    });
+
+  } catch (error) {
+    console.error('Error generating questions:', error);
+    res.status(500).json({
+      error: 'Failed to generate questions',
+      code: 'GENERATE_QUESTIONS_ERROR',
+      details: error.message
     });
   }
 };

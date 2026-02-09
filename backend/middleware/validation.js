@@ -177,7 +177,25 @@ export const validateQuestion = [
     .withMessage('Options must be an array with 2-6 items or comma-separated string'),
   
   body('correctOptionIndex')
-    .isInt({ min: 0 })
+    .custom((value, { req }) => {
+      const questionType = req.body.questionType;
+      // For MultipleSelect, correctOptionIndex is optional (controller will derive it from correctAnswer)
+      // For other types, it must be a non-negative integer
+      if (questionType === 'MultipleSelect') {
+        // Allow any value for MultipleSelect (controller handles it)
+        return true;
+      }
+      // For other types, validate it's a non-negative integer
+      if (value === undefined || value === null) {
+        // Allow undefined/null for some question types (handled in controller)
+        return true;
+      }
+      const intValue = parseInt(value, 10);
+      if (isNaN(intValue) || intValue < 0) {
+        throw new Error('Correct option index must be a non-negative integer');
+      }
+      return true;
+    })
     .withMessage('Correct option index must be a non-negative integer'),
   
   body('difficultyLevel')

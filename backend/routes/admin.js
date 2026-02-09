@@ -24,7 +24,8 @@ import {
   importStudentsFromCSV,
   importQuestionsFromCSV,
   getTopPerformers,
-  getStudentAssessmentResponses
+  getStudentAssessmentResponses,
+  generateQuestions
 } from '../controllers/adminController.js';
 import { authenticateToken, adminOnly } from '../middleware/auth.js';
 import { validateId, validateSubjectId, validateQuestion, validateBulkQuestions, validateStudent } from '../middleware/validation.js';
@@ -71,6 +72,7 @@ router.get('/assessments/:assessmentId/responses', getStudentAssessmentResponses
 router.post('/questions', validateQuestion, createQuestion);
 router.post('/questions/bulk', validateBulkQuestions, createBulkQuestions);
 router.post('/questions/import-csv', importQuestionsFromCSV);
+router.post('/questions/generate-ai', generateQuestions);
 router.get('/questions/:subjectId', validateSubjectId, getQuestionsBySubject);
 router.get('/question/:id', validateId, getQuestionById);
 router.put('/questions/:id', validateId, validateQuestion, updateQuestion);

@@ -1,7 +1,7 @@
 import jsPDF from 'jspdf';
 import html2canvas from 'html2canvas';
 import { GrowthOverTimeData } from '../types';
-import maarifLogo from '../images/Marrif_V 1.1.png';
+import maarifLogo from '../images/maarif_logo.png';
 
 interface ExportFilters {
   schoolName?: string | null;
@@ -64,11 +64,11 @@ const loadLogoAsBase64 = async (): Promise<string | null> => {
     
     // Method 2: Try direct paths (for development/production)
     const fallbackPaths = [
-      '/src/images/Marrif_V 1.1.png',
-      '/images/Marrif_V 1.1.png',
-      './src/images/Marrif_V 1.1.png',
-      './images/Marrif_V 1.1.png',
-      '/Marrif_V 1.1.png'
+      '/src/images/maarif_logo.png',
+      '/images/maarif_logo.png',
+      './src/images/maarif_logo.png',
+      './images/maarif_logo.png',
+      '/maarif_logo.png'
     ];
     
     for (const path of fallbackPaths) {

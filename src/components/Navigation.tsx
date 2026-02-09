@@ -2,7 +2,7 @@ import React from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { LogOut, User } from 'lucide-react';
-import maarifLogo from '../images/Marrif_V 1.1.png';
+import maarifLogo from '../images/maarif_logo.png';
 
 const Navigation: React.FC = () => {
   const { user, logout } = useAuth();

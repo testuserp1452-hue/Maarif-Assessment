@@ -1,8 +1,8 @@
 import axios from 'axios';
 import { Subject, Question, Assessment, AssessmentResponse, DashboardData, AdminStats, School, Grade, AssessmentConfiguration, Competency, CompetencyStats, PaginationInfo, StartAssessmentResponse } from '../types';
 
-const API_BASE_URL = 'https://maarif-assessment.legatolxp.online/api/';
-//  const API_BASE_URL = 'http://localhost:5000/api';
+// const API_BASE_URL = 'https://maarif-assessment.legatolxp.online/api/';
+ const API_BASE_URL = 'http://localhost:5000/api';
 
 const api = axios.create({
   baseURL: API_BASE_URL,
@@ -98,12 +98,15 @@ export const adminAPI = {
     return response.data;
   },
 
-  getQuestions: async (subjectId: number, page: number = 1, limit: number = 20, gradeId?: number | null): Promise<{ questions: Question[], pagination: PaginationInfo }> => {
+  getQuestions: async (subjectId: number, page: number = 1, limit: number = 20, gradeId?: number | null, status?: string): Promise<{ questions: Question[], pagination: PaginationInfo }> => {
     const params = new URLSearchParams();
     params.append('page', page.toString());
     params.append('limit', limit.toString());
     if (gradeId !== null && gradeId !== undefined) {
       params.append('gradeId', gradeId.toString());
+    }
+    if (status) {
+      params.append('status', status);
     }
     const response = await api.get(`/admin/questions/${subjectId}?${params}`);
     return response.data;
@@ -126,6 +129,15 @@ export const adminAPI = {
     difficultyLevel: number;
     dokLevel?: number; // Depth of Knowledge level (1-4)
     competencies?: Array<{ id: number }>;
+    status?: 'Draft' | 'Operational' | 'Rejected' | 'Retired';
+    standard?: string;
+    standardFocus?: string;
+    contentFocus?: string;
+    feedbackCorrect?: string;
+    feedbackIncorrect?: string;
+    expectedTimeSec?: number;
+    maxTimeSec?: number;
+    timeSource?: 'author' | 'AI' | 'empirical';
   }) => {
     const response = await api.put(`/admin/questions/${questionId}`, questionData);
     return response.data;
@@ -138,6 +150,22 @@ export const adminAPI = {
 
   importQuestionsFromCSV: async (csvData: any[]) => {
     const response = await api.post('/admin/questions/import-csv', { csvData });
+    return response.data;
+  },
+
+  generateQuestions: async (params: {
+    subjectId: number;
+    gradeId: number;
+    questionTypes: Array<{ type: string; count: number }>;
+    dokLevels: number[] | ['all'];
+    standard?: string;
+    contextTopic?: string;
+    totalQuestions: number;
+    difficultyRange?: string;
+    imagesAllowed?: boolean;
+    constraints?: string;
+  }) => {
+    const response = await api.post('/admin/questions/generate-ai', params);
     return response.data;
   },
 
