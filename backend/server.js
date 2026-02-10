@@ -47,12 +47,13 @@ app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
 // Health check endpoint
-app.get('/health', (req, res) => {
+app.get('/api/health', (req, res) => {
   res.json({
     status: 'OK',
     timestamp: new Date().toISOString(),
     uptime: process.uptime(),
-    environment: process.env.NODE_ENV || 'development'
+    environment: process.env.NODE_ENV || 'development',
+    easterEgg: '🥚'
   });
 });
 
@@ -61,16 +62,7 @@ app.get('/api', (req, res) => {
   res.json({
     message: 'Maarif Assessment Portal API',
     status: 'running',
-    version: '1.0.0',
-    endpoints: {
-      auth: '/api/auth',
-      subjects: '/api/subjects',
-      admin: '/api/admin',
-      student: '/api/student',
-      schools: '/api/schools',
-      grades: '/api/grades',
-      health: '/health'
-    }
+    version: '1.2.1',
   });
 });
 
