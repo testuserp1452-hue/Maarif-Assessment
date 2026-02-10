@@ -726,7 +726,7 @@ const StudentDashboard: React.FC = () => {
               </div>
 
               {completedAssignments.length > 0 ? (
-                <div className="space-y-3">
+                <div className="space-y-3 max-h-96 overflow-y-auto">
                   {completedAssignments.map((assignment) => (
                     <div 
                       key={assignment.id} 
@@ -888,7 +888,7 @@ const StudentDashboard: React.FC = () => {
             {/* Quick Actions - Recent Assessments */}
             <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-5">
               <h3 className="text-lg font-bold text-gray-900 mb-4">Quick Actions</h3>
-              <div className="space-y-2">
+              <div className="space-y-2 max-h-[36rem] overflow-y-auto">
                 {(() => {
                   // Get recent assessments from completed assignments and dashboard data
                   const recentAssessments: any[] = [];

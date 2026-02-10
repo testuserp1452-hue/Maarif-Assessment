@@ -176,16 +176,127 @@ const AssessmentPage: React.FC = () => {
     }
   }, [loading, timeRemaining, selectedAnswer, currentQuestion, assessmentId]);
 
+  const generateIntelligentDescription = (question: AssessmentQuestion): string => {
+    const questionText = question.text.toLowerCase();
+    const questionType = question.questionType;
+    const suggestions: string[] = [];
+    
+    console.log('Analyzing question text:', questionText);
+    console.log('Question type:', questionType);
+    
+    // Analyze question content to generate specific suggestions
+    if (questionText.includes('math') || questionText.includes('calculate') || questionText.includes('solve') || questionText.includes('equation')) {
+      console.log('Detected math-related keywords');
+      suggestions.push("This question tests your mathematical reasoning and problem-solving abilities.");
+      suggestions.push("Focus on understanding the underlying concepts and applying the correct formulas.");
+      if (questionText.includes('word problem')) {
+        suggestions.push("Break down the word problem into smaller, manageable steps.");
+        suggestions.push("Identify the key information and what the question is asking you to find.");
+      }
+    }
+    
+    if (questionText.includes('reading') || questionText.includes('comprehension') || questionText.includes('passage') || questionText.includes('story')) {
+      console.log('Detected reading-related keywords');
+      suggestions.push("This question assesses your reading comprehension and analytical skills.");
+      suggestions.push("Pay close attention to details and context clues in the text.");
+      suggestions.push("Think about the main idea and supporting evidence.");
+    }
+    
+    if (questionText.includes('science') || questionText.includes('experiment') || questionText.includes('hypothesis') || questionText.includes('observation')) {
+      console.log('Detected science-related keywords');
+      suggestions.push("This question evaluates your scientific thinking and inquiry skills.");
+      suggestions.push("Consider the scientific method and logical reasoning.");
+      suggestions.push("Apply your knowledge of scientific concepts and principles.");
+    }
+    
+    if (questionText.includes('grammar') || questionText.includes('sentence') || questionText.includes('correct') || questionText.includes('proper')) {
+      console.log('Detected grammar-related keywords');
+      suggestions.push("This question tests your understanding of language structure and grammar rules.");
+      suggestions.push("Focus on sentence structure, punctuation, and proper word usage.");
+      suggestions.push("Think about clarity and coherence in communication.");
+    }
+    
+    if (questionText.includes('history') || questionText.includes('historical') || questionText.includes('past') || questionText.includes('timeline')) {
+      console.log('Detected history-related keywords');
+      suggestions.push("This question examines your knowledge of historical events and their significance.");
+      suggestions.push("Consider the context and cause-and-effect relationships.");
+      suggestions.push("Think about how historical events connect to the present.");
+    }
+    
+    if (questionText.includes('analyze') || questionText.includes('compare') || questionText.includes('contrast') || questionText.includes('evaluate')) {
+      console.log('Detected analysis-related keywords');
+      suggestions.push("This question requires critical thinking and analytical skills.");
+      suggestions.push("Break down the information into key components.");
+      suggestions.push("Look for patterns, relationships, and evidence to support your reasoning.");
+    }
+    
+    // Question type specific suggestions
+    if (questionType === 'MCQ') {
+      console.log('Adding MCQ-specific suggestions');
+      suggestions.push("Carefully evaluate all options before selecting your answer.");
+      suggestions.push("Eliminate obviously incorrect answers to narrow down your choices.");
+    } else if (questionType === 'TrueFalse') {
+      console.log('Adding TrueFalse-specific suggestions');
+      suggestions.push("Consider the statement carefully and look for any exceptions.");
+      suggestions.push("Think about whether the statement is always true or if there are cases where it might be false.");
+    } else if (questionType === 'ShortAnswer') {
+      console.log('Adding ShortAnswer-specific suggestions');
+      suggestions.push("Provide a concise and focused response that directly answers the question.");
+      suggestions.push("Use clear and precise language to express your understanding.");
+    } else if (questionType === 'Essay') {
+      console.log('Adding Essay-specific suggestions');
+      suggestions.push("Organize your thoughts with a clear introduction, body, and conclusion.");
+      suggestions.push("Support your points with evidence and examples.");
+    }
+    
+    // If no specific content was detected, provide general but relevant suggestions
+    if (suggestions.length === 0) {
+      console.log('No specific keywords detected, using general suggestions');
+      suggestions.push("This question helps you develop important academic skills.");
+      suggestions.push("Take your time to understand what the question is asking.");
+      suggestions.push("Apply your knowledge and reasoning to find the best answer.");
+    }
+    
+    console.log('Final suggestions array:', suggestions);
+    return suggestions.join('\n');
+  };
+
   const fetchQuestionDescription = async (questionId: number) => {
     setDescriptionLoading(true);
     setQuestionDescription('');
     try {
       const response = await studentAPI.getQuestionDescription(questionId);
-      setQuestionDescription(response.description || '');
+      console.log('API Response for question description:', response);
+      if (response.description && response.description.trim()) {
+        console.log('Using API description:', response.description);
+        setQuestionDescription(response.description);
+      } else {
+        console.log('API description was empty or null. Generating intelligent description.');
+        console.log('Current question object:', currentQuestion);
+        // Generate intelligent description based on current question
+        if (currentQuestion) {
+          const intelligentDesc = generateIntelligentDescription(currentQuestion);
+          console.log('Generated intelligent description:', intelligentDesc);
+          setQuestionDescription(intelligentDesc);
+        } else {
+          console.log('currentQuestion is not available.');
+          // Set fallback description
+          setQuestionDescription('This question helps you develop important academic skills.\nTake your time to understand what the question is asking.\nApply your knowledge and reasoning to find the best answer.');
+        }
+      }
     } catch (error) {
       console.error('Failed to fetch question description:', error);
-      // Set a fallback description
-      setQuestionDescription('This question helps you develop critical thinking and problem-solving skills.\nMastering this concept is important for your academic growth.');
+      console.log('Current question object in catch:', currentQuestion);
+      // Generate intelligent description as fallback
+      if (currentQuestion) {
+        const intelligentDesc = generateIntelligentDescription(currentQuestion);
+        console.log('Generated intelligent description in catch:', intelligentDesc);
+        setQuestionDescription(intelligentDesc);
+      } else {
+        console.log('currentQuestion is not available in catch block.');
+        // Set fallback description
+        setQuestionDescription('This question helps you develop important academic skills.\nTake your time to understand what the question is asking.\nApply your knowledge and reasoning to find the best answer.');
+      }
     } finally {
       setDescriptionLoading(false);
     }
@@ -502,7 +613,7 @@ const AssessmentPage: React.FC = () => {
     <div className="min-h-screen bg-gradient-to-br from-yellow-50 via-white to-pink-50">
       <Navigation />
       
-      <div className="flex max-w-7xl mx-auto px-4 py-6 gap-6 pt-20">
+      <div className="flex w-full px-4 py-6 gap-6 pt-20">
         {/* Left Sidebar */}
         <div className="w-80 flex-shrink-0">
           <div className="sticky top-24 space-y-6">
