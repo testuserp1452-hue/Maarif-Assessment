@@ -423,6 +423,7 @@ const CreateAssessmentPage: React.FC = () => {
   
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
+  const [showSuccessPopup, setShowSuccessPopup] = useState(false);
 
   useEffect(() => {
     loadData();
@@ -749,8 +750,10 @@ const CreateAssessmentPage: React.FC = () => {
 
       await assignmentsAPI.create(assignmentData);
       
-      alert('Assessment created successfully!');
-      navigate('/admin', { state: { activeTab: 'configs' } });
+      setShowSuccessPopup(true);
+      setTimeout(() => {
+        navigate('/admin', { state: { activeTab: 'configs' } });
+      }, 2000);
     } catch (error: any) {
       console.error('Error creating assessment:', error);
       const errorMessage = error.response?.data?.error || 'Failed to create assessment';
@@ -3424,6 +3427,23 @@ const CreateAssessmentPage: React.FC = () => {
           </div>
         </main>
       </div>
+
+      {/* Success Popup */}
+      {showSuccessPopup && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+          <div className="bg-white rounded-lg p-6 max-w-sm mx-4 transform transition-all">
+            <div className="flex items-center justify-center w-12 h-12 bg-green-100 rounded-full mx-auto mb-4">
+              <CheckCircle className="h-6 w-6 text-green-600" />
+            </div>
+            <h3 className="text-lg font-semibold text-gray-900 text-center mb-2">
+              Assignment Created Successfully!
+            </h3>
+            <p className="text-sm text-gray-600 text-center">
+              Your assignment has been created and is ready for students.
+            </p>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
