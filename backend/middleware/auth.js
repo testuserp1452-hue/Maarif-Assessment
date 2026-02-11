@@ -77,6 +77,12 @@ export const authorizeRole = (roles) => {
 // Admin only middleware
 export const adminOnly = authorizeRole(['admin']);
 
+// Reviewer only middleware (can also include admin)
+export const reviewerOnly = authorizeRole(['reviewer', 'admin']);
+
+// Admin or Reviewer middleware (for review-related endpoints)
+export const adminOrReviewer = authorizeRole(['admin', 'reviewer']);
+
 // Student only middleware
 export const studentOnly = authorizeRole(['student']);
 
