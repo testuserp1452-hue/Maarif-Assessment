@@ -20,7 +20,7 @@ interface GeneralFormData {
   difficultyLevel: number;
   questionSequence: 'fixed' | 'random';
   optionSequence: 'fixed' | 'random';
-  assessmentPeriod?: 'BOY' | 'EOY';
+  assessmentPeriod?: 'BOY' | 'EOY' | 'Other';
   year?: number;
   bufferPercent: number;
 }
@@ -213,7 +213,8 @@ const EditAssessmentPage: React.FC = () => {
     
     try {
       setQuestionsLoading(true);
-      const response = await adminAPI.getQuestions(generalData.subjectId, 1, 100, generalData.gradeId);
+      // Fetch all questions including Draft (AI-generated questions are saved as Draft)
+      const response = await adminAPI.getQuestions(generalData.subjectId, 1, 100, generalData.gradeId, 'all');
       setAvailableQuestions(response.questions || []);
     } catch (error) {
       console.error('Error loading questions:', error);
@@ -1189,6 +1190,16 @@ const EditAssessmentPage: React.FC = () => {
                               />
                               <span>End of Year (EOY)</span>
                             </label>
+                            <label className="flex items-center">
+                              <input
+                                type="radio"
+                                value="Other"
+                                checked={generalData.assessmentPeriod === 'Other'}
+                                onChange={(e) => handleGeneralChange('assessmentPeriod', e.target.value)}
+                                className="mr-2"
+                              />
+                              <span>Other (Mid-term, etc.)</span>
+                            </label>
                           </div>
                           {errors.assessmentPeriod && (
                             <p className="mt-1 text-sm text-red-600">{errors.assessmentPeriod}</p>
@@ -1789,6 +1800,21 @@ const EditAssessmentPage: React.FC = () => {
                               </div>
                             </div>
 
+                            {/* Constraints */}
+                            <div>
+                              <label className="block text-sm font-medium text-gray-700 mb-2">Constraints (Optional)</label>
+                              <input
+                                type="text"
+                                value={aiFormData.constraints}
+                                onChange={(e) => setAiFormData({ ...aiFormData, constraints: e.target.value })}
+                                placeholder="e.g., religion, politics, violence (comma-separated)"
+                                className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md"
+                              />
+                              <p className="mt-1 text-xs text-gray-500">
+                                Enter words or topics to completely avoid (comma-separated). AI will strictly exclude any questions containing these words or related concepts.
+                              </p>
+                            </div>
+
                             <button
                               type="button"
                               onClick={handleGenerateQuestions}
@@ -2194,6 +2220,11 @@ const EditAssessmentPage: React.FC = () => {
                                         <span className="text-xs text-gray-500 flex items-center">
                                           <Clock className="h-3 w-3 mr-1" />
                                           {question.expectedTimeSec}s
+                                        </span>
+                                      )}
+                                      {question.timeSource === 'AI' && (
+                                        <span className="text-xs px-2 py-0.5 rounded bg-purple-100 text-purple-700 border border-purple-300">
+                                          AI
                                         </span>
                                       )}
                                     </div>

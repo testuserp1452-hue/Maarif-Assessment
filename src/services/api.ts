@@ -420,6 +420,11 @@ export const assignmentsAPI = {
     return response.data;
   },
 
+  getAssignmentDetails: async (assignmentId: number) => {
+    const response = await api.get(`/admin/assignments/${assignmentId}/details`);
+    return response.data;
+  },
+
   reassign: async (assignmentId: number, reassignData: {
     selectedSchools?: number[];
     selectedGrades?: number[];

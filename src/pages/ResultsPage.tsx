@@ -1241,7 +1241,7 @@ const ResultsPage: React.FC = () => {
                 <div className="px-6 py-5">
                   {/* Special handling for FillInBlank - show question with answers integrated */}
                   {response.questionType === 'FillInBlank' && response.questionMetadata?.blanks && Array.isArray(response.selectedAnswer) ? (
-                    <div className="text-gray-900 mb-4 text-base leading-relaxed">
+                    <div className="text-gray-900 mb-4 text-base leading-relaxed w-full break-words">
                       {(() => {
                         // Parse question text and replace blanks with selected answers
                         let questionText = response.questionText || '';
@@ -1271,8 +1271,8 @@ const ResultsPage: React.FC = () => {
                     </div>
                   ) : response.questionType === 'Matching' && response.questionMetadata ? (
                     // Special handling for Matching - show in table format
-                    <div className="mb-4">
-                      <div className="text-gray-900 mb-4 text-base leading-relaxed" dangerouslySetInnerHTML={{ __html: response.questionText }} />
+                    <div className="mb-4 w-full">
+                      <div className="text-gray-900 mb-4 text-base leading-relaxed w-full break-words" dangerouslySetInnerHTML={{ __html: response.questionText }} />
                       <div className="mt-4 overflow-x-auto">
                         <table className="min-w-full border-2 border-gray-300 rounded-lg overflow-hidden">
                           <thead className="bg-gray-100">
@@ -1348,7 +1348,7 @@ const ResultsPage: React.FC = () => {
                 ) : (
                   // Default display for other question types
                   <>
-                    <div className="text-gray-900 mb-4 text-base leading-relaxed" dangerouslySetInnerHTML={{ __html: response.questionText }} />
+                    <div className="text-gray-900 mb-4 text-base leading-relaxed w-full" dangerouslySetInnerHTML={{ __html: response.questionText }} />
                     
                     {/* Answer Section */}
                     <div className="bg-gray-50 rounded-lg p-4 border border-gray-200">

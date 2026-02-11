@@ -86,9 +86,10 @@ const ReassignAssignmentModal: React.FC<ReassignAssignmentModalProps> = ({
     setLoading(true);
     setError('');
     try {
-      const [schoolsResponse, gradesData] = await Promise.all([
+      const [schoolsResponse, gradesData, assignmentDetails] = await Promise.all([
         schoolsAPI.getAll(1, 1000),
-        gradesAPI.getActive()
+        gradesAPI.getActive(),
+        assignmentsAPI.getAssignmentDetails(assignmentId) // Fetch current assignment details
       ]);
 
       const schoolsData = Array.isArray(schoolsResponse) 
@@ -97,6 +98,34 @@ const ReassignAssignmentModal: React.FC<ReassignAssignmentModalProps> = ({
       
       setSchools(schoolsData);
       setGrades(gradesData);
+
+      // Pre-populate with existing assignments
+      if (assignmentDetails) {
+        // Extract unique school IDs from assigned students
+        const assignedSchoolIds = [...new Set(
+          assignmentDetails.assignedStudents?.map((s: any) => s.school_id || s.schoolId).filter(Boolean) || []
+        )];
+        
+        // Extract unique grade IDs from assigned students
+        const assignedGradeIds = [...new Set(
+          assignmentDetails.assignedStudents?.map((s: any) => s.grade_id || s.gradeId).filter(Boolean) || []
+        )];
+        
+        // Extract student IDs
+        const assignedStudentIds = assignmentDetails.assignedStudents?.map((s: any) => s.id || s.student_id).filter(Boolean) || [];
+        
+        setSelectedSchools(assignedSchoolIds);
+        setSelectedGrades(assignedGradeIds);
+        setSelectedStudents(assignedStudentIds);
+        
+        // Set dates if available
+        if (assignmentDetails.startDate) {
+          setStartDate(assignmentDetails.startDate.split('T')[0]);
+        }
+        if (assignmentDetails.endDate) {
+          setEndDate(assignmentDetails.endDate.split('T')[0]);
+        }
+      }
 
       // Fetch all students using the API
       try {
