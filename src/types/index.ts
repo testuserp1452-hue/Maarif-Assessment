@@ -79,7 +79,7 @@ export type TimeSource = 'author' | 'AI' | 'empirical';
 /** Blueprint requirement - specifies how many questions needed from a standard */
 export interface BlueprintRequirement {
   id: string; // Unique ID for this requirement
-  standard: string; // Standard code (e.g., "RL.4.1", "CCSS.ELA-LITERACY.RL.4.1")
+  standard?: string; // Standard code (e.g., "RL.4.1", "CCSS.ELA-LITERACY.RL.4.1") - optional for requirements based on other criteria
   count: number; // Number of questions needed
   dokLevel?: number | number[]; // Optional: specific DOK level(s)
   questionType?: QuestionType | QuestionType[]; // Optional: specific question type(s)

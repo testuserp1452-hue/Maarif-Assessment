@@ -58,6 +58,7 @@ const CompetencyMasteryDashboard: React.FC<CompetencyMasteryDashboardProps> = ({
       if (selectedGrade) filters.gradeId = selectedGrade;
       if (selectedSubject) filters.subjectId = selectedSubject;
       if (selectedYear) filters.year = selectedYear;
+      filters.parentId = null; // Filter for first-level competencies only (parent_id = null)
 
       console.log('[CompetencyMastery] Making request with filters:', filters);
       console.log('[CompetencyMastery] Token exists:', !!token);
@@ -98,6 +99,11 @@ const CompetencyMasteryDashboard: React.FC<CompetencyMasteryDashboardProps> = ({
     if (numericScore >= 75) return <CheckCircle className="h-4 w-4 text-green-600" />;
     if (numericScore >= 50) return <Target className="h-4 w-4 text-yellow-600" />;
     return <AlertTriangle className="h-4 w-4 text-red-600" />;
+  };
+
+  const truncateCompetencyName = (name: string, maxLength: number = 15) => {
+    if (!name) return '';
+    return name.length > maxLength ? name.substring(0, maxLength) + '...' : name;
   };
 
   if (loading) {
@@ -187,13 +193,14 @@ const CompetencyMasteryDashboard: React.FC<CompetencyMasteryDashboardProps> = ({
                   <BarChart 
                     data={data.competencyMastery.map((competency: any) => ({
                       ...competency,
+                      display_name: truncateCompetencyName(competency.competency_name),
                       average_score: Number(competency.average_score) || 0
                     }))}
                       margin={{ top: 20, right: 30, left: 20, bottom: 20 }}
                   >
                     <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" opacity={0.5} />
                     <XAxis 
-                      dataKey="competency_name" 
+                      dataKey="display_name" 
                       tick={{ fill: '#6b7280', fontSize: 12, fontWeight: 500 }}
                       axisLine={{ stroke: '#d1d5db' }}
                       tickLine={{ stroke: '#d1d5db' }}
@@ -225,7 +232,18 @@ const CompetencyMasteryDashboard: React.FC<CompetencyMasteryDashboardProps> = ({
                         marginBottom: '8px',
                         fontSize: '14px'
                       }}
-                      formatter={(value: any) => [`${Number(value).toFixed(2)}%`, 'Average Score (%)']}
+                      formatter={(value: any, name: string, props: any) => {
+                        if (name === 'average_score') {
+                          return [`${Number(value).toFixed(2)}%`, 'Average Score (%)'];
+                        }
+                        return [value, name];
+                      }}
+                      labelFormatter={(label: any, payload: any) => {
+                        if (payload && payload[0]) {
+                          return payload[0].payload.competency_name;
+                        }
+                        return label;
+                      }}
                     />
                     <Legend 
                       wrapperStyle={{ paddingTop: '20px' }}
@@ -281,9 +299,7 @@ const CompetencyMasteryDashboard: React.FC<CompetencyMasteryDashboardProps> = ({
                     {/* Header */}
                     <div className="flex items-center justify-between mb-3">
                       <h4 className="font-bold text-base text-gray-900">{competency.competency_name}</h4>
-                      <div className="p-1.5 rounded-md bg-white/80 shadow-sm border border-gray-200/50">
-                        {getMasteryIcon(competency.average_score)}
-                      </div>
+                      <span className="font-semibold text-sm text-gray-900">{competency.competency_code}</span>
                     </div>
                     
                     {/* Average Score - Large and Prominent */}

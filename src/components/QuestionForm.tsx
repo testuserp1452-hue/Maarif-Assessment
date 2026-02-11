@@ -1165,7 +1165,7 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
             {/* Optional Fields */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">Difficulty Range (Optional)</label>
+                <label className="block text-sm font-medium text-gray-700 mb-2">Difficulty Range (Min: 100 Max: 350)</label>
                 <input
                   type="text"
                   value={aiFormData.difficultyRange}
