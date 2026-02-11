@@ -1,8 +1,8 @@
 import axios from 'axios';
 import { Subject, Question, Assessment, AssessmentResponse, DashboardData, AdminStats, School, Grade, AssessmentConfiguration, Competency, CompetencyStats, PaginationInfo, StartAssessmentResponse } from '../types';
 
-const API_BASE_URL = 'https://maarif-assessment.legatolxp.online/api/';
-//  const API_BASE_URL = 'http://localhost:5000/api';
+// const API_BASE_URL = 'https://maarif-assessment.legatolxp.online/api/';
+ const API_BASE_URL = 'http://localhost:5000/api';
 
 const api = axios.create({
   baseURL: API_BASE_URL,
@@ -448,8 +448,14 @@ export const studentAPI = {
     return response.data;
   },
 
-  getDashboardData: async (): Promise<DashboardData[]> => {
-    const response = await api.get('/student/assessments/dashboard');
+  getDashboardData: async (term?: string): Promise<DashboardData[]> => {
+    const params = term ? { term } : {};
+    const response = await api.get('/student/assessments/dashboard', { params });
+    return response.data;
+  },
+
+  getAvailableTerms: async (): Promise<string[]> => {
+    const response = await api.get('/student/assessments/terms');
     return response.data;
   },
 
@@ -509,8 +515,13 @@ export const studentAPI = {
   },
 
   getQuestionDescription: async (questionId: number) => {
-    const response = await api.get(`/student/questions/${questionId}/description`);
-    return response.data;
+    try {
+      const response = await api.get(`/student/questions/${questionId}/description`);
+      return response.data;
+    } catch (error) {
+      // Return empty description if endpoint fails, let the frontend handle fallback
+      return { description: '' };
+    }
   },
 
   getPerformanceAnalysis: async (assessmentId: number) => {
@@ -525,6 +536,11 @@ export const studentAPI = {
 
   getCompetencyFeedback: async (assessmentId: number, competencyId: number) => {
     const response = await api.get(`/student/assessments/${assessmentId}/competencies/${competencyId}/feedback`);
+    return response.data;
+  },
+
+  getComparisonData: async () => {
+    const response = await api.get('/student/reports/comparison-data');
     return response.data;
   }
 };

@@ -14,7 +14,9 @@ import {
   generateQuestionDescriptionEndpoint,
   generatePerformanceAnalysisEndpoint,
   generateCompetencyRecommendationsEndpoint,
-  generateCompetencyFeedbackEndpoint
+  generateCompetencyFeedbackEndpoint,
+  getComparisonData,
+  getAvailableTerms
 } from '../controllers/studentController.js';
 import {
   getStudentAssignments,
@@ -39,6 +41,7 @@ router.post('/assessments/answer', validateAnswerSubmission, submitAnswer);
 router.get('/assessments/results/:subjectId', validateSubjectId, getResultsBySubject);
 router.get('/assessments/results/detailed/:assessmentId', validateAssessmentId, getAssessmentResults);
 router.get('/assessments/dashboard', getDashboardData);
+router.get('/assessments/terms', getAvailableTerms);
 router.get('/assessments/latest/:subjectId', validateSubjectId, getLatestAssessmentDetails);
 router.get('/assessments/growth/:subjectId', validateSubjectId, getGrowthOverTime);
 
@@ -63,6 +66,9 @@ router.get('/assessments/:assessmentId/competency-recommendations', validateAsse
 
 // Competency Feedback (AI-generated for individual competency)
 router.get('/assessments/:assessmentId/competencies/:competencyId/feedback', validateAssessmentId, generateCompetencyFeedbackEndpoint);
+
+// Comparison Data for Reports
+router.get('/reports/comparison-data', getComparisonData);
 
 // Assignments
 router.get('/assignments', getStudentAssignments);

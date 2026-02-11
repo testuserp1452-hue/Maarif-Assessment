@@ -10,6 +10,8 @@ import ResultsPage from './pages/ResultsPage';
 import GrowthPage from './pages/GrowthPage';
 import CreateAssessmentPage from './pages/CreateAssessmentPage';
 import AssessmentsPage from './pages/AssessmentsPage';
+import ReportsPage from './pages/ReportsPage';
+import SubjectReportPage from './pages/SubjectReportPage';
 
 const AppContent: React.FC = () => {
   const { user, loading } = useAuth();
@@ -75,6 +77,22 @@ const AppContent: React.FC = () => {
         element={
           <ProtectedRoute requiredRole="student">
             <ResultsPage />
+          </ProtectedRoute>
+        } 
+      />
+      <Route 
+        path="/reports" 
+        element={
+          <ProtectedRoute requiredRole="student">
+            <ReportsPage />
+          </ProtectedRoute>
+        } 
+      />
+      <Route 
+        path="/reports/subject/:subjectId" 
+        element={
+          <ProtectedRoute requiredRole="student">
+            <SubjectReportPage />
           </ProtectedRoute>
         } 
       />

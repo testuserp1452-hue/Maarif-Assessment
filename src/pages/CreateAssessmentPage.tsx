@@ -424,6 +424,10 @@ const CreateAssessmentPage: React.FC = () => {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
   const [showSuccessPopup, setShowSuccessPopup] = useState(false);
+  
+  // Alert Modal state
+  const [showAlertModal, setShowAlertModal] = useState(false);
+  const [alertMessage, setAlertMessage] = useState('');
 
   useEffect(() => {
     loadData();
@@ -769,7 +773,8 @@ const CreateAssessmentPage: React.FC = () => {
         return prev.filter(id => id !== questionId);
       } else {
         if (prev.length >= generalData.questionCount) {
-          alert(`You can only select ${generalData.questionCount} question(s)`);
+          setAlertMessage(`You can only select ${generalData.questionCount} question(s)`);
+          setShowAlertModal(true);
           return prev;
         }
         return [...prev, questionId];
@@ -2174,7 +2179,8 @@ const CreateAssessmentPage: React.FC = () => {
                                             if (selectedQuestions.length < generalData.questionCount) {
                                               setSelectedQuestions([...selectedQuestions, q.id]);
                                             } else {
-                                              alert(`You can only select ${generalData.questionCount} questions total.`);
+                                              setAlertMessage(`You can only select ${generalData.questionCount} questions total.`);
+                                              setShowAlertModal(true);
                                             }
                                           }
                                         }}
@@ -2657,7 +2663,8 @@ const CreateAssessmentPage: React.FC = () => {
                                     if (addId !== null) {
                                       setSelectedQuestions(prev => {
                                         if (prev.length >= generalData.questionCount) {
-                                          alert(`You can only select ${generalData.questionCount} question(s). Remove a question first.`);
+                                          setAlertMessage(`You can only select ${generalData.questionCount} question(s). Remove a question first.`);
+                                          setShowAlertModal(true);
                                           return prev;
                                         }
                                         return [...prev, addId];
@@ -3441,6 +3448,44 @@ const CreateAssessmentPage: React.FC = () => {
             <p className="text-sm text-gray-600 text-center">
               Your assignment has been created and is ready for students.
             </p>
+          </div>
+        </div>
+      )}
+
+      {/* Alert Modal */}
+      {showAlertModal && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full transform transition-all animate-fadeIn">
+            {/* Header */}
+            <div className="bg-gradient-to-r from-blue-600 to-indigo-600 px-6 py-4 rounded-t-2xl">
+              <div className="flex items-center space-x-3">
+                <div className="flex-shrink-0">
+                  <div className="w-10 h-10 bg-white bg-opacity-20 rounded-full flex items-center justify-center">
+                    <Info className="h-6 w-6 text-white" />
+                  </div>
+                </div>
+                <h3 className="text-xl font-bold text-white">
+                  localhost:5173 says
+                </h3>
+              </div>
+            </div>
+
+            {/* Content */}
+            <div className="px-6 py-8">
+              <p className="text-gray-700 text-lg text-center leading-relaxed">
+                {alertMessage}
+              </p>
+            </div>
+
+            {/* Footer */}
+            <div className="px-6 pb-6 flex justify-center">
+              <button
+                onClick={() => setShowAlertModal(false)}
+                className="px-8 py-3 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-full shadow-lg hover:shadow-xl transform hover:scale-105 transition-all duration-200 focus:outline-none focus:ring-4 focus:ring-blue-300"
+              >
+                OK
+              </button>
+            </div>
           </div>
         </div>
       )}
