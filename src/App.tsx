@@ -4,14 +4,18 @@ import { AuthProvider, useAuth } from './contexts/AuthContext';
 import ProtectedRoute from './components/ProtectedRoute';
 import LoginPage from './pages/LoginPage';
 import AdminDashboard from './pages/AdminDashboard';
+import SubmissionsManagement from './pages/AdminGradingDashboard';
 import StudentDashboard from './pages/StudentDashboard';
 import AssessmentPage from './pages/AssessmentPage';
 import ResultsPage from './pages/ResultsPage';
 import GrowthPage from './pages/GrowthPage';
 import CreateAssessmentPage from './pages/CreateAssessmentPage';
+import EditAssessmentPage from './pages/EditAssessmentPage';
 import AssessmentsPage from './pages/AssessmentsPage';
 import ReportsPage from './pages/ReportsPage';
 import SubjectReportPage from './pages/SubjectReportPage';
+import ReviewerDashboard from './pages/ReviewerDashboard';
+import QuestionReviewDetail from './pages/QuestionReviewDetail';
 
 const AppContent: React.FC = () => {
   const { user, loading } = useAuth();
@@ -45,6 +49,38 @@ const AppContent: React.FC = () => {
         element={
           <ProtectedRoute requiredRole="admin">
             <CreateAssessmentPage />
+          </ProtectedRoute>
+        } 
+      />
+      <Route 
+        path="/admin/assessments/edit/:id" 
+        element={
+          <ProtectedRoute requiredRole="admin">
+            <EditAssessmentPage />
+          </ProtectedRoute>
+        } 
+      />
+      <Route 
+        path="/admin/grading" 
+        element={
+          <ProtectedRoute requiredRole="admin">
+            <SubmissionsManagement />
+          </ProtectedRoute>
+        } 
+      />
+      <Route 
+        path="/reviewer" 
+        element={
+          <ProtectedRoute requiredRole={['admin', 'reviewer']}>
+            <ReviewerDashboard />
+          </ProtectedRoute>
+        } 
+      />
+      <Route 
+        path="/reviewer/questions/:id" 
+        element={
+          <ProtectedRoute requiredRole={['admin', 'reviewer']}>
+            <QuestionReviewDetail />
           </ProtectedRoute>
         } 
       />
@@ -108,7 +144,7 @@ const AppContent: React.FC = () => {
         path="/" 
         element={
           user ? (
-            <Navigate to={user.role === 'admin' ? '/admin' : '/dashboard'} replace />
+            <Navigate to={user.role === 'admin' ? '/admin' : user.role === 'reviewer' ? '/reviewer' : '/dashboard'} replace />
           ) : (
             <Navigate to="/login" replace />
           )

@@ -1,7 +1,7 @@
 export interface User {
   id: number;
   username: string;
-  role: 'admin' | 'student';
+  role: 'admin' | 'student' | 'reviewer';
   firstName?: string;
   lastName?: string;
   profilePicture?: string;
@@ -15,6 +15,23 @@ export interface User {
     display_name: string;
     level: number;
   };
+}
+
+export interface AssessmentSubmission {
+  id: number;
+  student_id: number;
+  subject_name: string;
+  first_name: string;
+  last_name: string;
+  username: string;
+  rit_score: number;
+  correct_answers: number;
+  total_questions: number;
+  date_taken: string;
+  duration_minutes: number;
+  assessment_mode: string;
+  year: number;
+  assessment_period: string;
 }
 
 export interface Subject {
@@ -110,6 +127,7 @@ export interface Question {
   createdAt?: string;
   createdByUsername?: string;
   gradeName?: string;
+  subjectName?: string;
   competencies?: Array<{
     id: number;
     code: string;

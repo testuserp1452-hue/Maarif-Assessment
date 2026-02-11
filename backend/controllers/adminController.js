@@ -4206,7 +4206,225 @@ export const getStudentCompetencyGrowth = async (req, res) => {
     console.error('Error fetching student competency growth:', error);
     res.status(500).json({
       error: 'Failed to fetch student competency growth data',
-      code: 'FETCH_STUDENT_COMPETENCY_GROWTH_ERROR'
+      code: 'GROWTH_ERROR'
+    });
+  }
+};
+
+// Override AI grade for a specific student response
+export const overrideAIGrade = async (req, res) => {
+  try {
+    const { assessmentId, questionId } = req.params;
+    const { isCorrect, overrideReason } = req.body;
+
+    // Validate required fields
+    if (typeof isCorrect !== 'boolean' || !overrideReason || !overrideReason.trim()) {
+      return res.status(400).json({
+        error: 'Missing required fields: isCorrect (boolean) and overrideReason (string)',
+        code: 'MISSING_FIELDS'
+      });
+    }
+
+    // Find the existing response and get student ID from assessment
+    const existingResponse = await executeQuery(`
+      SELECT ar.id, ar.is_correct, ar.ai_grading_result, a.student_id
+      FROM assessment_responses ar
+      JOIN assessments a ON ar.assessment_id = a.id
+      WHERE ar.assessment_id = ? AND ar.question_id = ?
+    `, [assessmentId, questionId]);
+
+    if (existingResponse.length === 0) {
+      return res.status(404).json({
+        error: 'Assessment response not found',
+        code: 'RESPONSE_NOT_FOUND'
+      });
+    }
+
+    const currentResponse = existingResponse[0];
+    const studentId = currentResponse.student_id;
+
+    // Update the response
+    await executeQuery(`
+      UPDATE assessment_responses 
+      SET is_correct = ?, 
+          admin_override = 1,
+          admin_override_reason = ?,
+          admin_override_timestamp = NOW()
+      WHERE assessment_id = ? AND question_id = ?
+    `, [isCorrect ? 1 : 0, overrideReason, assessmentId, questionId]);
+
+    // Log the override
+    await executeQuery(`
+      INSERT INTO admin_grade_overrides 
+      (assessment_id, question_id, student_id, original_is_correct, new_is_correct, override_reason, admin_id, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, NOW())
+    `, [assessmentId, questionId, studentId, currentResponse.is_correct, isCorrect ? 1 : 0, overrideReason, req.user.id]);
+
+    // Recalculate assessment score and RIT score using proper algorithm
+    const scoreResult = await executeQuery(`
+      SELECT 
+        COUNT(*) as total_questions,
+        SUM(CASE WHEN is_correct = 1 THEN 1 ELSE 0 END) as correct_answers
+      FROM assessment_responses 
+      WHERE assessment_id = ?
+    `, [assessmentId]);
+
+    const { total_questions, correct_answers } = scoreResult[0];
+    const newScore = correct_answers;
+
+    // Get assessment mode to use correct RIT score calculation
+    const assessmentResult = await executeQuery(`
+      SELECT assessment_mode FROM assessments WHERE id = ?
+    `, [assessmentId]);
+    
+    const assessmentMode = assessmentResult[0]?.assessment_mode || 'Adaptive';
+    
+    let ritScore;
+    
+    // Use same RIT calculation logic as studentController
+    if (assessmentMode === 'Standard' && total_questions > 0) {
+      const accuracy = correct_answers / total_questions;
+      
+      // Calculate average difficulty of CORRECT questions only
+      const avgCorrectResult = await executeQuery(
+        'SELECT AVG(question_difficulty) as avg_correct_difficulty FROM assessment_responses WHERE assessment_id = ? AND is_correct = 1',
+        [assessmentId]
+      );
+      const avgCorrectDifficulty = avgCorrectResult[0].avg_correct_difficulty || 0;
+      
+      // Apply Standard mode formula:
+      // FinalScore = (AvgDifficultyOfCorrectQuestions × Accuracy) + (100 × (1 - Accuracy))
+      ritScore = Math.round((avgCorrectDifficulty * accuracy) + (100 * (1 - accuracy)));
+      
+      console.log(`[OVERRIDE-SCORE-Standard] Assessment ${assessmentId}: avgCorrect=${avgCorrectDifficulty}, accuracy=${accuracy}, score=${ritScore}`);
+    } else {
+      // For Adaptive mode: Use average difficulty of all attempted questions
+      const avgResult = await executeQuery(
+        'SELECT AVG(question_difficulty) as avg_difficulty FROM assessment_responses WHERE assessment_id = ?',
+        [assessmentId]
+      );
+      ritScore = Math.round(avgResult[0].avg_difficulty || 0);
+      console.log(`[OVERRIDE-SCORE-Adaptive] Assessment ${assessmentId}: avgDifficulty=${avgResult[0].avg_difficulty}, score=${ritScore}`);
+    }
+
+    // Update the assessment table with new score and proper RIT score
+    await executeQuery(`
+      UPDATE assessments 
+      SET correct_answers = ?, 
+          rit_score = ?
+      WHERE id = ?
+    `, [newScore, ritScore, assessmentId]);
+
+    res.json({
+      message: 'Grade override successful',
+      data: {
+        assessmentId: parseInt(assessmentId),
+        questionId: parseInt(questionId),
+        studentId: studentId,
+        originalIsCorrect: currentResponse.is_correct,
+        newIsCorrect: isCorrect ? 1 : 0,
+        overrideReason: overrideReason,
+        updatedScore: {
+          totalQuestions: total_questions,
+          correctAnswers: correct_answers,
+          assessmentMode: assessmentMode,
+          ritScore: ritScore
+        }
+      }
+    });
+
+  } catch (error) {
+    console.error('Error overriding grade:', error);
+    res.status(500).json({
+      error: 'Failed to override grade',
+      code: 'OVERRIDE_ERROR'
+    });
+  }
+};
+
+// Get all submissions for admin submissions management
+export const getAllSubmissions = async (req, res) => {
+  try {
+    const { page = 1, limit = 10, subject, student, search } = req.query;
+    
+    // Convert and validate pagination parameters
+    const pageNum = Math.max(1, parseInt(page) || 1);
+    const limitNum = Math.max(1, Math.min(100, parseInt(limit) || 10)); // Limit between 1-100
+    const offset = (pageNum - 1) * limitNum;
+
+    // Build WHERE conditions
+    let whereConditions = ['a.rit_score IS NOT NULL', 'a.assessment_mode = ?'];
+    let queryParams = ['Standard'];
+
+    if (subject && subject !== 'all') {
+      whereConditions.push('s.name = ?');
+      queryParams.push(subject);
+    }
+
+    if (student && student !== 'all') {
+      whereConditions.push('u.username = ?');
+      queryParams.push(student);
+    }
+
+    if (search) {
+      whereConditions.push('(u.first_name LIKE ? OR u.last_name LIKE ? OR u.username LIKE ?)');
+      const searchPattern = `%${search}%`;
+      queryParams.push(searchPattern, searchPattern, searchPattern);
+    }
+
+    const whereClause = whereConditions.length > 0 ? `WHERE ${whereConditions.join(' AND ')}` : '';
+
+    // Get total count
+    const countResult = await executeQuery(`
+      SELECT COUNT(*) as total
+      FROM assessments a
+      JOIN subjects s ON a.subject_id = s.id
+      JOIN users u ON a.student_id = u.id
+      ${whereClause}
+    `, queryParams);
+
+    const total = countResult[0]?.total || 0;
+
+    // Get paginated submissions
+    const submissions = await executeQuery(`
+      SELECT 
+        a.id,
+        a.student_id,
+        a.subject_id,
+        a.assessment_period,
+        a.rit_score,
+        a.correct_answers,
+        a.total_questions,
+        a.date_taken,
+        a.duration_minutes,
+        a.year,
+        a.assessment_mode,
+        s.name as subject_name,
+        u.first_name,
+        u.last_name,
+        u.username
+      FROM assessments a
+      JOIN subjects s ON a.subject_id = s.id
+      JOIN users u ON a.student_id = u.id
+      ${whereClause}
+      ORDER BY a.date_taken DESC
+      LIMIT ${limitNum} OFFSET ${offset}
+    `, queryParams);
+
+    res.json({
+      submissions,
+      pagination: {
+        currentPage: pageNum,
+        totalPages: Math.ceil(total / limitNum),
+        totalSubmissions: total,
+        limit: limitNum
+      }
+    });
+  } catch (error) {
+    console.error('Error fetching all submissions:', error);
+    res.status(500).json({
+      error: 'Failed to fetch submissions',
+      code: 'FETCH_SUBMISSIONS_ERROR'
     });
   }
 };
@@ -4610,6 +4828,7 @@ export const getStudentAssessmentResponses = async (req, res) => {
       
       return {
         questionNumber: response.question_order,
+        questionId: response.question_id,
         isCorrect: response.is_correct,
         difficulty: response.question_difficulty,
         questionText: processedQuestionText,
@@ -4634,6 +4853,7 @@ export const getStudentAssessmentResponses = async (req, res) => {
     res.json({
       assessment: {
         id: assessment.id,
+        studentId: assessment.student_id,
         subjectId: assessment.subject_id,
         subjectName: assessment.subject_name,
         period: assessment.assessment_period,

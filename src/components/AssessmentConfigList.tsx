@@ -446,6 +446,13 @@ const AssessmentConfigList: React.FC = () => {
                       <td className="px-6 py-4 whitespace-nowrap text-sm font-medium" onClick={(e) => e.stopPropagation()}>
                         <div className="flex items-center space-x-2">
                           <button
+                            onClick={() => navigate(`/admin/assessments/edit/${assignment.id}`)}
+                            className="text-blue-600 hover:text-blue-900 transition-colors"
+                            title="Edit Assignment"
+                          >
+                            <Edit className="h-4 w-4" />
+                          </button>
+                          <button
                             onClick={() => {
                               setReassigningAssignmentId(assignment.id);
                               setShowReassignModal(true);

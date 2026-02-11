@@ -17,7 +17,6 @@ dist
 backend.zip
 dist-ssr
 *.local
-*.sql
 
 # Editor directories and files
 .vscode/*

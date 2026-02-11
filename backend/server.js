@@ -26,6 +26,7 @@ import competenciesRoutes from './routes/competencies.js';
 import ssoRoutes from './routes/sso.js';
 import assignmentsRoutes from './routes/assignments.js';
 import uploadsRoutes from './routes/uploads.js';
+import reviewsRoutes from './routes/reviews.js';
 import rateLimit from 'express-rate-limit';
 
 // Load environment variables
@@ -77,6 +78,7 @@ app.use('/api/grades', gradesRoutes);
 app.use('/api/admin/assessment-configs', assessmentConfigRoutes);
 app.use('/api/admin/competencies', competenciesRoutes);
 app.use('/api/admin/assignments', assignmentsRoutes);
+app.use('/api/reviews', reviewsRoutes);
 app.use('/api/sso', ssoRoutes);
 app.use('/api/uploads', uploadsRoutes);
 

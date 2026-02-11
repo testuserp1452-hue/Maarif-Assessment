@@ -48,8 +48,8 @@ export const validateRegistration = [
     .withMessage('Password must contain at least one lowercase letter, one uppercase letter, and one number'),
   
   body('role')
-    .isIn(['admin', 'student'])
-    .withMessage('Role must be either admin or student'),
+    .isIn(['admin', 'student', 'reviewer'])
+    .withMessage('Role must be either admin, student, or reviewer'),
   
   body('firstName')
     .optional()
