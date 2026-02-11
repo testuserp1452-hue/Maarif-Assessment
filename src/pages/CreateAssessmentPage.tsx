@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Grade, Subject, School, Question, Blueprint, BlueprintRequirement, QuestionType } from '../types';
+import { Grade, Subject, School, Question, Blueprint, BlueprintRequirement, QuestionType, Competency } from '../types';
 import { gradesAPI, subjectsAPI, schoolsAPI, adminAPI, assignmentsAPI, studentsAPI } from '../services/api';
 import Navigation from '../components/Navigation';
 import AdminSidebar from '../components/AdminSidebar';
@@ -8,6 +8,8 @@ import RichTextEditor from '../components/RichTextEditor';
 import { ArrowLeft, Clock, Hash, Save, Zap, List, Info, FileQuestion, Users, ChevronRight, CheckCircle, FileDown, Filter, CheckCircle2, Type, FileText, ArrowLeftRight, Droplets, Sparkles, Loader2, X, Plus, Edit, CheckCircle2 as CheckCircleIcon, Tag, BookOpen, Search, ChevronDown, ChevronUp, Target, CheckCircle as CheckCircleIcon2 } from 'lucide-react';
 import AssessmentWarnings from '../components/AssessmentWarnings';
 import ItemSwapSuggestions from '../components/ItemSwapSuggestions';
+import CompetencySelectorModal from '../components/CompetencySelectorModal';
+import StandardFocusSelectorModal from '../components/StandardFocusSelectorModal';
 import { exportAssessmentToPDF } from '../utils/pdfExport';
 
 type AssessmentMode = 'Standard' | 'Adaptive';
@@ -398,8 +400,6 @@ const CreateAssessmentPage: React.FC = () => {
   const [filterQuestionType, setFilterQuestionType] = useState<string[]>([]); // Array of selected question types
   const [filterDokLevel, setFilterDokLevel] = useState<number | 'all'>('all'); // 'all', 1, 2, 3, 4
   const [filterDifficulty, setFilterDifficulty] = useState<string | 'all'>('all'); // 'all' or difficulty range like '100-150'
-  const [filterStandard, setFilterStandard] = useState<string>(''); // Standard code filter
-  const [filterStandardFocus, setFilterStandardFocus] = useState<string>(''); // Standard focus filter
   const [filterExpectedTimeMin, setFilterExpectedTimeMin] = useState<string>(''); // Min expected time (seconds)
   const [filterExpectedTimeMax, setFilterExpectedTimeMax] = useState<string>(''); // Max expected time (seconds)
   const [filterTimeSource, setFilterTimeSource] = useState<string | 'all'>('all'); // 'all', 'author', 'AI', 'empirical'
@@ -408,6 +408,23 @@ const CreateAssessmentPage: React.FC = () => {
   const [showBlueprintBuilder, setShowBlueprintBuilder] = useState<boolean>(false);
   const [blueprint, setBlueprint] = useState<Blueprint | null>(null);
   const [blueprintSuggestions, setBlueprintSuggestions] = useState<Record<string, Question[]>>({}); // Map requirement ID to suggested questions
+  
+  // Add state for context tracking
+  const [modalContext, setModalContext] = useState<'blueprint' | 'ai' | 'filter'>('blueprint');
+  
+  // Competency selector state
+  const [showCompetencySelector, setShowCompetencySelector] = useState<boolean>(false);
+  const [selectedCompetencies, setSelectedCompetencies] = useState<Competency[]>([]);
+  const [aiSelectedCompetencies, setAiSelectedCompetencies] = useState<Competency[]>([]);
+  
+  // Standard focus selector state
+  const [showStandardFocusSelector, setShowStandardFocusSelector] = useState<boolean>(false);
+  const [selectedFocusAreas, setSelectedFocusAreas] = useState<string[]>([]);
+  const [aiSelectedFocusAreas, setAiSelectedFocusAreas] = useState<string[]>([]);
+  
+  // Filter-specific selector state
+  const [filterSelectedCompetencies, setFilterSelectedCompetencies] = useState<Competency[]>([]);
+  const [filterSelectedFocusAreas, setFilterSelectedFocusAreas] = useState<string[]>([]);
   
   const [assignData, setAssignData] = useState<AssignFormData>({
     selectedSchools: [],
@@ -826,7 +843,9 @@ const CreateAssessmentPage: React.FC = () => {
         gradeId: generalData.gradeId,
         questionTypes: aiFormData.questionTypes,
         dokLevels: aiFormData.dokLevels,
-        standard: aiFormData.standard || undefined,
+        standard: aiSelectedCompetencies.length > 0 
+          ? aiSelectedCompetencies.map(c => c.code).join(', ') 
+          : undefined,
         contextTopic: aiFormData.contextTopic || `${generalData.assessmentPeriod || 'Assessment'} - ${subjects.find(s => s.id === generalData.subjectId)?.name || 'General'}`,
         totalQuestions: remainingQuestions,
         difficultyRange: aiFormData.difficultyRange || undefined,
@@ -871,7 +890,9 @@ const CreateAssessmentPage: React.FC = () => {
       questionType: question.questionType,
       difficultyLevel: question.difficultyLevel || generalData.difficultyLevel || 200,
       dokLevel: question.dokLevel,
-      standard: question.standard || aiFormData.standard || null,
+      standard: question.standard || (aiSelectedCompetencies.length > 0 
+        ? aiSelectedCompetencies.map(c => c.code).join(', ') 
+        : null),
       standardFocus: question.standardFocus || null,
       contentFocus: question.contentFocus || null,
       feedbackCorrect: question.feedbackCorrect || null,
@@ -879,10 +900,8 @@ const CreateAssessmentPage: React.FC = () => {
       expectedTimeSec: question.expectedTimeSec || 30,
       maxTimeSec: question.maxTimeSec,
       timeSource: 'AI',
-      competencies: question.competencyIds && Array.isArray(question.competencyIds) && question.competencyIds.length > 0
-        ? question.competencyIds
-            .filter((id: number) => id && Number(id) > 0) // Filter out invalid IDs (0, null, undefined)
-            .map((id: number) => ({ id: Number(id) }))
+      competencies: aiSelectedCompetencies.length > 0
+        ? aiSelectedCompetencies.map(comp => ({ id: comp.id }))
         : []
     };
 
@@ -1800,7 +1819,7 @@ const CreateAssessmentPage: React.FC = () => {
                                   const q = availableQuestions.find(qq => qq.id === qId);
                                   if (!q) return false;
                                   // Check if question matches this requirement
-                                  const standardMatch = q.standard?.includes(req.standard) || false;
+                                  const standardMatch = req.standard ? (q.standard?.includes(req.standard) || false) : true; // If no standard specified, any question matches
                                   const dokMatch = !req.dokLevel || (Array.isArray(req.dokLevel) 
                                     ? req.dokLevel.includes(q.dokLevel || 0)
                                     : q.dokLevel === req.dokLevel);
@@ -1894,13 +1913,36 @@ const CreateAssessmentPage: React.FC = () => {
                             <div className="space-y-3">
                               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                                 <div>
-                                  <label className="block text-xs font-medium text-gray-700 mb-1">Standard Code *</label>
-                                  <input
-                                    type="text"
-                                    id="newReqStandard"
-                                    placeholder="e.g., RL.4.1, CCSS.ELA-LITERACY.RL.4.1"
-                                    className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                                  />
+                                  <label className="block text-xs font-medium text-gray-700 mb-1">Competencies (Optional)</label>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setModalContext('blueprint');
+                                      setShowCompetencySelector(true);
+                                    }}
+                                    className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 bg-white hover:bg-gray-50 text-left flex items-center justify-between"
+                                  >
+                                    <span className={selectedCompetencies.length === 0 ? "text-gray-400" : "text-gray-900"}>
+                                      {selectedCompetencies.length === 0 
+                                        ? "Click to select competencies..." 
+                                        : `${selectedCompetencies.length} competenc${selectedCompetencies.length !== 1 ? 'ies' : 'y'} selected`}
+                                    </span>
+                                    <BookOpen className="h-4 w-4 text-gray-400" />
+                                  </button>
+                                  {selectedCompetencies.length > 0 && (
+                                    <div className="mt-2 flex flex-wrap gap-1">
+                                      {selectedCompetencies.slice(0, 3).map((comp) => (
+                                        <span key={comp.id} className="px-2 py-1 bg-blue-100 text-blue-800 text-xs rounded">
+                                          {comp.code}
+                                        </span>
+                                      ))}
+                                      {selectedCompetencies.length > 3 && (
+                                        <span className="px-2 py-1 bg-gray-100 text-gray-600 text-xs rounded">
+                                          +{selectedCompetencies.length - 3} more
+                                        </span>
+                                      )}
+                                    </div>
+                                  )}
                                 </div>
                                 <div>
                                   <label className="block text-xs font-medium text-gray-700 mb-1">Number of Questions *</label>
@@ -1946,7 +1988,7 @@ const CreateAssessmentPage: React.FC = () => {
                               </div>
                               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                                 <div>
-                                  <label className="block text-xs font-medium text-gray-700 mb-1">Difficulty Range (Optional)</label>
+                                  <label className="block text-xs font-medium text-gray-700 mb-1">Difficulty Range (Min: 100 Max: 350)</label>
                                   <div className="flex items-center space-x-2">
                                     <input
                                       type="number"
@@ -1969,43 +2011,71 @@ const CreateAssessmentPage: React.FC = () => {
                                 </div>
                                 <div>
                                   <label className="block text-xs font-medium text-gray-700 mb-1">Standard Focus (Optional)</label>
-                                  <input
-                                    type="text"
-                                    id="newReqFocus"
-                                    placeholder="e.g., evidence, inference"
-                                    className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setModalContext('blueprint');
+                                      setShowStandardFocusSelector(true);
+                                    }}
+                                    className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md bg-white hover:bg-gray-50 text-left flex items-center justify-between"
+                                  >
+                                    <span className={selectedFocusAreas.length === 0 ? "text-gray-400" : "text-gray-900"}>
+                                      {selectedFocusAreas.length === 0 
+                                        ? "Click to select focus areas..." 
+                                        : `${selectedFocusAreas.length} focu${selectedFocusAreas.length !== 1 ? 's' : ''} selected`}
+                                    </span>
+                                    <Tag className="h-4 w-4 text-gray-400" />
+                                  </button>
+                                  {selectedFocusAreas.length > 0 && (
+                                    <div className="mt-2 flex flex-wrap gap-1">
+                                      {selectedFocusAreas.slice(0, 3).map((focus) => (
+                                        <span key={focus} className="px-2 py-1 bg-green-100 text-green-800 text-xs rounded">
+                                          {focus}
+                                        </span>
+                                      ))}
+                                      {selectedFocusAreas.length > 3 && (
+                                        <span className="px-2 py-1 bg-gray-100 text-gray-600 text-xs rounded">
+                                          +{selectedFocusAreas.length - 3} more
+                                        </span>
+                                      )}
+                                    </div>
+                                  )}
                                 </div>
                               </div>
                               <button
                                 type="button"
                                 onClick={() => {
-                                  const standardInput = document.getElementById('newReqStandard') as HTMLInputElement;
                                   const countInput = document.getElementById('newReqCount') as HTMLInputElement;
                                   const dokSelect = document.getElementById('newReqDok') as HTMLSelectElement;
                                   const typeSelect = document.getElementById('newReqType') as HTMLSelectElement;
                                   const diffMinInput = document.getElementById('newReqDiffMin') as HTMLInputElement;
                                   const diffMaxInput = document.getElementById('newReqDiffMax') as HTMLInputElement;
-                                  const focusInput = document.getElementById('newReqFocus') as HTMLInputElement;
 
-                                  const standard = standardInput?.value.trim();
                                   const count = countInput?.value ? parseInt(countInput.value) : 0;
 
-                                  if (!standard || !count || count < 1) {
-                                    alert('Please provide a standard code and number of questions (at least 1)');
+                                  if (!count || count < 1) {
+                                    alert('Please provide a number of questions (at least 1)');
                                     return;
                                   }
 
+                                  if (selectedCompetencies.length === 0 && !selectedFocusAreas.length && !dokSelect?.value && !typeSelect?.value && !diffMinInput?.value && !diffMaxInput?.value) {
+                                    alert('Please select at least one criteria (competencies, focus areas, DOK level, question type, or difficulty range)');
+                                    return;
+                                  }
+
+                                  // Create a single requirement with all selected criteria
                                   const newReq: BlueprintRequirement = {
                                     id: `req-${Date.now()}-${Math.random()}`,
-                                    standard,
-                                    count,
+                                    standard: selectedCompetencies.length > 0 ? selectedCompetencies.map(c => c.code).join(', ') : undefined,
+                                    count: count, // Use the full count for the single requirement
                                     dokLevel: dokSelect?.value ? parseInt(dokSelect.value) : undefined,
                                     questionType: typeSelect?.value ? (typeSelect.value as QuestionType) : undefined,
                                     difficultyRange: (diffMinInput?.value && diffMaxInput?.value)
                                       ? { min: parseInt(diffMinInput.value), max: parseInt(diffMaxInput.value) }
                                       : undefined,
-                                    standardFocus: focusInput?.value.trim() || undefined
+                                    standardFocus: selectedFocusAreas.length > 0 
+                                      ? selectedFocusAreas.join(', ') 
+                                      : undefined
                                   };
 
                                   const updatedBlueprint: Blueprint = blueprint || {
@@ -2020,14 +2090,14 @@ const CreateAssessmentPage: React.FC = () => {
 
                                   setBlueprint(updatedBlueprint);
 
-                                  // Clear form
-                                  standardInput.value = '';
+                                  // Clear form and reset selections
                                   countInput.value = '';
                                   dokSelect.value = '';
                                   typeSelect.value = '';
                                   diffMinInput.value = '';
                                   diffMaxInput.value = '';
-                                  focusInput.value = '';
+                                  setSelectedCompetencies([]);
+                                  setSelectedFocusAreas([]);
                                 }}
                                 className="w-full px-4 py-2 bg-indigo-600 text-white rounded-md hover:bg-indigo-700 transition-colors text-sm font-medium"
                               >
@@ -2057,9 +2127,14 @@ const CreateAssessmentPage: React.FC = () => {
                                       // Exclude already selected questions
                                       if (selectedQuestions.includes(q.id)) return false;
                                       
-                                      // Check standard match
-                                      const standardMatch = q.standard?.includes(req.standard) || false;
-                                      if (!standardMatch) return false;
+                                      // Check if question matches ANY of the selected competencies (OR logic) - only if standard is specified
+                                      if (req.standard) {
+                                        const selectedCompetencyCodes = req.standard.split(',').map(code => code.trim());
+                                        const standardMatch = selectedCompetencyCodes.some(compCode => 
+                                          q.standard?.includes(compCode.trim()) || false
+                                        );
+                                        if (!standardMatch) return false;
+                                      }
                                       
                                       // Check DOK level
                                       if (req.dokLevel) {
@@ -2086,11 +2161,13 @@ const CreateAssessmentPage: React.FC = () => {
                                         }
                                       }
                                       
-                                      // Check standard focus
+                                      // Check standard focus - handle multiple focus areas with OR logic
                                       if (req.standardFocus) {
-                                        if (!q.standardFocus?.toLowerCase().includes(req.standardFocus.toLowerCase())) {
-                                          return false;
-                                        }
+                                        const selectedFocusAreas = req.standardFocus.split(',').map(area => area.trim().toLowerCase());
+                                        const focusMatch = selectedFocusAreas.some(focusArea => 
+                                          q.standardFocus?.toLowerCase().includes(focusArea) || false
+                                        );
+                                        if (!focusMatch) return false;
                                       }
                                       
                                       return true;
@@ -2098,8 +2175,8 @@ const CreateAssessmentPage: React.FC = () => {
                                     
                                     // Sort by relevance (exact standard match first, then by difficulty)
                                     matchingQuestions.sort((a, b) => {
-                                      const aExactMatch = a.standard === req.standard ? 1 : 0;
-                                      const bExactMatch = b.standard === req.standard ? 1 : 0;
+                                      const aExactMatch = req.standard && a.standard === req.standard ? 1 : 0;
+                                      const bExactMatch = req.standard && b.standard === req.standard ? 1 : 0;
                                       if (aExactMatch !== bExactMatch) return bExactMatch - aExactMatch;
                                       return a.difficultyLevel - b.difficultyLevel;
                                     });
@@ -2141,7 +2218,7 @@ const CreateAssessmentPage: React.FC = () => {
                             const selectedForReq = selectedQuestions.filter(qId => {
                               const q = availableQuestions.find(qq => qq.id === qId);
                               if (!q) return false;
-                              const standardMatch = q.standard?.includes(req.standard) || false;
+                              const standardMatch = req.standard ? (q.standard?.includes(req.standard) || false) : true; // If no standard specified, any question matches
                               const dokMatch = !req.dokLevel || (Array.isArray(req.dokLevel) 
                                 ? req.dokLevel.includes(q.dokLevel || 0)
                                 : q.dokLevel === req.dokLevel);
@@ -2152,7 +2229,7 @@ const CreateAssessmentPage: React.FC = () => {
                               return (
                                 <div key={req.id} className="bg-white rounded-lg p-4 border border-blue-200">
                                   <p className="text-sm text-gray-600">
-                                    <span className="font-medium">{req.standard}</span>: No matching questions found. Try adjusting filters or requirements.
+                                    <span className="font-medium">{req.standard || 'General Requirements'}</span>: No matching questions found. Try adjusting filters or requirements.
                                   </p>
                                 </div>
                               );
@@ -2162,7 +2239,9 @@ const CreateAssessmentPage: React.FC = () => {
                               <div key={req.id} className="bg-white rounded-lg p-4 border border-blue-200">
                                 <div className="flex items-center justify-between mb-3">
                                   <div>
-                                    <h4 className="font-medium text-gray-900">{req.standard}</h4>
+                                    <h4 className="font-medium text-gray-900">
+                                      {req.standard || 'General Requirements'}
+                                    </h4>
                                     <p className="text-xs text-gray-500">
                                       Need {req.count} questions • Found {suggestions.length} suggestions • Selected {selectedForReq}/{req.count}
                                     </p>
@@ -2365,14 +2444,36 @@ const CreateAssessmentPage: React.FC = () => {
                           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                             {/* Standard */}
                             <div>
-                              <label className="block text-sm font-medium text-gray-700 mb-2">Standard Framework (Optional)</label>
-                              <input
-                                type="text"
-                                value={aiFormData.standard}
-                                onChange={(e) => setAiFormData({ ...aiFormData, standard: e.target.value })}
-                                placeholder="e.g., CCSS.ELA.RL.4.1, NGSS-PE-MS-LS1-1"
-                                className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md"
-                              />
+                              <label className="block text-sm font-medium text-gray-700 mb-2">Competencies (Optional)</label>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setModalContext('ai');
+                                  setShowCompetencySelector(true);
+                                }}
+                                className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md bg-white hover:bg-gray-50 text-left flex items-center justify-between"
+                              >
+                                <span className={aiSelectedCompetencies.length === 0 ? "text-gray-400" : "text-gray-900"}>
+                                  {aiSelectedCompetencies.length === 0 
+                                    ? "Click to select competencies..." 
+                                    : `${aiSelectedCompetencies.length} competenc${aiSelectedCompetencies.length !== 1 ? 'ies' : 'y'} selected`}
+                                </span>
+                                <BookOpen className="h-4 w-4 text-gray-400" />
+                              </button>
+                              {aiSelectedCompetencies.length > 0 && (
+                                <div className="mt-2 flex flex-wrap gap-1">
+                                  {aiSelectedCompetencies.slice(0, 3).map((comp) => (
+                                    <span key={comp.id} className="px-2 py-1 bg-blue-100 text-blue-800 text-xs rounded">
+                                      {comp.code}
+                                    </span>
+                                  ))}
+                                  {aiSelectedCompetencies.length > 3 && (
+                                    <span className="px-2 py-1 bg-gray-100 text-gray-600 text-xs rounded">
+                                      +{aiSelectedCompetencies.length - 3} more
+                                    </span>
+                                  )}
+                                </div>
+                              )}
                             </div>
 
                             {/* Context/Topic */}
@@ -2391,7 +2492,7 @@ const CreateAssessmentPage: React.FC = () => {
                           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                             {/* Difficulty Range */}
                             <div>
-                              <label className="block text-sm font-medium text-gray-700 mb-2">Difficulty Range (Optional)</label>
+                              <label className="block text-sm font-medium text-gray-700 mb-2">Difficulty Range (Min: 100 Max: 350)</label>
                               <input
                                 type="text"
                                 value={aiFormData.difficultyRange}
@@ -2862,14 +2963,36 @@ const CreateAssessmentPage: React.FC = () => {
                                     <span>Standard Code</span>
                                   </div>
                                 </label>
-                                <input
-                                  type="text"
-                                  value={filterStandard}
-                                  onChange={(e) => setFilterStandard(e.target.value)}
-                                  placeholder="e.g., CCSS.ELA-LITERACY.RL.4.1"
-                                  className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-                                />
-                        </div>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setModalContext('filter');
+                                    setShowCompetencySelector(true);
+                                  }}
+                                  className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md bg-white hover:bg-gray-50 text-left flex items-center justify-between"
+                                >
+                                  <span className={filterSelectedCompetencies.length === 0 ? "text-gray-400" : "text-gray-900"}>
+                                    {filterSelectedCompetencies.length === 0 
+                                      ? "Click to select standards..." 
+                                      : `${filterSelectedCompetencies.length} standard${filterSelectedCompetencies.length !== 1 ? 's' : ''} selected`}
+                                  </span>
+                                  <BookOpen className="h-4 w-4 text-gray-400" />
+                                </button>
+                                {filterSelectedCompetencies.length > 0 && (
+                                  <div className="mt-2 flex flex-wrap gap-1">
+                                    {filterSelectedCompetencies.slice(0, 3).map((comp) => (
+                                      <span key={comp.id} className="px-2 py-1 bg-blue-100 text-blue-800 text-xs rounded">
+                                        {comp.code}
+                                      </span>
+                                    ))}
+                                    {filterSelectedCompetencies.length > 3 && (
+                                      <span className="px-2 py-1 bg-gray-100 text-gray-600 text-xs rounded">
+                                        +{filterSelectedCompetencies.length - 3} more
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
 
                               {/* Standard Focus Filter */}
                               <div>
@@ -2879,13 +3002,35 @@ const CreateAssessmentPage: React.FC = () => {
                                     <span>Standard Focus</span>
                                   </div>
                                 </label>
-                                <input
-                                  type="text"
-                                  value={filterStandardFocus}
-                                  onChange={(e) => setFilterStandardFocus(e.target.value)}
-                                  placeholder="e.g., evidence, inference, modeling"
-                                  className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-                                />
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setModalContext('filter');
+                                    setShowStandardFocusSelector(true);
+                                  }}
+                                  className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md bg-white hover:bg-gray-50 text-left flex items-center justify-between"
+                                >
+                                  <span className={filterSelectedFocusAreas.length === 0 ? "text-gray-400" : "text-gray-900"}>
+                                    {filterSelectedFocusAreas.length === 0 
+                                      ? "Click to select focus areas..." 
+                                      : `${filterSelectedFocusAreas.length} focu${filterSelectedFocusAreas.length !== 1 ? 's' : ''} selected`}
+                                  </span>
+                                  <Tag className="h-4 w-4 text-gray-400" />
+                                </button>
+                                {filterSelectedFocusAreas.length > 0 && (
+                                  <div className="mt-2 flex flex-wrap gap-1">
+                                    {filterSelectedFocusAreas.slice(0, 3).map((focus) => (
+                                      <span key={focus} className="px-2 py-1 bg-green-100 text-green-800 text-xs rounded">
+                                        {focus}
+                                      </span>
+                                    ))}
+                                    {filterSelectedFocusAreas.length > 3 && (
+                                      <span className="px-2 py-1 bg-gray-100 text-gray-600 text-xs rounded">
+                                        +{filterSelectedFocusAreas.length - 3} more
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
                               </div>
 
                               {/* Expected Time Range */}
@@ -2939,7 +3084,7 @@ const CreateAssessmentPage: React.FC = () => {
                         )}
 
                         {/* Clear Filters Button */}
-                        {(searchTerm || filterQuestionType.length > 0 || filterDokLevel !== 'all' || filterDifficulty !== 'all' || filterStandard !== '' || filterStandardFocus !== '' || filterExpectedTimeMin !== '' || filterExpectedTimeMax !== '' || filterTimeSource !== 'all') && (
+                        {(searchTerm || filterQuestionType.length > 0 || filterDokLevel !== 'all' || filterDifficulty !== 'all' || filterSelectedCompetencies.length > 0 || filterSelectedFocusAreas.length > 0 || filterExpectedTimeMin !== '' || filterExpectedTimeMax !== '' || filterTimeSource !== 'all') && (
                           <div className="pt-2 border-t border-gray-200">
                             <button
                               type="button"
@@ -2948,15 +3093,16 @@ const CreateAssessmentPage: React.FC = () => {
                                 setFilterQuestionType([]);
                                 setFilterDokLevel('all');
                                 setFilterDifficulty('all');
-                                setFilterStandard('');
-                                setFilterStandardFocus('');
+                                setFilterSelectedCompetencies([]);
+                                setFilterSelectedFocusAreas([]);
                                 setFilterExpectedTimeMin('');
                                 setFilterExpectedTimeMax('');
                                 setFilterTimeSource('all');
                               }}
-                              className="text-xs text-blue-600 hover:text-blue-700 font-medium"
+                              className="text-sm text-blue-600 hover:text-blue-800 flex items-center space-x-1"
                             >
-                              Clear All Filters & Search
+                              <X className="h-4 w-4" />
+                              <span>Clear All Filters</span>
                             </button>
                           </div>
                         )}
@@ -3056,17 +3202,29 @@ const CreateAssessmentPage: React.FC = () => {
                           }
 
                           // Standard Filter
-                          if (filterStandard) {
+                          if (filterSelectedCompetencies.length > 0) {
                             const questionStandard = question.standard || '';
-                            if (!questionStandard.toLowerCase().includes(filterStandard.toLowerCase())) {
+                            const selectedCompetencyCodes = filterSelectedCompetencies.map(c => c.code);
+                            const standardMatch = selectedCompetencyCodes.some(code => 
+                              questionStandard.toLowerCase().includes(code.toLowerCase())
+                            );
+                            if (!standardMatch) {
                               return false;
                             }
                           }
 
                           // Standard Focus Filter
-                          if (filterStandardFocus) {
+                          if (filterSelectedFocusAreas.length > 0) {
                             const questionStandardFocus = question.standardFocus || '';
-                            if (!questionStandardFocus.toLowerCase().includes(filterStandardFocus.toLowerCase())) {
+                            
+                            const focusMatch = filterSelectedFocusAreas.some(focusArea => {
+                              const focusLower = focusArea.toLowerCase().trim();
+                              const questionLower = questionStandardFocus.toLowerCase().trim();
+                              
+                              // Direct string match - simple and reliable
+                              return questionLower.includes(focusLower);
+                            });
+                            if (!focusMatch) {
                               return false;
                             }
                           }
@@ -3151,7 +3309,7 @@ const CreateAssessmentPage: React.FC = () => {
                         ) : (
                           <div className="grid grid-cols-1 gap-4 max-h-[600px] overflow-y-auto pr-2">
                             <div className="text-xs text-gray-500 mb-2">
-                              Showing {filteredQuestions.length} of {availableQuestions.length} question(s)
+                              Showing <b className='text-sm'>{filteredQuestions.length}</b> of {availableQuestions.length} question(s)
                             </div>
                             {filteredQuestions.map((question) => {
                               const isSelected = selectedQuestions.includes(question.id);
@@ -3563,6 +3721,50 @@ const CreateAssessmentPage: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* Competency Selector Modal */}
+      <CompetencySelectorModal
+        isOpen={showCompetencySelector}
+        onClose={() => setShowCompetencySelector(false)}
+        onSelect={(competencies) => {
+          // Handle selection based on context
+          if (modalContext === 'filter') {
+            setFilterSelectedCompetencies(competencies);
+          } else if (modalContext === 'ai') {
+            setAiSelectedCompetencies(competencies);
+          } else {
+            setSelectedCompetencies(competencies);
+          }
+        }}
+        selectedCompetencies={
+          modalContext === 'filter' ? filterSelectedCompetencies :
+          modalContext === 'ai' ? aiSelectedCompetencies :
+          selectedCompetencies
+        }
+      />
+
+      {/* Standard Focus Selector Modal */}
+      <StandardFocusSelectorModal
+        isOpen={showStandardFocusSelector}
+        onClose={() => setShowStandardFocusSelector(false)}
+        onSelect={(focusAreas) => {
+          // Handle selection based on context
+          if (modalContext === 'filter') {
+            setFilterSelectedFocusAreas(focusAreas);
+          } else if (modalContext === 'ai') {
+            setAiSelectedFocusAreas(focusAreas);
+          } else {
+            setSelectedFocusAreas(focusAreas);
+          }
+        }}
+        selectedFocusAreas={
+          modalContext === 'filter' ? filterSelectedFocusAreas :
+          modalContext === 'ai' ? aiSelectedFocusAreas :
+          selectedFocusAreas
+        }
+        subjectId={generalData.subjectId}
+        gradeId={generalData.gradeId}
+      />
     </div>
   );
 };

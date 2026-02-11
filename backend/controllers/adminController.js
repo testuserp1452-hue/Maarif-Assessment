@@ -2802,9 +2802,9 @@ export const getAchievementGapAnalysis = async (req, res) => {
 // Competency-Based Analytics Functions
 export const getCompetencyMasteryReport = async (req, res) => {
   try {
-    const { schoolId, gradeId, subjectId, year } = req.query;
+    const { schoolId, gradeId, subjectId, year, parentId } = req.query;
     
-    console.log('[CompetencyMastery] Request filters:', { schoolId, gradeId, subjectId, year });
+    console.log('[CompetencyMastery] Request filters:', { schoolId, gradeId, subjectId, year, parentId });
     
     // First, check if we have any competency scores at all
     const totalScoresCheck = await executeQuery(`
@@ -2843,21 +2843,10 @@ export const getCompetencyMasteryReport = async (req, res) => {
     // Debug: Check if the assessment IDs from competency scores actually exist
     const assessmentIds = sampleScores.map(s => s.assessment_id).filter(Boolean);
     if (assessmentIds.length > 0) {
-      const assessmentsCheck = await executeQuery(`
-        SELECT id, student_id, subject_id, year, rit_score, date_taken
-        FROM assessments
-        WHERE id IN (${assessmentIds.join(',')})
-      `);
-      console.log('[CompetencyMastery] Assessments check for IDs', assessmentIds, ':', JSON.stringify(assessmentsCheck, null, 2));
     }
     
-    // Check if student_competency_scores has student_id column
-    const tableStructure = await executeQuery(`
-      DESCRIBE student_competency_scores
-    `);
-    console.log('[CompetencyMastery] student_competency_scores table structure:', JSON.stringify(tableStructure, null, 2));
-    
-    let whereClause = 'WHERE scs.final_score IS NOT NULL';
+    // Build WHERE clause and parameters for filtering
+    let whereClause = 'WHERE 1=1';
     let params = [];
     
     if (schoolId) {
@@ -2877,6 +2866,11 @@ export const getCompetencyMasteryReport = async (req, res) => {
       params.push(year);
     }
 
+    // Add parent_id filter - show all competencies with data (not just top-level)
+    let competencyFilter = '';
+    // Don't filter by parent_id to show all competencies that have actual data
+    console.log('[CompetencyMastery] Showing all competencies with available data');
+
     // Competency mastery by competency
     // Join directly from student_competency_scores to users via student_id (not through assessments)
     // This works even if assessments don't exist or don't have required data
@@ -2890,10 +2884,10 @@ export const getCompetencyMasteryReport = async (req, res) => {
         c.name as competency_name,
         AVG(latest_scores.final_score) as average_score,
         COUNT(DISTINCT latest_scores.student_id) as student_count,
-        COUNT(DISTINCT CASE WHEN latest_scores.final_score >= 75 THEN latest_scores.student_id END) as proficient_count,
-        COUNT(DISTINCT CASE WHEN latest_scores.final_score >= 50 AND latest_scores.final_score < 75 THEN latest_scores.student_id END) as developing_count,
-        COUNT(DISTINCT CASE WHEN latest_scores.final_score < 50 THEN latest_scores.student_id END) as struggling_count,
-        STDDEV_POP(latest_scores.final_score) as standard_deviation
+        SUM(CASE WHEN latest_scores.final_score >= 70 THEN 1 ELSE 0 END) as proficient_count,
+        SUM(CASE WHEN latest_scores.final_score >= 50 AND latest_scores.final_score < 70 THEN 1 ELSE 0 END) as developing_count,
+        SUM(CASE WHEN latest_scores.final_score < 50 THEN 1 ELSE 0 END) as struggling_count,
+        ROUND(STDDEV(latest_scores.final_score), 2) as standard_deviation
       FROM (
         SELECT 
           scs1.competency_id,
@@ -2902,11 +2896,13 @@ export const getCompetencyMasteryReport = async (req, res) => {
         FROM student_competency_scores scs1
         LEFT JOIN users u ON scs1.student_id = u.id
         LEFT JOIN assessments a ON scs1.assessment_id = a.id
+        LEFT JOIN competencies c ON scs1.competency_id = c.id
         WHERE scs1.final_score IS NOT NULL
           ${schoolId ? 'AND (u.school_id = ? OR u.school_id IS NULL)' : ''}
           ${gradeId ? 'AND (u.grade_id = ? OR u.grade_id IS NULL)' : ''}
           ${subjectId ? 'AND (a.subject_id = ? OR a.subject_id IS NULL)' : ''}
           ${year ? 'AND (a.year = ? OR a.year IS NULL)' : ''}
+          ${competencyFilter}
           AND scs1.id = (
             SELECT scs2.id
             FROM student_competency_scores scs2
@@ -2919,7 +2915,8 @@ export const getCompetencyMasteryReport = async (req, res) => {
       ) latest_scores
       JOIN competencies c ON latest_scores.competency_id = c.id
       GROUP BY c.id, c.code, c.name
-      ORDER BY average_score ASC
+      HAVING AVG(latest_scores.final_score) != 0
+      LIMIT 10
     `, filteredParams);
     
     console.log('[CompetencyMastery] Query result (direct student join):', competencyMastery.length, 'rows');

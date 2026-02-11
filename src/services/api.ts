@@ -238,12 +238,20 @@ export const adminAPI = {
     return response.data;
   },
   
-  getCompetencyMastery: async (filters?: { schoolId?: number; gradeId?: number; subjectId?: number; year?: number }) => {
+  getCompetencyMastery: async (filters?: { schoolId?: number; gradeId?: number; subjectId?: number; year?: number; parentId?: number | null }) => {
     const params = new URLSearchParams();
     if (filters?.schoolId) params.append('schoolId', filters.schoolId.toString());
     if (filters?.gradeId) params.append('gradeId', filters.gradeId.toString());
     if (filters?.subjectId) params.append('subjectId', filters.subjectId.toString());
     if (filters?.year) params.append('year', filters.year.toString());
+    if (filters?.parentId !== undefined) {
+      // Handle null case for first-level competencies
+      if (filters.parentId === null) {
+        params.append('parentId', 'null');
+      } else {
+        params.append('parentId', filters.parentId.toString());
+      }
+    }
     // Add timestamp to prevent caching for analytics data
     params.append('_t', Date.now().toString());
     const response = await api.get(`/admin/analytics/competency-mastery?${params}`, {
@@ -484,14 +492,8 @@ export const studentAPI = {
     return response.data;
   },
 
-  getDashboardData: async (term?: string): Promise<DashboardData[]> => {
-    const params = term ? { term } : {};
-    const response = await api.get('/student/assessments/dashboard', { params });
-    return response.data;
-  },
-
-  getAvailableTerms: async (): Promise<string[]> => {
-    const response = await api.get('/student/assessments/terms');
+  getDashboardData: async (): Promise<DashboardData[]> => {
+    const response = await api.get('/student/assessments/dashboard');
     return response.data;
   },
 
@@ -551,13 +553,8 @@ export const studentAPI = {
   },
 
   getQuestionDescription: async (questionId: number) => {
-    try {
-      const response = await api.get(`/student/questions/${questionId}/description`);
-      return response.data;
-    } catch (error) {
-      // Return empty description if endpoint fails, let the frontend handle fallback
-      return { description: '' };
-    }
+    const response = await api.get(`/student/questions/${questionId}/description`);
+    return response.data;
   },
 
   getPerformanceAnalysis: async (assessmentId: number) => {
@@ -572,11 +569,6 @@ export const studentAPI = {
 
   getCompetencyFeedback: async (assessmentId: number, competencyId: number) => {
     const response = await api.get(`/student/assessments/${assessmentId}/competencies/${competencyId}/feedback`);
-    return response.data;
-  },
-
-  getComparisonData: async () => {
-    const response = await api.get('/student/reports/comparison-data');
     return response.data;
   }
 };

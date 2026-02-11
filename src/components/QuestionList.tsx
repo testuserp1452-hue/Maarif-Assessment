@@ -909,7 +909,7 @@ const QuestionList: React.FC<QuestionListProps> = ({
                     )}
                   </div>
                   <div 
-                    className="text-gray-900 font-medium mb-3 prose prose-sm max-w-none"
+                    className="text-gray-900 font-medium mb-3 max-w-none prose-max-w-none"
                     dangerouslySetInnerHTML={{ __html: question.questionText }}
                   />
                   
