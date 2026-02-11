@@ -3,6 +3,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { studentAPI } from '../services/api';
 import { AssessmentQuestion, AssessmentResponse, StartAssessmentResponse } from '../types';
 import Navigation from '../components/Navigation';
+import { useAuth } from '../contexts/AuthContext';
 import { 
   Clock, 
   CheckCircle, 
@@ -21,6 +22,7 @@ import {
 const AssessmentPage: React.FC = () => {
   const location = useLocation();
   const navigate = useNavigate();
+  const { user } = useAuth();
   const state = location.state as { 
     subjectId?: number; 
     period?: string;
@@ -266,26 +268,20 @@ const AssessmentPage: React.FC = () => {
     setQuestionDescription('');
     try {
       const response = await studentAPI.getQuestionDescription(questionId);
-      console.log('API Response for question description:', response);
       if (response.description && response.description.trim()) {
-        console.log('Using API description:', response.description);
         setQuestionDescription(response.description);
       } else {
-        console.log('API description was empty or null. Generating intelligent description.');
-        console.log('Current question object:', currentQuestion);
         // Generate intelligent description based on current question
         if (currentQuestion) {
           const intelligentDesc = generateIntelligentDescription(currentQuestion);
-          console.log('Generated intelligent description:', intelligentDesc);
           setQuestionDescription(intelligentDesc);
         } else {
-          console.log('currentQuestion is not available.');
           // Set fallback description
           setQuestionDescription('This question helps you develop important academic skills.\nTake your time to understand what the question is asking.\nApply your knowledge and reasoning to find the best answer.');
         }
       }
     } catch (error) {
-      console.error('Failed to fetch question description:', error);
+      // Silently handle error and generate description instead of logging
       console.log('Current question object in catch:', currentQuestion);
       // Generate intelligent description as fallback
       if (currentQuestion) {
@@ -755,18 +751,18 @@ const AssessmentPage: React.FC = () => {
               <div className="flex items-center space-x-4">
                 {/* Student Info */}
                 <div className="flex items-center space-x-3 text-sm text-gray-600">
-                  <div className="flex items-center space-x-1">
-                    <Building className="h-4 w-4" />
-                    <span>Saudi International School</span>
-                  </div>
-                  <div className="flex items-center space-x-1">
-                    <GraduationCap className="h-4 w-4" />
-                    <span>Grade 6</span>
-                  </div>
-                  <div className="flex items-center space-x-1">
-                    <User className="h-4 w-4" />
-                    <span>Student1 Grade6</span>
-                  </div>
+                  {user?.school && (
+                    <div className="flex items-center space-x-1">
+                      <Building className="h-4 w-4" />
+                      <span>{user.school.name}</span>
+                    </div>
+                  )}
+                  {user?.grade && (
+                    <div className="flex items-center space-x-1">
+                      <GraduationCap className="h-4 w-4" />
+                      <span>{user.grade.display_name}</span>
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
@@ -899,12 +895,8 @@ const AssessmentPage: React.FC = () => {
                             // This is a blank
                             const blank = blanks[part];
                             if (!blank || !blank.options || !Array.isArray(blank.options)) {
-                              console.error(`Blank ${part} is missing or invalid:`, blank);
-                              return (
-                                <span key={`blank-error-${part}`} className="text-red-600 font-medium">
-                                  [Blank {part + 1} - Configuration Error]
-                                </span>
-                              );
+                              // Silently skip invalid blanks instead of logging errors repeatedly
+                              return null;
                             }
                             
                             const isDisabled = mode === 'Standard' ? submitting : feedback.show;

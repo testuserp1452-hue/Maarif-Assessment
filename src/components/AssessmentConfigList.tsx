@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AssessmentConfiguration, Grade, Subject } from '../types';
 import { assessmentConfigAPI, gradesAPI, subjectsAPI, assignmentsAPI } from '../services/api';
-import { Edit, Trash2, Plus, Filter, Clock, Hash, AlertTriangle, Eye, UserPlus } from 'lucide-react';
+import { Edit, Trash2, Plus, Filter, Clock, Hash, AlertTriangle, Eye, UserPlus, ChevronLeft, ChevronRight, Search, X } from 'lucide-react';
 import AssessmentConfigForm from './AssessmentConfigForm';
 import AssignmentViewModal from './AssignmentViewModal';
 import AssessmentQuestionsModal from './AssessmentQuestionsModal';
@@ -50,6 +50,14 @@ const AssessmentConfigList: React.FC = () => {
   const [showQuestionsModal, setShowQuestionsModal] = useState(false);
   const [reassigningAssignmentId, setReassigningAssignmentId] = useState<number | null>(null);
   const [showReassignModal, setShowReassignModal] = useState(false);
+  
+  // Pagination states
+  const [currentPageAssignments, setCurrentPageAssignments] = useState(1);
+  const [currentPageConfigs, setCurrentPageConfigs] = useState(1);
+  const itemsPerPage = 10;
+  
+  // Search state
+  const [searchQuery, setSearchQuery] = useState('');
 
   useEffect(() => {
     fetchData();
@@ -67,8 +75,22 @@ const AssessmentConfigList: React.FC = () => {
       filtered = filtered.filter(config => config.subjectId === selectedSubject);
     }
     
+    // Search filter for configurations
+    if (searchQuery.trim()) {
+      filtered = filtered.filter(config => {
+        const gradeName = config.gradeName || getGradeName(config.gradeId);
+        const subjectName = config.subjectName || getSubjectName(config.subjectId);
+        const searchLower = searchQuery.toLowerCase();
+        
+        return (
+          gradeName.toLowerCase().includes(searchLower) ||
+          subjectName.toLowerCase().includes(searchLower)
+        );
+      });
+    }
+    
     setFilteredConfigs(filtered);
-  }, [selectedGrade, selectedSubject, configurations]);
+  }, [selectedGrade, selectedSubject, configurations, searchQuery]);
 
   useEffect(() => {
     // Filter assignments based on selected grade and subject
@@ -82,8 +104,33 @@ const AssessmentConfigList: React.FC = () => {
       filtered = filtered.filter(assignment => assignment.subjectId === selectedSubject);
     }
     
+    // Search filter for assignments
+    if (searchQuery.trim()) {
+      filtered = filtered.filter(assignment => {
+        const searchLower = searchQuery.toLowerCase();
+        const name = assignment.name?.toLowerCase() || '';
+        const description = assignment.description?.toLowerCase() || '';
+        const subjectName = (assignment.subjectName || getSubjectName(assignment.subjectId)).toLowerCase();
+        const gradeName = (assignment.gradeName || getGradeName(assignment.gradeId)).toLowerCase();
+        
+        return (
+          name.includes(searchLower) ||
+          description.includes(searchLower) ||
+          subjectName.includes(searchLower) ||
+          gradeName.includes(searchLower)
+        );
+      });
+    }
+    
     setFilteredAssignments(filtered);
-  }, [selectedGrade, selectedSubject, assignments]);
+    // Reset to page 1 when filters change
+    setCurrentPageAssignments(1);
+  }, [selectedGrade, selectedSubject, assignments, searchQuery]);
+
+  useEffect(() => {
+    // Reset to page 1 when filters change for configurations
+    setCurrentPageConfigs(1);
+  }, [selectedGrade, selectedSubject, configurations, searchQuery]);
 
   const fetchData = async () => {
     try {
@@ -180,6 +227,18 @@ const AssessmentConfigList: React.FC = () => {
     return subject?.name || 'Unknown Subject';
   };
 
+  // Pagination calculations for assignments
+  const totalPagesAssignments = Math.ceil(filteredAssignments.length / itemsPerPage);
+  const startIndexAssignments = (currentPageAssignments - 1) * itemsPerPage;
+  const endIndexAssignments = startIndexAssignments + itemsPerPage;
+  const paginatedAssignments = filteredAssignments.slice(startIndexAssignments, endIndexAssignments);
+
+  // Pagination calculations for configurations
+  const totalPagesConfigs = Math.ceil(filteredConfigs.length / itemsPerPage);
+  const startIndexConfigs = (currentPageConfigs - 1) * itemsPerPage;
+  const endIndexConfigs = startIndexConfigs + itemsPerPage;
+  const paginatedConfigs = filteredConfigs.slice(startIndexConfigs, endIndexConfigs);
+
   if (loading) {
     return (
       <div className="flex justify-center items-center h-64">
@@ -225,35 +284,67 @@ const AssessmentConfigList: React.FC = () => {
 
       {/* Filters */}
       <div className="bg-white p-4 rounded-lg border border-gray-200">
-        <div className="flex items-center space-x-4">
-          <Filter className="h-5 w-5 text-gray-500" />
-          <span className="text-sm font-medium text-gray-700">Filter by:</span>
-          
-          <select
-            value={selectedGrade || ''}
-            onChange={(e) => setSelectedGrade(e.target.value ? Number(e.target.value) : null)}
-            className="px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-          >
-            <option value="">All Grades</option>
-            {grades.map((grade) => (
-              <option key={grade.id} value={grade.id}>
-                {grade.display_name}
-              </option>
-            ))}
-          </select>
+        <div className="flex flex-col space-y-4">
+          {/* Search Bar */}
+          <div className="relative">
+            <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-5 w-5 text-gray-400" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search assessments by name, subject, or grade..."
+              className="w-full pl-10 pr-10 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+            />
+            {searchQuery && (
+              <button
+                onClick={() => setSearchQuery('')}
+                className="absolute right-3 top-1/2 transform -translate-y-1/2 text-gray-400 hover:text-gray-600"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            )}
+          </div>
 
-          <select
-            value={selectedSubject || ''}
-            onChange={(e) => setSelectedSubject(e.target.value ? Number(e.target.value) : null)}
-            className="px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-          >
-            <option value="">All Subjects</option>
-            {subjects.map((subject) => (
-              <option key={subject.id} value={subject.id}>
-                {subject.name}
-              </option>
-            ))}
-          </select>
+          {/* Search Results Count */}
+          {searchQuery && (
+            <div className="text-sm text-gray-600">
+              Found <span className="font-semibold text-blue-600">
+                {activeTab === 'assignments' ? filteredAssignments.length : filteredConfigs.length}
+              </span> {activeTab === 'assignments' ? 'assignment(s)' : 'configuration(s)'} matching "{searchQuery}"
+            </div>
+          )}
+
+          {/* Grade and Subject Filters */}
+          <div className="flex items-center space-x-4">
+            <Filter className="h-5 w-5 text-gray-500" />
+            <span className="text-sm font-medium text-gray-700">Filter by:</span>
+            
+            <select
+              value={selectedGrade || ''}
+              onChange={(e) => setSelectedGrade(e.target.value ? Number(e.target.value) : null)}
+              className="px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+            >
+              <option value="">All Grades</option>
+              {grades.map((grade) => (
+                <option key={grade.id} value={grade.id}>
+                  {grade.display_name}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={selectedSubject || ''}
+              onChange={(e) => setSelectedSubject(e.target.value ? Number(e.target.value) : null)}
+              className="px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+            >
+              <option value="">All Subjects</option>
+              {subjects.map((subject) => (
+                <option key={subject.id} value={subject.id}>
+                  {subject.name}
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
       </div>
 
@@ -288,7 +379,7 @@ const AssessmentConfigList: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="bg-white divide-y divide-gray-200">
-                {filteredAssignments.map((assignment) => {
+                {paginatedAssignments.map((assignment) => {
                   return (
                     <tr 
                       key={assignment.id} 
@@ -395,6 +486,17 @@ const AssessmentConfigList: React.FC = () => {
                     <p className="text-lg font-medium">No assignments found</p>
                     <p className="text-sm mt-1">Create your first assignment to get started.</p>
                   </div>
+                ) : searchQuery ? (
+                  <div>
+                    <p className="text-lg font-medium">No assignments match your search</p>
+                    <p className="text-sm mt-1">Try different keywords or clear your search.</p>
+                    <button
+                      onClick={() => setSearchQuery('')}
+                      className="mt-3 text-blue-600 hover:text-blue-700 text-sm font-medium"
+                    >
+                      Clear search
+                    </button>
+                  </div>
                 ) : (
                   <div>
                     <p className="text-lg font-medium">No assignments match your filters</p>
@@ -404,6 +506,74 @@ const AssessmentConfigList: React.FC = () => {
               </div>
             </div>
           )}
+        </div>
+      )}
+
+      {/* Pagination for Assignments */}
+      {activeTab === 'assignments' && totalPagesAssignments > 1 && (
+        <div className="bg-white rounded-lg border border-gray-200 p-4">
+          <div className="flex items-center justify-between">
+            <div className="text-sm text-gray-700">
+              Showing <span className="font-medium">{startIndexAssignments + 1}</span> to{' '}
+              <span className="font-medium">{Math.min(endIndexAssignments, filteredAssignments.length)}</span> of{' '}
+              <span className="font-medium">{filteredAssignments.length}</span> assignments
+            </div>
+            
+            <div className="flex items-center space-x-2">
+              <button
+                onClick={() => setCurrentPageAssignments(prev => Math.max(1, prev - 1))}
+                disabled={currentPageAssignments === 1}
+                className={`px-3 py-2 border rounded-lg text-sm font-medium flex items-center space-x-1 ${
+                  currentPageAssignments === 1
+                    ? 'bg-gray-100 text-gray-400 border-gray-200 cursor-not-allowed'
+                    : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-50'
+                }`}
+              >
+                <ChevronLeft className="h-4 w-4" />
+                <span>Previous</span>
+              </button>
+              
+              <div className="flex items-center space-x-1">
+                {Array.from({ length: totalPagesAssignments }, (_, i) => i + 1).map((page) => {
+                  if (
+                    page === 1 ||
+                    page === totalPagesAssignments ||
+                    (page >= currentPageAssignments - 1 && page <= currentPageAssignments + 1)
+                  ) {
+                    return (
+                      <button
+                        key={page}
+                        onClick={() => setCurrentPageAssignments(page)}
+                        className={`px-3 py-2 border rounded-lg text-sm font-medium ${
+                          currentPageAssignments === page
+                            ? 'bg-blue-600 text-white border-blue-600'
+                            : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-50'
+                        }`}
+                      >
+                        {page}
+                      </button>
+                    );
+                  } else if (page === currentPageAssignments - 2 || page === currentPageAssignments + 2) {
+                    return <span key={page} className="px-2 text-gray-500">...</span>;
+                  }
+                  return null;
+                })}
+              </div>
+              
+              <button
+                onClick={() => setCurrentPageAssignments(prev => Math.min(totalPagesAssignments, prev + 1))}
+                disabled={currentPageAssignments === totalPagesAssignments}
+                className={`px-3 py-2 border rounded-lg text-sm font-medium flex items-center space-x-1 ${
+                  currentPageAssignments === totalPagesAssignments
+                    ? 'bg-gray-100 text-gray-400 border-gray-200 cursor-not-allowed'
+                    : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-50'
+                }`}
+              >
+                <span>Next</span>
+                <ChevronRight className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
@@ -435,7 +605,7 @@ const AssessmentConfigList: React.FC = () => {
               </tr>
             </thead>
             <tbody className="bg-white divide-y divide-gray-200">
-              {filteredConfigs.map((config) => (
+              {paginatedConfigs.map((config) => (
                 <tr key={config.id} className="hover:bg-gray-50">
                   <td className="px-6 py-4 whitespace-nowrap">
                     <span className="text-sm font-medium text-gray-900">
@@ -502,6 +672,17 @@ const AssessmentConfigList: React.FC = () => {
                   <p className="text-lg font-medium">No configurations found</p>
                   <p className="text-sm mt-1">Create your first assessment configuration to get started.</p>
                 </div>
+              ) : searchQuery ? (
+                <div>
+                  <p className="text-lg font-medium">No configurations match your search</p>
+                  <p className="text-sm mt-1">Try different keywords or clear your search.</p>
+                  <button
+                    onClick={() => setSearchQuery('')}
+                    className="mt-3 text-blue-600 hover:text-blue-700 text-sm font-medium"
+                  >
+                    Clear search
+                  </button>
+                </div>
               ) : (
                 <div>
                   <p className="text-lg font-medium">No configurations match your filters</p>
@@ -511,6 +692,74 @@ const AssessmentConfigList: React.FC = () => {
             </div>
           </div>
         )}
+        </div>
+      )}
+
+      {/* Pagination for Configurations */}
+      {activeTab === 'configurations' && totalPagesConfigs > 1 && (
+        <div className="bg-white rounded-lg border border-gray-200 p-4">
+          <div className="flex items-center justify-between">
+            <div className="text-sm text-gray-700">
+              Showing <span className="font-medium">{startIndexConfigs + 1}</span> to{' '}
+              <span className="font-medium">{Math.min(endIndexConfigs, filteredConfigs.length)}</span> of{' '}
+              <span className="font-medium">{filteredConfigs.length}</span> configurations
+            </div>
+            
+            <div className="flex items-center space-x-2">
+              <button
+                onClick={() => setCurrentPageConfigs(prev => Math.max(1, prev - 1))}
+                disabled={currentPageConfigs === 1}
+                className={`px-3 py-2 border rounded-lg text-sm font-medium flex items-center space-x-1 ${
+                  currentPageConfigs === 1
+                    ? 'bg-gray-100 text-gray-400 border-gray-200 cursor-not-allowed'
+                    : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-50'
+                }`}
+              >
+                <ChevronLeft className="h-4 w-4" />
+                <span>Previous</span>
+              </button>
+              
+              <div className="flex items-center space-x-1">
+                {Array.from({ length: totalPagesConfigs }, (_, i) => i + 1).map((page) => {
+                  if (
+                    page === 1 ||
+                    page === totalPagesConfigs ||
+                    (page >= currentPageConfigs - 1 && page <= currentPageConfigs + 1)
+                  ) {
+                    return (
+                      <button
+                        key={page}
+                        onClick={() => setCurrentPageConfigs(page)}
+                        className={`px-3 py-2 border rounded-lg text-sm font-medium ${
+                          currentPageConfigs === page
+                            ? 'bg-blue-600 text-white border-blue-600'
+                            : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-50'
+                        }`}
+                      >
+                        {page}
+                      </button>
+                    );
+                  } else if (page === currentPageConfigs - 2 || page === currentPageConfigs + 2) {
+                    return <span key={page} className="px-2 text-gray-500">...</span>;
+                  }
+                  return null;
+                })}
+              </div>
+              
+              <button
+                onClick={() => setCurrentPageConfigs(prev => Math.min(totalPagesConfigs, prev + 1))}
+                disabled={currentPageConfigs === totalPagesConfigs}
+                className={`px-3 py-2 border rounded-lg text-sm font-medium flex items-center space-x-1 ${
+                  currentPageConfigs === totalPagesConfigs
+                    ? 'bg-gray-100 text-gray-400 border-gray-200 cursor-not-allowed'
+                    : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-50'
+                }`}
+              >
+                <span>Next</span>
+                <ChevronRight className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

@@ -12,6 +12,8 @@ import GrowthPage from './pages/GrowthPage';
 import CreateAssessmentPage from './pages/CreateAssessmentPage';
 import EditAssessmentPage from './pages/EditAssessmentPage';
 import AssessmentsPage from './pages/AssessmentsPage';
+import ReportsPage from './pages/ReportsPage';
+import SubjectReportPage from './pages/SubjectReportPage';
 import ReviewerDashboard from './pages/ReviewerDashboard';
 import QuestionReviewDetail from './pages/QuestionReviewDetail';
 
@@ -111,6 +113,22 @@ const AppContent: React.FC = () => {
         element={
           <ProtectedRoute requiredRole="student">
             <ResultsPage />
+          </ProtectedRoute>
+        } 
+      />
+      <Route 
+        path="/reports" 
+        element={
+          <ProtectedRoute requiredRole="student">
+            <ReportsPage />
+          </ProtectedRoute>
+        } 
+      />
+      <Route 
+        path="/reports/subject/:subjectId" 
+        element={
+          <ProtectedRoute requiredRole="student">
+            <SubjectReportPage />
           </ProtectedRoute>
         } 
       />

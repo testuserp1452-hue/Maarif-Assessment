@@ -4,6 +4,7 @@ import {
   LayoutDashboard,
   FileText,
   BarChart3,
+  FileBarChart,
   Menu,
   ArrowLeft
 } from 'lucide-react';
@@ -67,6 +68,18 @@ const StudentSidebar: React.FC<StudentSidebarProps> = ({
           >
             <BarChart3 className="h-5 w-5 flex-shrink-0" />
             {sidebarOpen && <span className="font-medium">Results</span>}
+          </button>
+          
+          <button
+            onClick={() => navigate('/reports')}
+            className={`w-full flex items-center space-x-3 px-4 py-3 rounded-lg transition-colors group ${
+              location.pathname === '/reports'
+                ? 'bg-yellow-50 text-yellow-700'
+                : 'text-gray-700 hover:bg-yellow-50 hover:text-yellow-700'
+            }`}
+          >
+            <FileBarChart className="h-5 w-5 flex-shrink-0" />
+            {sidebarOpen && <span className="font-medium">Reports</span>}
           </button>
         </nav>
       </div>

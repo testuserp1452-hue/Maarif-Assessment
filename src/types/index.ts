@@ -154,6 +154,16 @@ export interface Assessment {
   durationMinutes?: number;
   year: number;
   subjectName?: string;
+  assignmentName?: string;
+  // Support snake_case from backend
+  rit_score?: number;
+  correct_answers?: number;
+  total_questions?: number;
+  date_taken?: string;
+  duration_minutes?: number;
+  assessment_period?: 'BOY' | 'EOY';
+  assignment_name?: string;
+  assignment_id?: number;
 }
 
 export interface AssessmentQuestion {

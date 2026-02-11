@@ -2482,8 +2482,9 @@ export const getAvailableSubjects = async (req, res) => {
 export const getDashboardData = async (req, res) => {
   try {
     const studentId = req.user.id;
+    const { term } = req.query; // Get term filter from query params
 
-    const results = await executeQuery(`
+    let query = `
       SELECT 
         a.id,
         a.assessment_period,
@@ -2500,12 +2501,29 @@ export const getDashboardData = async (req, res) => {
       JOIN subjects s ON a.subject_id = s.id
       LEFT JOIN assignments ass ON a.assignment_id = ass.id
       WHERE a.student_id = ? AND a.rit_score IS NOT NULL
-      ORDER BY a.date_taken DESC, s.name, a.year DESC,
+    `;
+
+    const params = [studentId];
+
+    // Add term filter if provided (format: "Winter 2016-2017")
+    if (term) {
+      const termParts = term.match(/^(Fall|Winter|Spring)\s+(\d{4})-(\d{4})$/);
+      if (termParts) {
+        const [, period, startYear] = termParts;
+        query += ` AND a.assessment_period = ? AND a.year = ?`;
+        params.push(period, parseInt(startYear));
+      }
+    }
+
+    query += ` ORDER BY a.date_taken DESC, s.name, a.year DESC,
         CASE a.assessment_period 
-          WHEN 'BOY' THEN 1 
-          WHEN 'EOY' THEN 2 
+          WHEN 'Fall' THEN 1 
+          WHEN 'Winter' THEN 2 
+          WHEN 'Spring' THEN 3
         END
-    `, [studentId]);
+    `;
+
+    const results = await executeQuery(query, params);
 
     // Group by subject
     const groupedResults = results.reduce((acc, result) => {
@@ -2526,6 +2544,41 @@ export const getDashboardData = async (req, res) => {
     res.status(500).json({
       error: 'Failed to fetch dashboard data',
       code: 'FETCH_DASHBOARD_ERROR'
+    });
+  }
+};
+
+// Get available terms for filtering
+export const getAvailableTerms = async (req, res) => {
+  try {
+    const studentId = req.user.id;
+
+    const results = await executeQuery(`
+      SELECT DISTINCT 
+        a.assessment_period,
+        a.year
+      FROM assessments a
+      WHERE a.student_id = ? AND a.rit_score IS NOT NULL
+      ORDER BY a.year DESC, 
+        CASE a.assessment_period 
+          WHEN 'Fall' THEN 1 
+          WHEN 'Winter' THEN 2 
+          WHEN 'Spring' THEN 3
+        END DESC
+    `, [studentId]);
+
+    // Format as "Period Year-NextYear" (e.g., "Winter 2016-2017")
+    const terms = results.map(r => {
+      const nextYear = r.year + 1;
+      return `${r.assessment_period} ${r.year}-${nextYear}`;
+    });
+
+    res.json(terms);
+  } catch (error) {
+    console.error('Error fetching available terms:', error);
+    res.status(500).json({
+      error: 'Failed to fetch available terms',
+      code: 'FETCH_TERMS_ERROR'
     });
   }
 };
@@ -3195,6 +3248,121 @@ export const generateCompetencyFeedbackEndpoint = async (req, res) => {
     res.status(500).json({
       error: 'Failed to generate competency feedback',
       code: 'GENERATE_COMPETENCY_FEEDBACK_ERROR',
+      message: error.message
+    });
+  }
+};
+
+// Get comparison data for reports page
+export const getComparisonData = async (req, res) => {
+  try {
+    const studentId = req.user.id;
+
+    // Get student info
+    const studentInfo = await executeQuery(`
+      SELECT u.id, u.grade_id, u.school_id, g.display_name as grade_name, s.name as school_name
+      FROM users u
+      LEFT JOIN grades g ON u.grade_id = g.id
+      LEFT JOIN schools s ON u.school_id = s.id
+      WHERE u.id = ?
+    `, [studentId]);
+
+    if (studentInfo.length === 0) {
+      return res.status(404).json({ error: 'Student not found' });
+    }
+
+    const student = studentInfo[0];
+    const gradeId = student.grade_id;
+    const schoolId = student.school_id;
+
+    // Get student's most recent assessment score
+    const studentScore = await executeQuery(`
+      SELECT rit_score
+      FROM assessments
+      WHERE student_id = ?
+      ORDER BY date_taken DESC
+      LIMIT 1
+    `, [studentId]);
+
+    const currentScore = studentScore.length > 0 ? studentScore[0].rit_score : 0;
+
+    // Calculate percentile based on all students in the same grade
+    const percentileData = await executeQuery(`
+      SELECT COUNT(*) as total_students,
+             SUM(CASE WHEN a.rit_score < ? THEN 1 ELSE 0 END) as students_below
+      FROM (
+        SELECT student_id, MAX(rit_score) as rit_score
+        FROM assessments a
+        JOIN users u ON a.student_id = u.id
+        WHERE u.grade_id = ?
+        GROUP BY student_id
+      ) a
+    `, [currentScore, gradeId]);
+
+    const percentile = percentileData[0].total_students > 0
+      ? Math.round((percentileData[0].students_below / percentileData[0].total_students) * 100)
+      : 50;
+
+    // Determine state achievement level
+    let stateAchievement = 'Proficient';
+    if (currentScore >= 260) stateAchievement = 'Advanced';
+    else if (currentScore >= 240) stateAchievement = 'Proficient';
+    else if (currentScore >= 220) stateAchievement = 'Basic';
+    else stateAchievement = 'Below Basic';
+
+    // Calculate college readiness (ACT equivalent)
+    const collegeReadiness = Math.min(36, Math.max(1, Math.round((currentScore - 180) / 3)));
+
+    // Get grade average (average of most recent scores for all students in the grade)
+    const gradeAverageData = await executeQuery(`
+      SELECT AVG(latest_scores.rit_score) as grade_average
+      FROM (
+        SELECT student_id, MAX(rit_score) as rit_score
+        FROM assessments a
+        JOIN users u ON a.student_id = u.id
+        WHERE u.grade_id = ?
+        GROUP BY student_id
+      ) latest_scores
+    `, [gradeId]);
+
+    const gradeAverage = gradeAverageData.length > 0 && gradeAverageData[0].grade_average
+      ? Math.round(gradeAverageData[0].grade_average)
+      : 0;
+
+    // Get school average (average of most recent scores for all students in the school)
+    const schoolAverageData = await executeQuery(`
+      SELECT AVG(latest_scores.rit_score) as school_average
+      FROM (
+        SELECT student_id, MAX(rit_score) as rit_score
+        FROM assessments a
+        JOIN users u ON a.student_id = u.id
+        WHERE u.school_id = ?
+        GROUP BY student_id
+      ) latest_scores
+    `, [schoolId]);
+
+    const schoolAverage = schoolAverageData.length > 0 && schoolAverageData[0].school_average
+      ? Math.round(schoolAverageData[0].school_average)
+      : 0;
+
+    // National average (you can adjust this based on actual data or keep as constant)
+    const nationalAverage = 230;
+
+    res.json({
+      percentile,
+      stateAchievement,
+      collegeReadiness,
+      gradeAverage,
+      schoolAverage,
+      nationalAverage,
+      currentScore
+    });
+
+  } catch (error) {
+    console.error('Error fetching comparison data:', error);
+    res.status(500).json({
+      error: 'Failed to fetch comparison data',
+      code: 'FETCH_COMPARISON_DATA_ERROR',
       message: error.message
     });
   }

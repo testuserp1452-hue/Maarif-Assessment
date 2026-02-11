@@ -532,12 +532,6 @@ const StudentDashboard: React.FC = () => {
                           <span className="text-sm font-medium text-gray-900">{user.grade.display_name}</span>
                         </div>
                       )}
-                      
-                      {/* Username Tag */}
-                      <div className="flex items-center space-x-2 px-3 py-1.5 bg-gray-100 rounded-lg border border-gray-200">
-                        <User className="h-4 w-4 text-gray-700" />
-                        <span className="text-sm font-medium text-gray-900">{user?.username || 'student'}</span>
-                      </div>
                     </div>
                     
                     <p className="text-gray-700 text-sm">
@@ -660,7 +654,7 @@ const StudentDashboard: React.FC = () => {
               </div>
 
               {getActiveAssignments().length > 0 ? (
-                <div className="space-y-3">
+                <div className="space-y-3 max-h-[420px] overflow-y-auto pr-2 scrollbar-thin scrollbar-thumb-gray-300 scrollbar-track-gray-100 hover:scrollbar-thumb-gray-400">
                   {getActiveAssignments().map((assignment) => (
                     <div key={assignment.id} className="bg-white rounded-lg p-4 border border-gray-200 shadow-sm hover:shadow-md transition-shadow">
                       <div className="flex items-center gap-4 flex-wrap">
@@ -888,7 +882,7 @@ const StudentDashboard: React.FC = () => {
             {/* Quick Actions - Recent Assessments */}
             <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-5">
               <h3 className="text-lg font-bold text-gray-900 mb-4">Quick Actions</h3>
-              <div className="space-y-2 max-h-[36rem] overflow-y-auto">
+              <div className="space-y-2 min-h-[20rem] max-h-[20rem] overflow-y-auto">
                 {(() => {
                   // Get recent assessments from completed assignments and dashboard data
                   const recentAssessments: any[] = [];
