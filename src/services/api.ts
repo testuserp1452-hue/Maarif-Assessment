@@ -1,8 +1,8 @@
 import axios from 'axios';
-import { Subject, Question, Assessment, AssessmentResponse, DashboardData, AdminStats, School, Grade, AssessmentConfiguration, Competency, CompetencyStats, PaginationInfo, StartAssessmentResponse } from '../types';
+import { Subject, Question, Assessment, AssessmentResponse, DashboardData, AdminStats, School, Grade, AssessmentConfiguration, Competency, CompetencyStats, PaginationInfo, StartAssessmentResponse, AssessmentSubmission } from '../types';
 
-const API_BASE_URL = 'https://maarif-assessment.legatolxp.online/api/';
-//  const API_BASE_URL = 'http://localhost:5000/api';
+// const API_BASE_URL = 'https://maarif-assessment.legatolxp.online/api/';
+ const API_BASE_URL = 'http://localhost:5000/api';
 
 const api = axios.create({
   baseURL: API_BASE_URL,
@@ -175,6 +175,37 @@ export const adminAPI = {
   },
   getTopPerformers: async (limit: number = 5) => {
     const response = await api.get(`/admin/top-performers?limit=${limit}`);
+    return response.data;
+  },
+
+  getSubmissions: async (params?: {
+    page?: number;
+    limit?: number;
+    subject?: string;
+    student?: string;
+    search?: string;
+  }): Promise<{ submissions: AssessmentSubmission[], pagination: PaginationInfo }> => {
+    const searchParams = new URLSearchParams();
+    if (params?.page) searchParams.append('page', params.page.toString());
+    if (params?.limit) searchParams.append('limit', params.limit.toString());
+    if (params?.subject && params.subject !== 'all') searchParams.append('subject', params.subject);
+    if (params?.student && params.student !== 'all') searchParams.append('student', params.student);
+    if (params?.search) searchParams.append('search', params.search);
+    
+    const response = await api.get(`/admin/submissions?${searchParams}`);
+    return response.data;
+  },
+
+  getAssessmentResponses: async (assessmentId: number): Promise<any> => {
+    const response = await api.get(`/admin/assessments/${assessmentId}/responses`);
+    return response.data;
+  },
+
+  overrideGrade: async (assessmentId: number, questionId: number, data: {
+    isCorrect: boolean;
+    overrideReason: string;
+  }): Promise<any> => {
+    const response = await api.put(`/admin/assessments/${assessmentId}/questions/${questionId}/override-grade`, data);
     return response.data;
   },
 

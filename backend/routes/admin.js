@@ -25,7 +25,9 @@ import {
   importQuestionsFromCSV,
   getTopPerformers,
   getStudentAssessmentResponses,
-  generateQuestions
+  generateQuestions,
+  overrideAIGrade,
+  getAllSubmissions
 } from '../controllers/adminController.js';
 import { authenticateToken, adminOnly } from '../middleware/auth.js';
 import { validateId, validateSubjectId, validateQuestion, validateBulkQuestions, validateStudent } from '../middleware/validation.js';
@@ -67,6 +69,12 @@ router.get('/student-competency-growth', getStudentCompetencyGrowth);
 
 // Student Assessment Responses (Admin can view any student's responses)
 router.get('/assessments/:assessmentId/responses', getStudentAssessmentResponses);
+
+// All Submissions (Admin can view and manage all submissions)
+router.get('/submissions', getAllSubmissions);
+
+// Grade Override (Admin can override AI grades)
+router.put('/assessments/:assessmentId/questions/:questionId/override-grade', overrideAIGrade);
 
 // Questions
 router.post('/questions', validateQuestion, createQuestion);

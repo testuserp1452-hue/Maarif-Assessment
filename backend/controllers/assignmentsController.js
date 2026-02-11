@@ -109,8 +109,8 @@ export const createAssignment = async (req, res) => {
       const [assignmentResult] = await connection.execute(`
         INSERT INTO assignments 
         (name, description, subject_id, grade_id, created_by, time_limit_minutes, 
-         total_questions, is_active, is_published, question_sequence, option_sequence, difficulty_level, start_date, end_date, computed_duration_sec, target_duration_sec, buffer_percent, assignment_mode)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         total_questions, is_active, is_published, question_sequence, option_sequence, difficulty_level, start_date, end_date, computed_duration_sec, target_duration_sec, buffer_percent, assignment_mode, assessment_period, year)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `, [
         general.title,
         general.description || null,
@@ -129,7 +129,9 @@ export const createAssignment = async (req, res) => {
         computedDurationSec,
         targetDurationSec,
         bufferPercent,
-        mode || 'Adaptive'
+        mode || 'Adaptive',
+        mode === 'Standard' ? general.assessmentPeriod : null,
+        mode === 'Standard' ? general.year : null
       ]);
 
       const assignmentId = assignmentResult.insertId;
@@ -323,6 +325,10 @@ export const getAssignmentById = async (req, res) => {
         a.computed_duration_sec as computedDurationSec,
         a.target_duration_sec as targetDurationSec,
         a.buffer_percent as bufferPercent,
+        a.assessment_period as assessmentPeriod,
+        a.year,
+        a.start_date as startDate,
+        a.end_date as endDate,
         s.name as subjectName,
         g.display_name as gradeName
       FROM assignments a
@@ -358,9 +364,28 @@ export const getAssignmentById = async (req, res) => {
       ORDER BY aq.question_order ASC
     `, [id]);
 
+    // Get assigned students with their school and grade info
+    const assignedStudents = await executeQuery(`
+      SELECT 
+        u.id as studentId,
+        u.school_id as schoolId,
+        u.grade_id as studentGradeId
+      FROM assignment_students ast
+      JOIN users u ON ast.student_id = u.id
+      WHERE ast.assignment_id = ?
+    `, [id]);
+
+    // Extract unique schools and grades from assigned students
+    const selectedSchools = [...new Set(assignedStudents.map(s => s.schoolId).filter(Boolean))];
+    const selectedGrades = [...new Set(assignedStudents.map(s => s.studentGradeId).filter(Boolean))];
+    const selectedStudentIds = assignedStudents.map(s => s.studentId);
+
     res.json({
       ...assignments[0],
-      questions
+      questions,
+      selectedSchools,
+      selectedGrades,
+      selectedStudents: selectedStudentIds
     });
   } catch (error) {
     console.error('Error fetching assignment:', error);
@@ -371,18 +396,38 @@ export const getAssignmentById = async (req, res) => {
   }
 };
 
-// Update assignment
+// Update assignment (enhanced to handle general, questions, and student assignments)
 export const updateAssignment = async (req, res) => {
   try {
     const { id } = req.params;
-    const { general, questions, assign } = req.body;
+    const { mode, general, questions, assign } = req.body;
 
     // Check if assignment exists
-    const existing = await executeQuery('SELECT id FROM assignments WHERE id = ?', [id]);
+    const existing = await executeQuery('SELECT id, assignment_mode FROM assignments WHERE id = ?', [id]);
     if (existing.length === 0) {
       return res.status(404).json({
         error: 'Assignment not found',
         code: 'ASSIGNMENT_NOT_FOUND'
+      });
+    }
+
+    const assignmentMode = mode || existing[0].assignment_mode || 'Adaptive';
+
+    // Validate general data if provided
+    if (general) {
+      if (!general.title || !general.subjectId || !general.gradeId) {
+        return res.status(400).json({
+          error: 'Title, subject, and grade are required',
+          code: 'MISSING_GENERAL_FIELDS'
+        });
+      }
+    }
+
+    // Validate questions for Standard mode
+    if (assignmentMode === 'Standard' && questions && questions.length === 0) {
+      return res.status(400).json({
+        error: 'Standard mode requires at least one question',
+        code: 'NO_QUESTIONS'
       });
     }
 
@@ -391,7 +436,7 @@ export const updateAssignment = async (req, res) => {
     try {
       await connection.query('START TRANSACTION');
 
-      // Update assignment
+      // Update assignment general info
       if (general) {
         const bufferPercent = general.bufferPercent != null && !isNaN(general.bufferPercent)
           ? Math.min(100, Math.max(0, Number(general.bufferPercent)))
@@ -429,12 +474,23 @@ export const updateAssignment = async (req, res) => {
           ? Math.round(Number(finalTimeLimitMinutes) * 60)
           : null;
         
+        // Handle dates
+        const startTime = assign?.startTime || general.startTime || '00:00';
+        const endTime = assign?.endTime || general.endTime || '23:59';
+        const startDate = assign?.startDate || general.startDate;
+        const endDate = assign?.endDate || general.endDate;
+        
+        const startDateTime = startDate ? `${startDate} ${startTime}:00` : null;
+        const endDateTime = endDate ? `${endDate} ${endTime}:00` : null;
+        
         await connection.execute(`
           UPDATE assignments 
           SET name = ?, description = ?, subject_id = ?, grade_id = ?,
               time_limit_minutes = ?, total_questions = ?,
               question_sequence = ?, option_sequence = ?, difficulty_level = ?,
-              target_duration_sec = ?, buffer_percent = ?,
+              target_duration_sec = ?, buffer_percent = ?, 
+              assessment_period = ?, year = ?,
+              start_date = ?, end_date = ?, computed_duration_sec = ?,
               updated_at = CURRENT_TIMESTAMP
           WHERE id = ?
         `, [
@@ -449,6 +505,11 @@ export const updateAssignment = async (req, res) => {
           general.difficultyLevel || 225,
           targetDurationSec,
           bufferPercent,
+          mode === 'Standard' ? general.assessmentPeriod : null,
+          mode === 'Standard' ? general.year : null,
+          startDateTime,
+          endDateTime,
+          computedDurationSec,
           id
         ]);
       }
@@ -466,6 +527,7 @@ export const updateAssignment = async (req, res) => {
             VALUES (?, ?, ?, ?)
           `, [id, questions[i], i + 1, 1.00]);
         }
+        
         // Recompute duration from questions
         const placeholders = questions.map(() => '?').join(',');
         const [sumRows] = await connection.execute(
@@ -493,9 +555,91 @@ export const updateAssignment = async (req, res) => {
         }
       }
 
+      // Update student assignments if assign data is provided
+      if (assign) {
+        const hasSchools = assign.selectedSchools && assign.selectedSchools.length > 0;
+        const hasGrades = assign.selectedGrades && assign.selectedGrades.length > 0;
+        const hasStudents = assign.selectedStudents && assign.selectedStudents.length > 0;
+
+        // Only process if at least one selection is provided
+        if (hasSchools || hasGrades || hasStudents) {
+          const assignedBy = req.user.id;
+          
+          // Prepare due date
+          const endTimeValue = assign.endTime || '23:59';
+          const dueDate = assign.endDate ? `${assign.endDate} ${endTimeValue}:00` : null;
+
+          let studentsToAssign = [];
+
+          // If specific students are selected, use them
+          if (hasStudents) {
+            const [students] = await connection.execute(`
+              SELECT id FROM users 
+              WHERE id IN (${assign.selectedStudents.map(() => '?').join(',')})
+              AND role = 'student'
+            `, assign.selectedStudents);
+            studentsToAssign = students;
+          } 
+          // Otherwise, get students from selected schools and grades
+          else if (hasSchools || hasGrades) {
+            let query = 'SELECT id FROM users WHERE role = \'student\'';
+            const params = [];
+
+            if (hasSchools) {
+              query += ` AND school_id IN (${assign.selectedSchools.map(() => '?').join(',')})`;
+              params.push(...assign.selectedSchools);
+            }
+
+            if (hasGrades) {
+              query += ` AND grade_id IN (${assign.selectedGrades.map(() => '?').join(',')})`;
+              params.push(...assign.selectedGrades);
+            }
+
+            const [students] = await connection.execute(query, params);
+            studentsToAssign = students;
+          }
+
+          if (studentsToAssign.length > 0) {
+            // Remove existing assignments for these students (if they haven't completed)
+            const studentIds = studentsToAssign.map(s => s.id);
+            await connection.execute(`
+              DELETE FROM assignment_students 
+              WHERE assignment_id = ? 
+              AND student_id IN (${studentIds.map(() => '?').join(',')})
+              AND is_completed = 0
+            `, [id, ...studentIds]);
+
+            // Create new assignment_students records
+            for (const student of studentsToAssign) {
+              // Check if student already has this assignment (completed)
+              const [existing] = await connection.execute(`
+                SELECT id FROM assignment_students 
+                WHERE assignment_id = ? AND student_id = ?
+              `, [id, student.id]);
+
+              // Only add if not already assigned (completed ones stay)
+              if (existing[0].length === 0) {
+                await connection.execute(`
+                  INSERT INTO assignment_students 
+                  (assignment_id, student_id, assigned_by, due_date)
+                  VALUES (?, ?, ?, ?)
+                `, [id, student.id, assignedBy, dueDate]);
+              } else if (dueDate) {
+                // Update due date for existing assignment
+                await connection.execute(`
+                  UPDATE assignment_students 
+                  SET due_date = ?, assigned_by = ?
+                  WHERE assignment_id = ? AND student_id = ?
+                `, [dueDate, assignedBy, id, student.id]);
+              }
+            }
+          }
+        }
+      }
+
       await connection.query('COMMIT');
 
-      // Return updated assignment
+      // Return updated assignment with full details
       const updated = await executeQuery(`
         SELECT 
           a.id,
@@ -510,15 +654,53 @@ export const updateAssignment = async (req, res) => {
           a.question_sequence as questionSequence,
           a.option_sequence as optionSequence,
           a.difficulty_level as difficultyLevel,
+          a.assignment_mode as mode,
+          a.created_at as createdAt,
           a.updated_at as updatedAt,
           a.computed_duration_sec as computedDurationSec,
           a.target_duration_sec as targetDurationSec,
-          a.buffer_percent as bufferPercent
+          a.buffer_percent as bufferPercent,
+          a.assessment_period as assessmentPeriod,
+          a.year,
+          a.start_date as startDate,
+          a.end_date as endDate,
+          s.name as subjectName,
+          g.display_name as gradeName
         FROM assignments a
+        JOIN subjects s ON a.subject_id = s.id
+        JOIN grades g ON a.grade_id = g.id
         WHERE a.id = ?
       `, [id]);
 
-      res.json(updated[0]);
+      // Get updated questions
+      const updatedQuestions = await executeQuery(`
+        SELECT 
+          aq.question_id as questionId,
+          aq.question_order as questionOrder,
+          q.question_text as questionText
+        FROM assignment_questions aq
+        JOIN questions q ON aq.question_id = q.id
+        WHERE aq.assignment_id = ?
+        ORDER BY aq.question_order ASC
+      `, [id]);
+
+      // Get assigned students summary
+      const assignedStudents = await executeQuery(`
+        SELECT 
+          COUNT(*) as total,
+          SUM(CASE WHEN is_completed = 1 THEN 1 ELSE 0 END) as completed
+        FROM assignment_students
+        WHERE assignment_id = ?
+      `, [id]);
+
+      res.json({
+        success: true,
+        assignment: updated[0],
+        questions: updatedQuestions,
+        studentsAssigned: assignedStudents[0]?.total || 0,
+        studentsCompleted: assignedStudents[0]?.completed || 0,
+        message: 'Assignment updated successfully'
+      });
     } catch (error) {
       await connection.query('ROLLBACK');
       throw error;
@@ -529,7 +711,8 @@ export const updateAssignment = async (req, res) => {
     console.error('Error updating assignment:', error);
     res.status(500).json({
       error: 'Failed to update assignment',
-      code: 'UPDATE_ASSIGNMENT_ERROR'
+      code: 'UPDATE_ASSIGNMENT_ERROR',
+      details: error.message
     });
   }
 };

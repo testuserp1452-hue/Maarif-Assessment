@@ -27,7 +27,7 @@ const LoginPage: React.FC = () => {
 
   useEffect(() => {
     if (user) {
-      const redirectPath = user.role === 'admin' ? '/admin' : '/dashboard';
+      const redirectPath = user.role === 'admin' ? '/admin' : user.role === 'reviewer' ? '/reviewer' : '/dashboard';
       navigate(redirectPath, { replace: true });
     }
   }, [user, navigate]);
@@ -45,7 +45,7 @@ const LoginPage: React.FC = () => {
       localStorage.setItem('user', JSON.stringify(userData));
 
       // Redirect to appropriate dashboard
-      const redirectPath = userData.role === 'admin' ? '/admin' : '/dashboard';
+      const redirectPath = userData.role === 'admin' ? '/admin' : userData.role === 'reviewer' ? '/reviewer' : '/dashboard';
       window.location.href = redirectPath;
     } catch (error: any) {
       console.error('SSO login error:', error);
