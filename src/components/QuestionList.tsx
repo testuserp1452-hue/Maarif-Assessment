@@ -891,6 +891,11 @@ const QuestionList: React.FC<QuestionListProps> = ({
                     <span className="px-3 py-1 rounded-full text-xs font-medium bg-slate-100 text-slate-700" title="Expected time to answer">
                       {question.expectedTimeSec ?? 30}s
                     </span>
+                    {question.timeSource === 'AI' && (
+                      <span className="px-3 py-1 rounded-full text-xs font-medium bg-purple-100 text-purple-800 border border-purple-300">
+                        AI
+                      </span>
+                    )}
                     {/* Show Status Badge for Draft questions */}
                     {question.status === 'Draft' && (
                       <span className="px-3 py-1 rounded-full text-xs font-medium bg-yellow-100 text-yellow-800" title="Draft question - pending approval">

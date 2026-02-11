@@ -979,6 +979,23 @@ export async function generateQuestions({
       ? `\n**Available Competencies (select 1-3 relevant ones per question):**\n${competencies.map(c => `- ${c.code}: ${c.name}${c.description ? ` - ${c.description}` : ''}`).join('\n')}`
       : '';
     
+    // Build constraints section with strict enforcement
+    let constraintsSection = '';
+    if (options.constraints && options.constraints.trim()) {
+      const constraintsList = options.constraints.split(',').map(c => c.trim()).filter(c => c);
+      if (constraintsList.length > 0) {
+        constraintsSection = `\n\n**CRITICAL CONSTRAINTS - MUST BE STRICTLY ENFORCED:**
+${constraintsList.map(constraint => `- ABSOLUTELY FORBIDDEN: Do NOT generate any questions related to, mentioning, or involving "${constraint}" in ANY way
+  * Do NOT use the word "${constraint}" or any variations of it
+  * Do NOT reference concepts, topics, or contexts related to "${constraint}"
+  * Do NOT create scenarios, examples, or situations involving "${constraint}"
+  * Completely AVOID and EXCLUDE anything associated with "${constraint}"`).join('\n')}
+
+**VIOLATION CONSEQUENCES:**
+If you generate ANY question that violates these constraints, the entire generation will be rejected. You MUST strictly adhere to these forbidden topics/words.`;
+      }
+    }
+    
     // Build prompt
     const prompt = `You are an expert educational content creator specializing in assessment item development. Generate high-quality, standards-aligned questions for a ${gradeName} ${subjectName} assessment.
 
@@ -991,8 +1008,7 @@ export async function generateQuestions({
 - Standard Framework: ${standard || 'Not specified'}
 - Context/Topic: ${contextTopic || 'General subject content'}
 ${options.difficultyRange ? `- Difficulty Range: ${options.difficultyRange} (Growth Metric Score)` : ''}
-${options.imagesAllowed === false ? '- Images: NOT allowed' : '- Images: Allowed (but do not generate image-based questions for now)'}
-${options.constraints ? `- Constraints: ${options.constraints}` : ''}${competenciesStr}
+${options.imagesAllowed === false ? '- Images: NOT allowed' : '- Images: Allowed (but do not generate image-based questions for now)'}${constraintsSection}${competenciesStr}
 
 **Question Types to Generate:**
 ${questionTypes.map(qt => `- ${qt.count}x ${qt.type}`).join('\n')}
@@ -1075,8 +1091,10 @@ You MUST respond with ONLY a valid JSON array. Each question must be a complete 
 - For Matching: MUST provide matchingPairs array OR questionMetadata. Format for matchingPairs: [{"leftItem": "left1", "rightItem": "right1", "correctMatch": 0}, ...]. Format for questionMetadata: {"leftItems": [...], "rightItems": [...], "correctPairs": [{"left": 0, "right": 1}, ...]}. Must have at least 2 pairs.
 - For MultipleSelect, correctAnswer should be JSON array of indices: [0, 2]
 - Ensure all questions relate to the context/topic: ${contextTopic || 'general subject content'}
+${constraintsSection ? '\n**FINAL REMINDER - CONSTRAINTS VALIDATION:**\nBefore submitting your response, review EVERY question to ensure it does NOT violate any of the CRITICAL CONSTRAINTS listed above. If any question mentions or relates to the forbidden topics/words, REMOVE it and generate a replacement question that complies with all constraints.' : ''}
 
 Now generate the questions:`;
+
 
     // Try gemini-2.5-flash-lite first, then fallback
     let model;
@@ -1167,22 +1185,51 @@ Now generate the questions:`;
       /we learned about/i
     ];
     
+    // Build constraint patterns from user-provided constraints
+    const constraintPatterns = [];
+    if (options.constraints && options.constraints.trim()) {
+      const constraintsList = options.constraints.split(',').map(c => c.trim()).filter(c => c);
+      constraintsList.forEach(constraint => {
+        // Create multiple patterns to catch variations
+        const escapedConstraint = constraint.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        constraintPatterns.push(new RegExp(`\\b${escapedConstraint}\\b`, 'i')); // Exact word match
+        constraintPatterns.push(new RegExp(`${escapedConstraint}`, 'i')); // Partial match
+        constraintPatterns.push(new RegExp(`${escapedConstraint}s\\b`, 'i')); // Plural form
+        constraintPatterns.push(new RegExp(`${escapedConstraint}ing\\b`, 'i')); // -ing form
+        constraintPatterns.push(new RegExp(`${escapedConstraint}ed\\b`, 'i')); // -ed form
+      });
+    }
+    
     const filteredQuestions = parsed.filter((q, idx) => {
       const questionText = (q.questionText || '').toLowerCase();
       const description = (q.description || '').toLowerCase();
-      const combinedText = questionText + ' ' + description;
+      const options = Array.isArray(q.options) ? q.options.join(' ').toLowerCase() : '';
+      const feedbackCorrect = (q.feedbackCorrect || '').toLowerCase();
+      const feedbackIncorrect = (q.feedbackIncorrect || '').toLowerCase();
+      const combinedText = `${questionText} ${description} ${options} ${feedbackCorrect} ${feedbackIncorrect}`;
       
+      // Check forbidden patterns (external context)
       for (const pattern of forbiddenPatterns) {
         if (pattern.test(combinedText)) {
           console.warn(`[AI FILTER] Rejected question ${idx + 1}: "${q.questionText}" - Requires external context`);
           return false;
         }
       }
+      
+      // Check user-provided constraint patterns (STRICT enforcement)
+      for (const pattern of constraintPatterns) {
+        if (pattern.test(combinedText)) {
+          console.warn(`[AI FILTER] Rejected question ${idx + 1}: "${q.questionText}" - Violates user constraint: matches pattern "${pattern}"`);
+          return false;
+        }
+      }
+      
       return true;
     });
     
     if (filteredQuestions.length < parsed.length) {
-      console.warn(`[AI FILTER] Filtered out ${parsed.length - filteredQuestions.length} questions that require external curriculum context`);
+      const filteredCount = parsed.length - filteredQuestions.length;
+      console.warn(`[AI FILTER] Filtered out ${filteredCount} questions (${filteredCount} violated constraints or required external context)`);
     }
     
     if (filteredQuestions.length === 0) {

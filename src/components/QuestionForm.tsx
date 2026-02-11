@@ -1180,9 +1180,12 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
                   type="text"
                   value={aiFormData.constraints}
                   onChange={(e) => setAiFormData({ ...aiFormData, constraints: e.target.value })}
-                  placeholder="e.g., avoid culturally specific contexts"
+                  placeholder="e.g., religion, politics, violence (comma-separated)"
                   className="w-full px-3 py-2 border border-gray-300 rounded-lg"
                 />
+                <p className="mt-1 text-xs text-gray-500">
+                  Enter words or topics to completely avoid (comma-separated). AI will strictly exclude any questions containing these words or related concepts.
+                </p>
               </div>
             </div>
 
@@ -1261,6 +1264,9 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
                       </span>
                       <span className="px-2 py-1 bg-purple-100 text-purple-800 text-xs font-medium rounded">
                         {question.expectedTimeSec}s
+                      </span>
+                      <span className="px-2 py-1 bg-purple-100 text-purple-800 text-xs font-medium rounded border border-purple-300">
+                        AI
                       </span>
                     </div>
                     <div className="flex space-x-2">

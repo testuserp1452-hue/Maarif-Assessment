@@ -335,7 +335,7 @@ interface GeneralFormData {
   difficultyLevel: number;
   questionSequence: 'fixed' | 'random';
   optionSequence: 'fixed' | 'random';
-  assessmentPeriod?: 'BOY' | 'EOY'; // Only for Standard mode
+  assessmentPeriod?: 'BOY' | 'EOY' | 'Other'; // Only for Standard mode
   year?: number; // Only for Standard mode
   /** Optional buffer (0–20%) added to computed duration for pacing (e.g. grade-based) */
   bufferPercent: number;
@@ -439,19 +439,31 @@ const CreateAssessmentPage: React.FC = () => {
     }
   }, [mode, currentStep, generalData.subjectId, generalData.gradeId]);
 
+  // Auto-select grade in Assign step based on General Settings
+  useEffect(() => {
+    if (currentStep === 'assign' && generalData.gradeId) {
+      // Automatically select the grade from General Settings
+      if (!assignData.selectedGrades.includes(generalData.gradeId)) {
+        setAssignData(prev => ({
+          ...prev,
+          selectedGrades: [generalData.gradeId]
+        }));
+      }
+    }
+  }, [currentStep, generalData.gradeId]);
 
   // Filter students based on search query and selected schools/grades
   useEffect(() => {
     let filtered = students;
 
+    // Always filter by the grade selected in General Settings
+    if (generalData.gradeId) {
+      filtered = filtered.filter(s => (s.grade_id || s.gradeId) === generalData.gradeId);
+    }
+
     // Filter by selected schools
     if (assignData.selectedSchools.length > 0) {
       filtered = filtered.filter(s => assignData.selectedSchools.includes(s.school_id || s.schoolId));
-    }
-
-    // Filter by selected grades
-    if (assignData.selectedGrades.length > 0) {
-      filtered = filtered.filter(s => assignData.selectedGrades.includes(s.grade_id || s.gradeId));
     }
 
     // Apply search query
@@ -466,7 +478,7 @@ const CreateAssessmentPage: React.FC = () => {
     }
 
     setFilteredStudents(filtered);
-  }, [studentSearchQuery, assignData.selectedSchools, assignData.selectedGrades, students]);
+  }, [studentSearchQuery, assignData.selectedSchools, assignData.selectedGrades, students, generalData.gradeId]);
 
   const loadData = async () => {
     try {
@@ -500,9 +512,8 @@ const CreateAssessmentPage: React.FC = () => {
     
     try {
       setQuestionsLoading(true);
-      // Only fetch Operational questions (exclude Draft and Rejected)
-      // Pass undefined for status to get default (Operational only)
-      const response = await adminAPI.getQuestions(generalData.subjectId, 1, 100, generalData.gradeId);
+      // Fetch all questions including Draft (AI-generated questions are saved as Draft)
+      const response = await adminAPI.getQuestions(generalData.subjectId, 1, 100, generalData.gradeId, 'all');
       setAvailableQuestions(response.questions || []);
     } catch (error) {
       console.error('Error loading questions:', error);
@@ -1572,6 +1583,16 @@ const CreateAssessmentPage: React.FC = () => {
                             />
                             <span>End of Year (EOY)</span>
                           </label>
+                          <label className="flex items-center">
+                            <input
+                              type="radio"
+                              value="Other"
+                              checked={generalData.assessmentPeriod === 'Other'}
+                              onChange={(e) => handleGeneralChange('assessmentPeriod', e.target.value)}
+                              className="mr-2"
+                            />
+                            <span>Other (Mid-term, etc.)</span>
+                          </label>
                         </div>
                         {errors.assessmentPeriod && (
                           <p className="mt-1 text-sm text-red-600">{errors.assessmentPeriod}</p>
@@ -2387,9 +2408,12 @@ const CreateAssessmentPage: React.FC = () => {
                                 type="text"
                                 value={aiFormData.constraints}
                                 onChange={(e) => setAiFormData({ ...aiFormData, constraints: e.target.value })}
-                                placeholder="e.g., avoid culturally specific contexts"
+                                placeholder="e.g., religion, politics, violence (comma-separated)"
                                 className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md"
                               />
+                              <p className="mt-1 text-xs text-gray-500">
+                                Enter words or topics to completely avoid (comma-separated). AI will strictly exclude any questions containing these words or related concepts.
+                              </p>
                             </div>
                           </div>
 
@@ -2938,6 +2962,33 @@ const CreateAssessmentPage: React.FC = () => {
                         )}
                       </div>
 
+                      {/* Selected Questions Counter - Highlighted */}
+                      <div className="bg-gradient-to-r from-blue-50 to-indigo-50 border-2 border-blue-300 rounded-lg p-4 mb-4">
+                        <div className="flex items-center justify-between">
+                          <div className="flex items-center space-x-3">
+                            <div className="bg-blue-500 text-white rounded-full w-10 h-10 flex items-center justify-center font-bold text-lg">
+                              {selectedQuestions.length}
+                            </div>
+                            <div>
+                              <p className="text-lg font-bold text-gray-900">
+                                Selected: {selectedQuestions.length} / {generalData.questionCount}
+                              </p>
+                              <p className="text-sm text-gray-600">
+                                {generalData.questionCount - selectedQuestions.length > 0 
+                                  ? `${generalData.questionCount - selectedQuestions.length} more question${generalData.questionCount - selectedQuestions.length !== 1 ? 's' : ''} needed`
+                                  : 'All questions selected ✓'}
+                              </p>
+                            </div>
+                          </div>
+                          {selectedQuestions.length === generalData.questionCount && (
+                            <div className="flex items-center space-x-2 px-4 py-2 bg-green-100 border border-green-300 rounded-lg">
+                              <CheckCircle className="h-5 w-5 text-green-600" />
+                              <span className="text-sm font-semibold text-green-700">Complete</span>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
                       {availableQuestions.length === 0 ? (
                         <div className="text-center py-12 bg-gray-50 rounded-lg">
                           <p className="text-gray-600">No questions available for this subject and grade.</p>
@@ -3145,6 +3196,13 @@ const CreateAssessmentPage: React.FC = () => {
                                         <span className="px-3 py-1 rounded-full text-xs font-medium bg-slate-100 text-slate-700" title="Expected time to answer">
                                           {question.expectedTimeSec ?? 30}s
                                         </span>
+                                        
+                                        {/* AI Badge */}
+                                        {question.timeSource === 'AI' && (
+                                          <span className="px-3 py-1 rounded-full text-xs font-medium bg-purple-100 text-purple-800 border border-purple-300">
+                                            AI
+                                          </span>
+                                        )}
                                       </div>
                                       
                                       {/* Question Text with Rich Text Rendering */}
@@ -3250,29 +3308,44 @@ const CreateAssessmentPage: React.FC = () => {
                   {/* Grades Selection */}
                   <div>
                     <label className="block text-sm font-medium text-gray-700 mb-2">
-                      Select Grades/Classes (Optional)
+                      Select Grades/Classes
                     </label>
+                    <p className="text-xs text-gray-500 mb-2">
+                      Grade selected from General Settings is automatically chosen. Other grades are disabled.
+                    </p>
                     {errors.grades && (
                       <p className="mb-2 text-sm text-red-600">{errors.grades}</p>
                     )}
                     <div className="grid grid-cols-2 md:grid-cols-4 gap-3 max-h-48 overflow-y-auto border border-gray-200 rounded-md p-4">
-                      {grades.map((grade) => (
-                        <label key={grade.id} className="flex items-center space-x-2 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={assignData.selectedGrades.includes(grade.id)}
-                            onChange={(e) => {
-                              if (e.target.checked) {
-                                handleAssignChange('selectedGrades', [...assignData.selectedGrades, grade.id]);
-                              } else {
-                                handleAssignChange('selectedGrades', assignData.selectedGrades.filter(id => id !== grade.id));
-                              }
-                            }}
-                            className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
-                          />
-                          <span className="text-sm text-gray-700">{grade.display_name}</span>
-                        </label>
-                      ))}
+                      {grades.map((grade) => {
+                        const isSelectedGrade = grade.id === generalData.gradeId;
+                        const isDisabled = !isSelectedGrade;
+                        
+                        return (
+                          <label 
+                            key={grade.id} 
+                            className={`flex items-center space-x-2 ${isDisabled ? 'cursor-not-allowed opacity-50' : 'cursor-pointer'}`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={assignData.selectedGrades.includes(grade.id)}
+                              disabled={isDisabled}
+                              onChange={(e) => {
+                                if (e.target.checked) {
+                                  handleAssignChange('selectedGrades', [...assignData.selectedGrades, grade.id]);
+                                } else {
+                                  handleAssignChange('selectedGrades', assignData.selectedGrades.filter(id => id !== grade.id));
+                                }
+                              }}
+                              className={`rounded border-gray-300 text-blue-600 focus:ring-blue-500 ${isDisabled ? 'cursor-not-allowed' : ''}`}
+                            />
+                            <span className={`text-sm ${isDisabled ? 'text-gray-400' : 'text-gray-700'}`}>
+                              {grade.display_name}
+                              {isSelectedGrade && <span className="ml-1 text-xs text-blue-600">(Selected in General)</span>}
+                            </span>
+                          </label>
+                        );
+                      })}
                     </div>
                   </div>
 
@@ -3282,7 +3355,8 @@ const CreateAssessmentPage: React.FC = () => {
                       Or Select Specific Students (Optional)
                     </label>
                     <p className="text-xs text-gray-500 mb-2">
-                      Select individual students instead of schools/grades. Students will be filtered by selected schools/grades if any are chosen.
+                      Showing students from {grades.find(g => g.id === generalData.gradeId)?.display_name || 'selected grade'} only. 
+                      You can further filter by selecting schools above.
                     </p>
                     <div className="border border-gray-200 rounded-md p-4">
                       {/* Search */}

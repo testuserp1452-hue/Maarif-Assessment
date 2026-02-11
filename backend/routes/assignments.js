@@ -6,7 +6,8 @@ import {
   updateAssignment,
   deleteAssignment,
   getAssignmentStudents,
-  reassignAssignment
+  reassignAssignment,
+  getAssignmentDetails
 } from '../controllers/assignmentsController.js';
 import { authenticateToken, adminOnly } from '../middleware/auth.js';
 import { validateId } from '../middleware/validation.js';
@@ -22,6 +23,9 @@ router.post('/', createAssignment);
 
 // Get all assignments
 router.get('/', getAllAssignments);
+
+// Get assignment details with assigned students (must be before /:id route)
+router.get('/:id/details', validateId, getAssignmentDetails);
 
 // Reassign assignment to schools/grades/students (must be before /:id route)
 router.post('/:id/reassign', validateId, reassignAssignment);

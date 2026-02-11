@@ -889,6 +889,61 @@ export const reassignAssignment = async (req, res) => {
   }
 };
 
+// Get assignment details with assigned students (for reassign modal)
+export const getAssignmentDetails = async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    // Check if assignment exists
+    const assignment = await executeQuery(`
+      SELECT 
+        a.id,
+        a.name,
+        a.start_date as startDate,
+        a.end_date as endDate
+      FROM assignments a
+      WHERE a.id = ?
+    `, [id]);
+
+    if (assignment.length === 0) {
+      return res.status(404).json({
+        error: 'Assignment not found',
+        code: 'ASSIGNMENT_NOT_FOUND'
+      });
+    }
+
+    // Get all students assigned to this assignment
+    const assignedStudents = await executeQuery(`
+      SELECT 
+        u.id,
+        u.username,
+        u.first_name,
+        u.last_name,
+        u.school_id,
+        u.grade_id,
+        s.name as school_name,
+        g.display_name as grade_name
+      FROM assignment_students ast
+      JOIN users u ON ast.student_id = u.id
+      LEFT JOIN schools s ON u.school_id = s.id
+      LEFT JOIN grades g ON u.grade_id = g.id
+      WHERE ast.assignment_id = ?
+      ORDER BY u.first_name, u.last_name, u.username
+    `, [id]);
+
+    res.json({
+      ...assignment[0],
+      assignedStudents
+    });
+  } catch (error) {
+    console.error('Error fetching assignment details:', error);
+    res.status(500).json({
+      error: 'Failed to fetch assignment details',
+      code: 'FETCH_ASSIGNMENT_DETAILS_ERROR'
+    });
+  }
+};
+
 // Get students who took an assignment and their assessment results
 export const getAssignmentStudents = async (req, res) => {
   try {
