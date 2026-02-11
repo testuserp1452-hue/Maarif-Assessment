@@ -1386,7 +1386,8 @@ export const createQuestion = async (req, res) => {
       ? Math.min(3600, Math.max(1, Number(expectedTimeSec)))
       : 30;
     const maxTime = maxTimeSec !== undefined && maxTimeSec !== null && Number(maxTimeSec) >= 1 ? Number(maxTimeSec) : null;
-    const timeSourceVal = timeSource && ['author', 'AI', 'empirical'].includes(String(timeSource).toLowerCase()) ? String(timeSource).toLowerCase() : null;
+    // Keep original case for timeSource (AI, author, empirical)
+    const timeSourceVal = timeSource && ['author', 'AI', 'empirical'].includes(String(timeSource)) ? String(timeSource) : null;
 
     // Insert question - set dok_level for all question types (required for ShortAnswer/Essay, optional for others)
     const finalDokLevel = dokLevel !== undefined && dokLevel !== null ? dokLevel : null;
@@ -2146,7 +2147,7 @@ export const updateQuestion = async (req, res) => {
       ? Math.min(3600, Math.max(1, Number(expectedTimeSec)))
       : null; // null = leave existing value
     const maxTime = maxTimeSec !== undefined && maxTimeSec !== null && Number(maxTimeSec) >= 1 ? Number(maxTimeSec) : null;
-    const timeSourceVal = timeSource !== undefined ? (timeSource && ['author', 'AI', 'empirical'].includes(String(timeSource).toLowerCase()) ? String(timeSource).toLowerCase() : null) : null;
+    const timeSourceVal = timeSource !== undefined ? (timeSource && ['author', 'AI', 'empirical'].includes(String(timeSource)) ? String(timeSource) : null) : null;
 
     await executeQuery(
       'UPDATE questions SET subject_id = ?, grade_id = ?, question_text = ?, question_type = ?, options = ?, correct_option_index = ?, correct_answer = ?, question_metadata = ?, difficulty_level = ?, dok_level = ?, standard = ?, standard_focus = ?, content_focus = ?, feedback_correct = ?, feedback_incorrect = ?, updated_at = CURRENT_TIMESTAMP, expected_time_sec = COALESCE(?, expected_time_sec), max_time_sec = ?, time_source = ?, status = COALESCE(?, status) WHERE id = ?',
