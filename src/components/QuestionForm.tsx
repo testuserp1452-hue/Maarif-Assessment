@@ -487,9 +487,34 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
   };
 
   const handleOptionChange = (index: number, value: string) => {
-    const newOptions = [...formData.options];
+    const newOptions = [...(editedQuestion.options || [])];
     newOptions[index] = value;
-    setFormData({ ...formData, options: newOptions });
+    setEditedQuestion((prev: any) => ({ ...prev, options: newOptions }));
+  };
+
+  const handleAddOption = () => {
+    const newOptions = [...(editedQuestion.options || []), ''];
+    setEditedQuestion((prev: any) => ({ ...prev, options: newOptions }));
+  };
+
+  const handleRemoveOption = (index: number) => {
+    const newOptions = (editedQuestion.options || []).filter((_: any, i: number) => i !== index);
+    // Adjust correctAnswer if the removed option was selected or if it's after the selected option
+    let newCorrectAnswer = editedQuestion.correctAnswer;
+    if (typeof newCorrectAnswer === 'number') {
+      if (newCorrectAnswer === index) {
+        // If we're removing the selected option, select the first option
+        newCorrectAnswer = 0;
+      } else if (newCorrectAnswer > index) {
+        // If the selected option is after the removed one, decrement the index
+        newCorrectAnswer = newCorrectAnswer - 1;
+      }
+    }
+    setEditedQuestion((prev: any) => ({ 
+      ...prev, 
+      options: newOptions,
+      correctAnswer: newCorrectAnswer
+    }));
   };
 
   const getDifficultyLabel = (level: number) => {
@@ -788,15 +813,18 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
     try {
       setLoading(true);
       
-      if (!question.id) {
+      // Get the latest question data from state (in case it was edited)
+      const latestQuestion = generatedQuestions[index] || question;
+      
+      if (!latestQuestion.id) {
         // If question wasn't saved yet, save it first
-        const questionData = convertQuestionToQuestionData(question);
+        const questionData = convertQuestionToQuestionData(latestQuestion);
         questionData.status = 'Operational';
         await adminAPI.createQuestion(questionData);
       } else {
-        // Update status to Operational
-        const questionData = convertQuestionToQuestionData(question);
-        await adminAPI.updateQuestion(question.id, {
+        // Update status to Operational with the latest data
+        const questionData = convertQuestionToQuestionData(latestQuestion);
+        await adminAPI.updateQuestion(latestQuestion.id, {
           ...questionData,
           status: 'Operational'
         });
@@ -891,12 +919,37 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
           ...questionData,
           status: editedQuestion.status || 'Draft'
         });
+        
+        // Fetch the updated question from the database to ensure we have the latest data
+        const response = await adminAPI.getQuestions(
+          editedQuestion.subjectId || aiFormData.subjectId,
+          1,
+          1,
+          editedQuestion.gradeId || aiFormData.gradeId,
+          'Draft'
+        );
+        
+        // Find the updated question in the response
+        const updatedQuestion = response.questions.find((q: any) => q.id === editedQuestion.id);
+        
+        if (updatedQuestion) {
+          // Update in local state with the fresh data from database
+          const updatedQuestions = [...generatedQuestions];
+          updatedQuestions[editingGeneratedQuestion.index] = updatedQuestion;
+          setGeneratedQuestions(updatedQuestions);
+        } else {
+          // Fallback: update with edited data if fetch fails
+          const updatedQuestions = [...generatedQuestions];
+          updatedQuestions[editingGeneratedQuestion.index] = editedQuestion;
+          setGeneratedQuestions(updatedQuestions);
+        }
+      } else {
+        // If no ID, just update local state (question not saved yet)
+        const updatedQuestions = [...generatedQuestions];
+        updatedQuestions[editingGeneratedQuestion.index] = editedQuestion;
+        setGeneratedQuestions(updatedQuestions);
       }
       
-      // Update in local state
-      const updatedQuestions = [...generatedQuestions];
-      updatedQuestions[editingGeneratedQuestion.index] = editedQuestion;
-      setGeneratedQuestions(updatedQuestions);
       setEditingGeneratedQuestion(null);
     } catch (err: any) {
       setError(err.response?.data?.error || err.message || 'Failed to save edited question');
@@ -1305,11 +1358,48 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
                     <div className="mt-2">
                       <p className="text-xs font-medium text-gray-700 mb-1">Options:</p>
                       <ul className="list-disc list-inside text-sm text-gray-600">
-                        {question.options.map((opt: string, optIdx: number) => (
-                          <li key={optIdx} className={question.correctAnswer === optIdx || (Array.isArray(question.correctAnswerIndices) && question.correctAnswerIndices.includes(optIdx)) ? 'text-green-700 font-medium' : ''}>
-                            {opt}
-                          </li>
-                        ))}
+                        {question.options.map((opt: string, optIdx: number) => {
+                          // Determine if this option is correct
+                          let isCorrect = false;
+                          
+                          if (question.questionType === 'MCQ') {
+                            // For MCQ, check correctAnswer or correctOptionIndex
+                            isCorrect = question.correctAnswer === optIdx || question.correctOptionIndex === optIdx;
+                          } else if (question.questionType === 'TrueFalse') {
+                            // For TrueFalse, check if correctAnswer matches 'true'/'false' or index
+                            if (question.correctAnswer === 'true' || question.correctAnswer === true) {
+                              isCorrect = optIdx === 0;
+                            } else if (question.correctAnswer === 'false' || question.correctAnswer === false) {
+                              isCorrect = optIdx === 1;
+                            } else {
+                              // Fallback to correctOptionIndex
+                              isCorrect = question.correctOptionIndex === optIdx;
+                            }
+                          } else if (question.questionType === 'MultipleSelect') {
+                            // For MultipleSelect, check correctAnswerIndices array or parse correctAnswer JSON
+                            if (Array.isArray(question.correctAnswerIndices)) {
+                              isCorrect = question.correctAnswerIndices.includes(optIdx);
+                            } else if (question.correctAnswer) {
+                              try {
+                                const indices = typeof question.correctAnswer === 'string' 
+                                  ? JSON.parse(question.correctAnswer) 
+                                  : question.correctAnswer;
+                                isCorrect = Array.isArray(indices) && indices.includes(optIdx);
+                              } catch (e) {
+                                // Fallback to correctOptionIndex
+                                isCorrect = question.correctOptionIndex === optIdx;
+                              }
+                            } else {
+                              isCorrect = question.correctOptionIndex === optIdx;
+                            }
+                          }
+                          
+                          return (
+                            <li key={optIdx} className={isCorrect ? 'text-green-700 font-medium' : ''}>
+                              {opt}
+                            </li>
+                          );
+                        })}
                       </ul>
                     </div>
                   )}
@@ -2306,7 +2396,22 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
             
             <div className="p-6 space-y-4">
               <EditGeneratedQuestionForm
-                question={editingGeneratedQuestion.question}
+                question={{
+                  ...editingGeneratedQuestion.question,
+                  // Ensure correctAnswer is properly set for different question types
+                  correctAnswer: editingGeneratedQuestion.question.correctAnswer !== undefined 
+                    ? editingGeneratedQuestion.question.correctAnswer 
+                    : (editingGeneratedQuestion.question.correctOptionIndex !== undefined 
+                      ? editingGeneratedQuestion.question.correctOptionIndex 
+                      : 0),
+                  correctAnswerIndices: editingGeneratedQuestion.question.correctAnswerIndices || 
+                    (editingGeneratedQuestion.question.correctAnswer && 
+                     editingGeneratedQuestion.question.questionType === 'MultipleSelect'
+                      ? (typeof editingGeneratedQuestion.question.correctAnswer === 'string' 
+                        ? JSON.parse(editingGeneratedQuestion.question.correctAnswer) 
+                        : editingGeneratedQuestion.question.correctAnswer)
+                      : [])
+                }}
                 onSave={(editedQuestion) => {
                   handleSaveEditedQuestion(editedQuestion);
                 }}
@@ -2341,11 +2446,61 @@ const EditGeneratedQuestionForm = ({ question, onSave, onCancel }: { question: a
 
   const handleRemoveOption = (index: number) => {
     const newOptions = editedQuestion.options.filter((_: any, i: number) => i !== index);
-    setEditedQuestion((prev: any) => ({ ...prev, options: newOptions }));
+    // Adjust correctAnswer if the removed option was selected or if it's after the selected option
+    let newCorrectAnswer = editedQuestion.correctAnswer;
+    if (typeof newCorrectAnswer === 'number') {
+      if (newCorrectAnswer === index) {
+        // If we're removing the selected option, select the first option
+        newCorrectAnswer = 0;
+      } else if (newCorrectAnswer > index) {
+        // If the selected option is after the removed one, decrement the index
+        newCorrectAnswer = newCorrectAnswer - 1;
+      }
+    }
+    setEditedQuestion((prev: any) => ({ 
+      ...prev, 
+      options: newOptions,
+      correctAnswer: newCorrectAnswer,
+      correctOptionIndex: typeof newCorrectAnswer === 'number' ? newCorrectAnswer : 0
+    }));
   };
 
   const handleCorrectAnswerChange = (value: any) => {
     setEditedQuestion((prev: any) => ({ ...prev, correctAnswer: value }));
+  };
+
+  // Helper to check if an option is correct
+  const isOptionCorrect = (index: number) => {
+    if (editedQuestion.questionType === 'MCQ') {
+      // For MCQ, check correctAnswer (index) or correctOptionIndex
+      return editedQuestion.correctAnswer === index || editedQuestion.correctOptionIndex === index;
+    } else if (editedQuestion.questionType === 'TrueFalse') {
+      // For TrueFalse, check if correctAnswer matches 'true'/'false' or index
+      if (editedQuestion.correctAnswer === 'true' || editedQuestion.correctAnswer === true) {
+        return index === 0;
+      } else if (editedQuestion.correctAnswer === 'false' || editedQuestion.correctAnswer === false) {
+        return index === 1;
+      }
+      // Fallback to correctOptionIndex
+      return editedQuestion.correctOptionIndex === index;
+    } else if (editedQuestion.questionType === 'MultipleSelect') {
+      // For MultipleSelect, check correctAnswerIndices array or parse correctAnswer JSON
+      if (editedQuestion.correctAnswerIndices && Array.isArray(editedQuestion.correctAnswerIndices)) {
+        return editedQuestion.correctAnswerIndices.includes(index);
+      }
+      if (editedQuestion.correctAnswer) {
+        try {
+          const indices = typeof editedQuestion.correctAnswer === 'string' 
+            ? JSON.parse(editedQuestion.correctAnswer) 
+            : editedQuestion.correctAnswer;
+          return Array.isArray(indices) && indices.includes(index);
+        } catch (e) {
+          return false;
+        }
+      }
+      return false;
+    }
+    return false;
   };
 
   return (
@@ -2396,7 +2551,7 @@ const EditGeneratedQuestionForm = ({ question, onSave, onCancel }: { question: a
                 <input
                   type="radio"
                   name="correctAnswer"
-                  checked={editedQuestion.correctAnswer === index || editedQuestion.correctAnswer === (index === 0 ? 'true' : 'false')}
+                  checked={isOptionCorrect(index)}
                   onChange={() => {
                     if (editedQuestion.questionType === 'TrueFalse') {
                       handleCorrectAnswerChange(index === 0 ? 'true' : 'false');
@@ -2620,7 +2775,40 @@ const EditGeneratedQuestionForm = ({ question, onSave, onCancel }: { question: a
         </button>
         <button
           type="button"
-          onClick={() => onSave(editedQuestion)}
+          onClick={() => {
+            // Ensure correctOptionIndex is synchronized with correctAnswer before saving
+            const questionToSave = { ...editedQuestion };
+            
+            // For MCQ and TrueFalse, sync correctOptionIndex with correctAnswer
+            if (editedQuestion.questionType === 'MCQ') {
+              questionToSave.correctOptionIndex = typeof editedQuestion.correctAnswer === 'number' 
+                ? editedQuestion.correctAnswer 
+                : 0;
+            } else if (editedQuestion.questionType === 'TrueFalse') {
+              if (editedQuestion.correctAnswer === 'true' || editedQuestion.correctAnswer === true) {
+                questionToSave.correctOptionIndex = 0;
+                questionToSave.correctAnswer = 'true';
+              } else {
+                questionToSave.correctOptionIndex = 1;
+                questionToSave.correctAnswer = 'false';
+              }
+            } else if (editedQuestion.questionType === 'MultipleSelect') {
+              // For MultipleSelect, ensure correctAnswer is a JSON string
+              if (Array.isArray(editedQuestion.correctAnswer)) {
+                questionToSave.correctAnswer = JSON.stringify(editedQuestion.correctAnswer);
+                questionToSave.correctOptionIndex = editedQuestion.correctAnswer[0] || 0;
+              } else if (typeof editedQuestion.correctAnswer === 'string') {
+                try {
+                  const indices = JSON.parse(editedQuestion.correctAnswer);
+                  questionToSave.correctOptionIndex = indices[0] || 0;
+                } catch (e) {
+                  questionToSave.correctOptionIndex = 0;
+                }
+              }
+            }
+            
+            onSave(questionToSave);
+          }}
           className="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700"
         >
           Save Changes
