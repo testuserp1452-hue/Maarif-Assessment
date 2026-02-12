@@ -993,6 +993,411 @@ export const getTopPerformers = async (req, res) => {
   }
 };
 
+// Get top performing schools
+export const getTopPerformingSchools = async (req, res) => {
+  try {
+    const limit = parseInt(req.query.limit, 10) || 10;
+    
+    if (isNaN(limit) || limit < 1 || limit > 100) {
+      return res.status(400).json({
+        error: 'Invalid limit parameter',
+        code: 'INVALID_LIMIT'
+      });
+    }
+
+    // Get schools with their average performance and student count
+    const topSchools = await executeQuery(`
+      SELECT 
+        s.id as school_id,
+        s.name as school_name,
+        s.school_type,
+        COUNT(DISTINCT u.id) as student_count,
+        COUNT(DISTINCT a.id) as assessment_count,
+        COALESCE(AVG(a.rit_score), 0) as average_score,
+        COALESCE(MAX(a.rit_score), 0) as highest_score
+      FROM schools s
+      LEFT JOIN users u ON s.id = u.school_id AND u.role = 'student'
+      LEFT JOIN assessments a ON u.id = a.student_id AND a.rit_score IS NOT NULL
+      GROUP BY s.id, s.name, s.school_type
+      HAVING COUNT(DISTINCT a.id) > 0
+      ORDER BY average_score DESC, student_count DESC
+      LIMIT ${limit}
+    `);
+
+    // Format the response
+    const formatted = topSchools.map((school) => ({
+      schoolId: school.school_id,
+      schoolName: school.school_name,
+      schoolType: school.school_type || 'Unknown',
+      studentCount: school.student_count,
+      assessmentCount: school.assessment_count,
+      averageScore: Math.round(school.average_score * 10) / 10,
+      highestScore: school.highest_score,
+      performancePercentage: Math.round(((school.average_score - 100) / 250) * 100) // Normalize RIT score (100-350) to percentage
+    }));
+
+    res.json(formatted);
+  } catch (error) {
+    console.error('Error fetching top performing schools:', error);
+    res.status(500).json({
+      error: 'Failed to fetch top performing schools',
+      code: 'FETCH_TOP_SCHOOLS_ERROR'
+    });
+  }
+};
+
+// Get school comparison data
+export const getSchoolComparison = async (req, res) => {
+  try {
+    // Get all schools with comprehensive metrics
+    const schoolsData = await executeQuery(`
+      SELECT 
+        s.id as school_id,
+        s.name as school_name,
+        s.school_type,
+        COUNT(DISTINCT u.id) as total_students,
+        COUNT(DISTINCT CASE WHEN a.id IS NOT NULL THEN u.id END) as students_with_assessments,
+        COUNT(DISTINCT a.id) as total_assessments,
+        COALESCE(AVG(a.rit_score), 0) as average_score,
+        COALESCE(MAX(a.rit_score), 0) as highest_score,
+        COALESCE(MIN(a.rit_score), 0) as lowest_score
+      FROM schools s
+      LEFT JOIN users u ON s.id = u.school_id AND u.role = 'student'
+      LEFT JOIN assessments a ON u.id = a.student_id AND a.rit_score IS NOT NULL
+      GROUP BY s.id, s.name, s.school_type
+      ORDER BY s.name
+    `);
+
+    // Calculate completion percentage and format data
+    const formattedData = schoolsData.map((school) => {
+      const completionPercentage = school.total_students > 0 
+        ? Math.round((school.students_with_assessments / school.total_students) * 100)
+        : 0;
+      
+      const performancePercentage = school.average_score > 0
+        ? Math.round(((school.average_score - 100) / 250) * 100)
+        : 0;
+
+      return {
+        schoolId: school.school_id,
+        schoolName: school.school_name,
+        schoolType: school.school_type || 'Unknown',
+        totalStudents: school.total_students,
+        studentsWithAssessments: school.students_with_assessments,
+        totalAssessments: school.total_assessments,
+        averageScore: Math.round(school.average_score * 10) / 10,
+        highestScore: school.highest_score,
+        lowestScore: school.lowest_score,
+        completionPercentage,
+        performancePercentage
+      };
+    });
+
+    // Sort by average score to get rankings
+    const sortedByPerformance = [...formattedData].sort((a, b) => b.averageScore - a.averageScore);
+    
+    // Get top 5 and bottom 5
+    const top5 = sortedByPerformance.slice(0, 5);
+    const bottom5 = sortedByPerformance.slice(-5).reverse();
+
+    res.json({
+      allSchools: formattedData,
+      top5,
+      bottom5,
+      summary: {
+        totalSchools: formattedData.length,
+        totalStudents: formattedData.reduce((sum, s) => sum + s.totalStudents, 0),
+        totalAssessments: formattedData.reduce((sum, s) => sum + s.totalAssessments, 0),
+        averageCompletion: Math.round(
+          formattedData.reduce((sum, s) => sum + s.completionPercentage, 0) / formattedData.length
+        )
+      }
+    });
+  } catch (error) {
+    console.error('Error fetching school comparison:', error);
+    res.status(500).json({
+      error: 'Failed to fetch school comparison data',
+      code: 'FETCH_SCHOOL_COMPARISON_ERROR'
+    });
+  }
+};
+
+// Get distribution data for pie charts
+export const getDistributionData = async (req, res) => {
+  try {
+    // Get school type distribution
+    const schoolTypeDistribution = await executeQuery(`
+      SELECT 
+        COALESCE(school_type, 'Unknown') as type,
+        COUNT(*) as count
+      FROM schools
+      GROUP BY school_type
+      ORDER BY count DESC
+    `);
+
+    // Get student distribution by grade
+    const studentGradeDistribution = await executeQuery(`
+      SELECT 
+        g.id as grade_id,
+        g.display_name as grade_name,
+        g.grade_level,
+        COUNT(u.id) as student_count
+      FROM grades g
+      LEFT JOIN users u ON g.grade_id = u.grade_id AND u.role = 'student'
+      GROUP BY g.id, g.display_name, g.grade_level
+      ORDER BY COALESCE(g.grade_level, 999), g.display_name
+    `);
+
+    // Get student distribution by school type
+    const studentSchoolTypeDistribution = await executeQuery(`
+      SELECT 
+        COALESCE(s.school_type, 'Unknown') as type,
+        COUNT(u.id) as student_count
+      FROM schools s
+      LEFT JOIN users u ON s.id = u.school_id AND u.role = 'student'
+      GROUP BY s.school_type
+      ORDER BY student_count DESC
+    `);
+
+    res.json({
+      schoolTypeDistribution: schoolTypeDistribution.map(item => ({
+        type: item.type,
+        count: item.count,
+        percentage: 0 // Will be calculated on frontend
+      })),
+      studentGradeDistribution: studentGradeDistribution.map(item => ({
+        gradeId: item.grade_id,
+        gradeName: item.grade_name,
+        gradeLevel: item.grade_level,
+        studentCount: item.student_count,
+        percentage: 0 // Will be calculated on frontend
+      })),
+      studentSchoolTypeDistribution: studentSchoolTypeDistribution.map(item => ({
+        type: item.type,
+        studentCount: item.student_count,
+        percentage: 0 // Will be calculated on frontend
+      }))
+    });
+  } catch (error) {
+    console.error('Error fetching distribution data:', error);
+    res.status(500).json({
+      error: 'Failed to fetch distribution data',
+      code: 'FETCH_DISTRIBUTION_ERROR'
+    });
+  }
+};
+
+// Get grade-wise performance data
+export const getGradeWisePerformance = async (req, res) => {
+  try {
+    const schoolId = req.query.schoolId ? parseInt(req.query.schoolId, 10) : null;
+    
+    // Build the WHERE clause based on schoolId
+    const schoolFilter = schoolId ? 'AND u.school_id = ?' : '';
+    const params = schoolId ? [schoolId] : [];
+
+    // Get grade-wise performance across all schools or specific school
+    const gradePerformance = await executeQuery(`
+      SELECT 
+        g.id as grade_id,
+        g.display_name as grade_name,
+        g.grade_level,
+        COUNT(DISTINCT u.id) as total_students,
+        COUNT(DISTINCT a.id) as total_assessments,
+        COALESCE(AVG(a.rit_score), 0) as average_score,
+        COALESCE(MAX(a.rit_score), 0) as highest_score,
+        COALESCE(MIN(CASE WHEN a.rit_score > 0 THEN a.rit_score END), 0) as lowest_score,
+        COUNT(DISTINCT CASE WHEN a.rit_score >= 250 THEN a.id END) as high_performers,
+        COUNT(DISTINCT CASE WHEN a.rit_score < 200 THEN a.id END) as low_performers
+      FROM grades g
+      LEFT JOIN users u ON g.id = u.grade_id AND u.role = 'student' ${schoolFilter}
+      LEFT JOIN assessments a ON u.id = a.student_id AND a.rit_score IS NOT NULL
+      GROUP BY g.id, g.display_name, g.grade_level
+      ORDER BY COALESCE(g.grade_level, 999), g.display_name
+    `, params);
+
+    // Calculate performance metrics
+    const formattedData = gradePerformance.map((grade) => {
+      const performancePercentage = grade.average_score > 0
+        ? Math.round(((grade.average_score - 100) / 250) * 100)
+        : 0;
+      
+      const assessmentRate = grade.total_students > 0
+        ? Math.round((grade.total_assessments / grade.total_students) * 100)
+        : 0;
+
+      return {
+        gradeId: grade.grade_id,
+        gradeName: grade.grade_name,
+        gradeLevel: grade.grade_level,
+        totalStudents: grade.total_students,
+        totalAssessments: grade.total_assessments,
+        averageScore: Math.round(grade.average_score * 10) / 10,
+        highestScore: grade.highest_score,
+        lowestScore: grade.lowest_score,
+        performancePercentage,
+        assessmentRate,
+        highPerformers: grade.high_performers,
+        lowPerformers: grade.low_performers
+      };
+    });
+
+    // Filter out grades with no data
+    const gradesWithData = formattedData.filter(g => g.totalAssessments > 0);
+
+    // Find highest and lowest performing grades
+    const sortedByPerformance = [...gradesWithData].sort((a, b) => b.averageScore - a.averageScore);
+    const highestPerforming = sortedByPerformance[0] || null;
+    const lowestPerforming = sortedByPerformance[sortedByPerformance.length - 1] || null;
+
+    // Calculate overall statistics
+    const totalStudents = formattedData.reduce((sum, g) => sum + g.totalStudents, 0);
+    const totalAssessments = formattedData.reduce((sum, g) => sum + g.totalAssessments, 0);
+    const overallAverage = gradesWithData.length > 0
+      ? Math.round((gradesWithData.reduce((sum, g) => sum + g.averageScore, 0) / gradesWithData.length) * 10) / 10
+      : 0;
+
+    res.json({
+      grades: formattedData,
+      highestPerforming,
+      lowestPerforming,
+      summary: {
+        totalGrades: formattedData.length,
+        gradesWithData: gradesWithData.length,
+        totalStudents,
+        totalAssessments,
+        overallAverage
+      }
+    });
+  } catch (error) {
+    console.error('Error fetching grade-wise performance:', error);
+    res.status(500).json({
+      error: 'Failed to fetch grade-wise performance',
+      code: 'FETCH_GRADE_PERFORMANCE_ERROR'
+    });
+  }
+};
+
+// Get monthly trend data
+export const getMonthlyTrends = async (req, res) => {
+  try {
+    const months = parseInt(req.query.months, 10) || 6; // Default to last 6 months
+    const schoolId = req.query.schoolId ? parseInt(req.query.schoolId, 10) : null;
+    
+    if (isNaN(months) || months < 1 || months > 24) {
+      return res.status(400).json({
+        error: 'Invalid months parameter',
+        code: 'INVALID_MONTHS'
+      });
+    }
+
+    // Build the WHERE clause based on schoolId
+    const schoolFilter = schoolId ? 'AND u.school_id = ?' : '';
+    const params = schoolId ? [schoolId] : [];
+
+    // Get monthly assessment growth
+    const monthlyAssessments = await executeQuery(`
+      SELECT 
+        DATE_FORMAT(a.date_taken, '%Y-%m') as month,
+        COUNT(DISTINCT a.id) as assessment_count,
+        COUNT(DISTINCT a.student_id) as unique_students,
+        COALESCE(AVG(a.rit_score), 0) as average_score
+      FROM assessments a
+      JOIN users u ON a.student_id = u.id
+      WHERE a.rit_score IS NOT NULL
+      AND a.date_taken >= DATE_SUB(CURDATE(), INTERVAL ${months} MONTH)
+      ${schoolFilter}
+      GROUP BY DATE_FORMAT(a.date_taken, '%Y-%m')
+      ORDER BY month ASC
+    `, params);
+
+    // Get monthly student participation (unique students who took assessments)
+    const monthlyParticipation = await executeQuery(`
+      SELECT 
+        DATE_FORMAT(a.date_taken, '%Y-%m') as month,
+        COUNT(DISTINCT a.student_id) as active_students
+      FROM assessments a
+      JOIN users u ON a.student_id = u.id
+      WHERE a.rit_score IS NOT NULL
+      AND a.date_taken >= DATE_SUB(CURDATE(), INTERVAL ${months} MONTH)
+      ${schoolFilter}
+      GROUP BY DATE_FORMAT(a.date_taken, '%Y-%m')
+      ORDER BY month ASC
+    `, params);
+
+    // Get total students for participation rate calculation
+    const totalStudentsQuery = schoolId
+      ? 'SELECT COUNT(*) as total FROM users WHERE role = "student" AND school_id = ?'
+      : 'SELECT COUNT(*) as total FROM users WHERE role = "student"';
+    const totalStudentsResult = await executeQuery(totalStudentsQuery, params);
+    const totalStudents = totalStudentsResult[0]?.total || 0;
+
+    // Format monthly data
+    const monthlyData = monthlyAssessments.map((item) => {
+      const participation = monthlyParticipation.find(p => p.month === item.month);
+      const participationRate = totalStudents > 0
+        ? Math.round((participation?.active_students || 0) / totalStudents * 100)
+        : 0;
+
+      return {
+        month: item.month,
+        monthLabel: new Date(item.month + '-01').toLocaleDateString('en-US', { month: 'short', year: 'numeric' }),
+        assessmentCount: item.assessment_count,
+        uniqueStudents: item.unique_students,
+        averageScore: Math.round(item.average_score * 10) / 10,
+        participationRate
+      };
+    });
+
+    // Calculate growth percentages
+    const calculateGrowth = (current, previous) => {
+      if (!previous || previous === 0) return 0;
+      return Math.round(((current - previous) / previous) * 100);
+    };
+
+    const latestMonth = monthlyData[monthlyData.length - 1];
+    const previousMonth = monthlyData[monthlyData.length - 2];
+
+    const assessmentGrowth = previousMonth 
+      ? calculateGrowth(latestMonth?.assessmentCount || 0, previousMonth.assessmentCount)
+      : 0;
+    
+    const scoreGrowth = previousMonth
+      ? calculateGrowth(latestMonth?.averageScore || 0, previousMonth.averageScore)
+      : 0;
+    
+    const participationGrowth = previousMonth
+      ? calculateGrowth(latestMonth?.participationRate || 0, previousMonth.participationRate)
+      : 0;
+
+    res.json({
+      monthlyData,
+      summary: {
+        totalMonths: monthlyData.length,
+        latestMonth: latestMonth?.monthLabel || 'N/A',
+        totalAssessments: monthlyData.reduce((sum, m) => sum + m.assessmentCount, 0),
+        averageScore: monthlyData.length > 0
+          ? Math.round((monthlyData.reduce((sum, m) => sum + m.averageScore, 0) / monthlyData.length) * 10) / 10
+          : 0,
+        averageParticipation: monthlyData.length > 0
+          ? Math.round(monthlyData.reduce((sum, m) => sum + m.participationRate, 0) / monthlyData.length)
+          : 0
+      },
+      growth: {
+        assessmentGrowth,
+        scoreGrowth,
+        participationGrowth
+      }
+    });
+  } catch (error) {
+    console.error('Error fetching monthly trends:', error);
+    res.status(500).json({
+      error: 'Failed to fetch monthly trends',
+      code: 'FETCH_MONTHLY_TRENDS_ERROR'
+    });
+  }
+};
+
 // Create bulk questions
 export const createBulkQuestions = async (req, res) => {
   try {
