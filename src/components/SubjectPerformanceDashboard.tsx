@@ -467,39 +467,94 @@ const SubjectPerformanceDashboard: React.FC<SubjectPerformanceDashboardProps> = 
                 <TrendingUp className="h-6 w-6 text-green-600" />
                 Growth Rates (BOY to EOY)
               </h3>
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                {data.growthRates
-                  .filter((subject: any) => selectedSubjects.length === 0 || selectedSubjects.includes(subject.subject_id))
-                  .map((subject: any) => {
-                    const growthRate = getGrowthRate(subject);
+              
+              {selectedSchools.length > 1 && data.schoolBreakdown ? (
+                // Multiple schools selected - show growth rates by school
+                <div className="space-y-6">
+                  {(Array.from(new Set(data.schoolBreakdown.map((s: any) => s.school_name).filter(Boolean))) as string[]).map((schoolName: string) => {
+                    const schoolGrowthData = data.schoolBreakdown.filter((s: any) => 
+                      s.school_name === schoolName && s.boy_avg && s.eoy_avg
+                    );
+                    
                     return (
-                      <div key={subject.subject_id} className="bg-white border border-gray-200 rounded-lg p-4 hover:shadow-md transition-shadow">
-                        <div className="flex items-center justify-between mb-3">
-                          <h4 className="font-semibold text-gray-900">{subject.subject_name}</h4>
-                          {growthRate && getGrowthIcon(Number(growthRate))}
-                        </div>
-                        <div className="space-y-2 text-sm">
-                          <div className="flex justify-between items-center py-1">
-                            <span className="text-gray-600">BOY:</span>
-                            <span className="font-semibold text-gray-900">{subject.boy_avg ? Number(subject.boy_avg).toFixed(1) : 'N/A'}</span>
-                          </div>
-                          <div className="flex justify-between items-center py-1">
-                            <span className="text-gray-600">EOY:</span>
-                            <span className="font-semibold text-gray-900">{subject.eoy_avg ? Number(subject.eoy_avg).toFixed(1) : 'N/A'}</span>
-                          </div>
-                          <div className="border-t border-gray-200 pt-2 mt-2">
-                            <div className="flex justify-between items-center">
-                              <span className="text-gray-600 font-medium">Growth:</span>
-                              <span className={`font-bold text-lg ${Number(growthRate) > 0 ? 'text-green-600' : Number(growthRate) < 0 ? 'text-red-600' : 'text-gray-600'}`}>
-                                {growthRate ? `${growthRate}%` : 'N/A'}
-                              </span>
-                            </div>
-                          </div>
+                      <div key={schoolName} className="bg-white border border-gray-200 rounded-lg p-4 hover:shadow-md transition-shadow">
+                        <h4 className="font-bold text-lg text-gray-900 mb-4 flex items-center gap-2">
+                          <Building className="h-5 w-5 text-blue-600" />
+                          {schoolName}
+                        </h4>
+                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                          {schoolGrowthData
+                            .filter((subject: any) => selectedSubjects.length === 0 || selectedSubjects.includes(subject.subject_id))
+                            .map((subject: any) => {
+                              const growthRate = ((subject.eoy_avg - subject.boy_avg) / subject.boy_avg * 100).toFixed(1);
+                              return (
+                                <div key={`${schoolName}-${subject.subject_id}`} className="bg-gray-50 border border-gray-100 rounded-lg p-3">
+                                  <div className="flex items-center justify-between mb-2">
+                                    <h5 className="font-semibold text-gray-900">{subject.subject_name}</h5>
+                                    {growthRate && getGrowthIcon(Number(growthRate))}
+                                  </div>
+                                  <div className="space-y-1 text-sm">
+                                    <div className="flex justify-between">
+                                      <span className="text-gray-600">BOY:</span>
+                                      <span className="font-semibold text-gray-900">{subject.boy_avg ? Number(subject.boy_avg).toFixed(1) : 'N/A'}</span>
+                                    </div>
+                                    <div className="flex justify-between">
+                                      <span className="text-gray-600">EOY:</span>
+                                      <span className="font-semibold text-gray-900">{subject.eoy_avg ? Number(subject.eoy_avg).toFixed(1) : 'N/A'}</span>
+                                    </div>
+                                    <div className="border-t border-gray-200 pt-1 mt-1">
+                                      <div className="flex justify-between items-center">
+                                        <span className="text-gray-600 font-medium">Growth:</span>
+                                        <span className={`font-bold ${Number(growthRate) > 0 ? 'text-green-600' : Number(growthRate) < 0 ? 'text-red-600' : 'text-gray-600'}`}>
+                                          {growthRate ? `${growthRate}%` : 'N/A'}
+                                        </span>
+                                      </div>
+                                    </div>
+                                  </div>
+                                </div>
+                              );
+                            })}
                         </div>
                       </div>
                     );
                   })}
-              </div>
+                </div>
+              ) : (
+                // Single school or no school selection - show combined growth rates
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {data.growthRates
+                    .filter((subject: any) => selectedSubjects.length === 0 || selectedSubjects.includes(subject.subject_id))
+                    .map((subject: any) => {
+                      const growthRate = getGrowthRate(subject);
+                      return (
+                        <div key={subject.subject_id} className="bg-white border border-gray-200 rounded-lg p-4 hover:shadow-md transition-shadow">
+                          <div className="flex items-center justify-between mb-3">
+                            <h4 className="font-semibold text-gray-900">{subject.subject_name}</h4>
+                            {growthRate && getGrowthIcon(Number(growthRate))}
+                          </div>
+                          <div className="space-y-2 text-sm">
+                            <div className="flex justify-between items-center py-1">
+                              <span className="text-gray-600">BOY:</span>
+                              <span className="font-semibold text-gray-900">{subject.boy_avg ? Number(subject.boy_avg).toFixed(1) : 'N/A'}</span>
+                            </div>
+                            <div className="flex justify-between items-center py-1">
+                              <span className="text-gray-600">EOY:</span>
+                              <span className="font-semibold text-gray-900">{subject.eoy_avg ? Number(subject.eoy_avg).toFixed(1) : 'N/A'}</span>
+                            </div>
+                            <div className="border-t border-gray-200 pt-2 mt-2">
+                              <div className="flex justify-between items-center">
+                                <span className="text-gray-600 font-medium">Growth:</span>
+                                <span className={`font-bold text-lg ${Number(growthRate) > 0 ? 'text-green-600' : Number(growthRate) < 0 ? 'text-red-600' : 'text-gray-600'}`}>
+                                  {growthRate ? `${growthRate}%` : 'N/A'}
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                </div>
+              )}
             </div>
           </div>
         )}

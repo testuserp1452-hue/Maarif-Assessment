@@ -3356,36 +3356,130 @@ export const getSubjectPerformanceDashboard = async (req, res) => {
 
       // Get growth rates - handle both BOY/EOY and Fall/Spring/Winter periods
       // Use subquery to avoid MySQL alias reference issues in HAVING/ORDER BY
-      growthRates = await executeQuery(`
-        SELECT 
-          subject_id,
-          subject_name,
-          boy_avg,
-          eoy_avg,
-          student_count,
-          (eoy_avg - boy_avg) as growth
-        FROM (
+      if (selectedSchools && selectedSchools.length > 1) {
+        // Multiple schools selected - get growth rates for each school
+        console.log('Getting school-specific growth rates for multiple schools');
+        
+        // Create a separate schoolGrowthRates array for school-specific data
+        let schoolGrowthRates = [];
+        
+        for (const schoolId of selectedSchools) {
+          const schoolWhereClause = 'WHERE a.rit_score IS NOT NULL AND u.school_id = ?';
+          let schoolParams = [schoolId];
+          
+          if (gradeId) {
+            schoolWhereClause += ' AND u.grade_id = ?';
+            schoolParams.push(gradeId);
+          }
+          if (year) {
+            schoolWhereClause += ' AND (a.year = ? OR YEAR(a.created_at) = ?)';
+            schoolParams.push(year, year);
+          }
+          
+          const schoolGrowthData = await executeQuery(`
+            SELECT 
+              subject_id,
+              subject_name,
+              boy_avg,
+              eoy_avg,
+              student_count,
+              (eoy_avg - boy_avg) as growth,
+              ? as school_id,
+              (SELECT name FROM schools WHERE id = ?) as school_name
+            FROM (
+              SELECT 
+                s.id as subject_id,
+                s.name as subject_name,
+                AVG(CASE 
+                  WHEN a.assessment_period IN ('BOY', 'Fall') THEN a.rit_score 
+                  ELSE NULL 
+                END) as boy_avg,
+                AVG(CASE 
+                  WHEN a.assessment_period IN ('EOY', 'Spring') THEN a.rit_score 
+                  ELSE NULL 
+                END) as eoy_avg,
+                COUNT(DISTINCT a.student_id) as student_count
+              FROM assessments a
+              JOIN users u ON a.student_id = u.id
+              JOIN subjects s ON a.subject_id = s.id
+              ${schoolWhereClause}
+              GROUP BY s.id, s.name
+            ) as subquery
+            WHERE boy_avg IS NOT NULL AND eoy_avg IS NOT NULL AND boy_avg > 0 AND eoy_avg > 0
+            ORDER BY (eoy_avg - boy_avg) DESC
+          `, [...schoolParams, schoolId, schoolId]);
+          
+          schoolGrowthRates.push(...schoolGrowthData);
+        }
+        
+        // Also get combined growth rates for comparison
+        growthRates = await executeQuery(`
           SELECT 
-            s.id as subject_id,
-            s.name as subject_name,
-            AVG(CASE 
-              WHEN a.assessment_period IN ('BOY', 'Fall') THEN a.rit_score 
-              ELSE NULL 
-            END) as boy_avg,
-            AVG(CASE 
-              WHEN a.assessment_period IN ('EOY', 'Spring') THEN a.rit_score 
-              ELSE NULL 
-            END) as eoy_avg,
-            COUNT(DISTINCT a.student_id) as student_count
-          FROM assessments a
-          JOIN users u ON a.student_id = u.id
-          JOIN subjects s ON a.subject_id = s.id
-          ${whereClause}
-          GROUP BY s.id, s.name
-        ) as subquery
-        WHERE boy_avg IS NOT NULL AND eoy_avg IS NOT NULL AND boy_avg > 0 AND eoy_avg > 0
-        ORDER BY (eoy_avg - boy_avg) DESC
-      `, params);
+            subject_id,
+            subject_name,
+            boy_avg,
+            eoy_avg,
+            student_count,
+            (eoy_avg - boy_avg) as growth
+          FROM (
+            SELECT 
+              s.id as subject_id,
+              s.name as subject_name,
+              AVG(CASE 
+                WHEN a.assessment_period IN ('BOY', 'Fall') THEN a.rit_score 
+                ELSE NULL 
+              END) as boy_avg,
+              AVG(CASE 
+                WHEN a.assessment_period IN ('EOY', 'Spring') THEN a.rit_score 
+                ELSE NULL 
+              END) as eoy_avg,
+              COUNT(DISTINCT a.student_id) as student_count
+            FROM assessments a
+            JOIN users u ON a.student_id = u.id
+            JOIN subjects s ON a.subject_id = s.id
+            ${whereClause}
+            GROUP BY s.id, s.name
+          ) as subquery
+          WHERE boy_avg IS NOT NULL AND eoy_avg IS NOT NULL AND boy_avg > 0 AND eoy_avg > 0
+          ORDER BY (eoy_avg - boy_avg) DESC
+        `, params);
+        
+        // Add school growth rates to schoolBreakdown for frontend access
+        schoolBreakdown.push(...schoolGrowthRates);
+        console.log('School growth rates added to schoolBreakdown:', schoolGrowthRates.length);
+      } else {
+        // Single school or no school selection - get combined growth rates
+        growthRates = await executeQuery(`
+          SELECT 
+            subject_id,
+            subject_name,
+            boy_avg,
+            eoy_avg,
+            student_count,
+            (eoy_avg - boy_avg) as growth
+          FROM (
+            SELECT 
+              s.id as subject_id,
+              s.name as subject_name,
+              AVG(CASE 
+                WHEN a.assessment_period IN ('BOY', 'Fall') THEN a.rit_score 
+                ELSE NULL 
+              END) as boy_avg,
+              AVG(CASE 
+                WHEN a.assessment_period IN ('EOY', 'Spring') THEN a.rit_score 
+                ELSE NULL 
+              END) as eoy_avg,
+              COUNT(DISTINCT a.student_id) as student_count
+            FROM assessments a
+            JOIN users u ON a.student_id = u.id
+            JOIN subjects s ON a.subject_id = s.id
+            ${whereClause}
+            GROUP BY s.id, s.name
+          ) as subquery
+          WHERE boy_avg IS NOT NULL AND eoy_avg IS NOT NULL AND boy_avg > 0 AND eoy_avg > 0
+          ORDER BY (eoy_avg - boy_avg) DESC
+        `, params);
+      }
 
       // Get year-over-year trends by (year, assessment_period) so x-axis shows 2022 BOY, 2022 EOY, etc.
       // Exclude NULL assessment_period so we get distinct BOY and EOY rows (no NULL group).
