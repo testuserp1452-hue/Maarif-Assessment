@@ -128,6 +128,7 @@ export interface Question {
   createdByUsername?: string;
   gradeName?: string;
   subjectName?: string;
+  comp_code?: string; // Competency code from primary competency
   competencies?: Array<{
     id: number;
     code: string;

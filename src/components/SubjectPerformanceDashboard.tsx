@@ -159,6 +159,9 @@ const SubjectPerformanceDashboard: React.FC<SubjectPerformanceDashboardProps> = 
     setLoading(true);
     try {
       const filters: any = {};
+      console.log('Frontend - selectedSchools:', selectedSchools);
+      console.log('Frontend - selectedSchools.length:', selectedSchools.length);
+      
       if (selectedSchools.length > 0) {
         // For backward compatibility, use schoolId for single, schoolIds for multiple
         if (selectedSchools.length === 1) {
@@ -167,6 +170,10 @@ const SubjectPerformanceDashboard: React.FC<SubjectPerformanceDashboardProps> = 
           filters.schoolIds = selectedSchools;
         }
       }
+      
+      console.log('Frontend - filters being sent:', filters);
+      console.log('Making API call at:', new Date().toISOString());
+      
       if (selectedGrades.length > 0) {
         if (selectedGrades.length === 1) {
           filters.gradeId = selectedGrades[0];
@@ -177,14 +184,22 @@ const SubjectPerformanceDashboard: React.FC<SubjectPerformanceDashboardProps> = 
       // Note: Subject and Student filters are handled in the view logic, not in API call
 
       const response = await adminAPI.getSubjectPerformance(filters);
+      console.log('API Response received at:', new Date().toISOString());
       console.log('Subject Performance Data:', response);
+      console.log('Raw response schoolBreakdown:', response.schoolBreakdown);
+      console.log('Raw response schoolBreakdown length:', response.schoolBreakdown?.length || 0);
       
       // Ensure data structure is correct
       const formattedData = {
         subjectPerformance: response.subjectPerformance || [],
+        districtPerformance: response.districtPerformance || [],
+        schoolBreakdown: response.schoolBreakdown || [],
         growthRates: response.growthRates || [],
         yearTrends: response.yearTrends || []
       };
+      
+      console.log('Formatted schoolBreakdown:', formattedData.schoolBreakdown);
+      console.log('Formatted schoolBreakdown length:', formattedData.schoolBreakdown.length);
       
       setData(formattedData);
     } catch (error: any) {
@@ -192,6 +207,8 @@ const SubjectPerformanceDashboard: React.FC<SubjectPerformanceDashboardProps> = 
       // Set empty data structure on error so UI can show appropriate message
       setData({
         subjectPerformance: [],
+        districtPerformance: [],
+        schoolBreakdown: [],
         growthRates: [],
         yearTrends: []
       });
@@ -251,7 +268,53 @@ const SubjectPerformanceDashboard: React.FC<SubjectPerformanceDashboardProps> = 
     return filtered;
   };
 
+  // Create comparative data for enhanced visualization
+  const getComparativeData = () => {
+    if (!data || !data.subjectPerformance) return [];
+
+    console.log('Frontend data received:', {
+      subjectPerformance: data.subjectPerformance?.length || 0,
+      districtPerformance: data.districtPerformance?.length || 0,
+      schoolBreakdown: data.schoolBreakdown?.length || 0
+    });
+
+    const filtered = getFilteredData();
+    const chartData: any[] = [];
+
+    // For each subject, create a data point with all comparison values
+    filtered.forEach((subject: any) => {
+      const dataPoint: any = {
+        subject_name: subject.subject_name,
+        subject_id: subject.subject_id
+      };
+
+      // Always add district average for comparison
+      const districtData = data.districtPerformance?.find((d: any) => d.subject_id === subject.subject_id);
+      console.log(`Matching district data for subject ${subject.subject_id}:`, districtData);
+      if (districtData) {
+        dataPoint.district_average = Number(districtData.average_rit_score) || 0;
+        dataPoint.district_student_count = districtData.student_count || 0;
+      }
+
+      // Add individual school breakdowns when multiple schools are selected
+      if (selectedSchools.length > 1 && data.schoolBreakdown) {
+        const schoolDataForSubject = data.schoolBreakdown.filter((s: any) => s.subject_id === subject.subject_id);
+        schoolDataForSubject.forEach((schoolData: any, index: number) => {
+          dataPoint[`school_${index}_average`] = Number(schoolData.average_rit_score) || 0;
+          dataPoint[`school_${index}_name`] = schoolData.school_name || `School ${schoolData.school_id}`;
+          dataPoint[`school_${index}_student_count`] = schoolData.student_count || 0;
+        });
+      }
+
+      console.log(`Data point for ${subject.subject_name}:`, dataPoint);
+      chartData.push(dataPoint);
+    });
+
+    return chartData;
+  };
+
   const filteredPerformanceData = getFilteredData();
+  const comparativeData = getComparativeData();
   const hasData = filteredPerformanceData.length > 0;
 
   // Get title based on view level
@@ -314,10 +377,7 @@ const SubjectPerformanceDashboard: React.FC<SubjectPerformanceDashboardProps> = 
               <div className="h-96">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart 
-                    data={filteredPerformanceData.map((subject: any) => ({
-                      ...subject,
-                      average_rit_score: Number(subject.average_rit_score) || 0
-                    }))}
+                    data={comparativeData}
                     margin={{ top: 20, right: 30, left: 20, bottom: 20 }}
                   >
                     <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" opacity={0.5} />
@@ -353,20 +413,39 @@ const SubjectPerformanceDashboard: React.FC<SubjectPerformanceDashboardProps> = 
                         marginBottom: '8px',
                         fontSize: '14px'
                       }}
-                      formatter={(value: any) => [Number(value).toFixed(4), 'Average Growth Metric Score']}
+                      formatter={(value: any, name: any) => [Number(value).toFixed(4), name]}
                     />
                     <Legend 
                       wrapperStyle={{ paddingTop: '20px' }}
                       iconType="rect"
                     />
+                    
+                    {/* District Average Bar - RED */}
                     <Bar 
-                      dataKey="average_rit_score" 
-                      fill="#3B82F6" 
-                      name="Average Growth Metric Score"
+                      dataKey="district_average" 
+                      fill="#EF4444" 
+                      name="District Average"
                       radius={[8, 8, 0, 0]}
-                      stroke="#2563eb"
+                      stroke="#DC2626"
                       strokeWidth={1}
                     />
+                    
+                    {/* Individual School Bars (different shades of blue) */}
+                    {selectedSchools.length > 1 && data.schoolBreakdown && (() => {
+                      const schoolNames: string[] = Array.from(new Set(data.schoolBreakdown.map((s: any) => s.school_name).filter(Boolean)));
+                      const blueShades = ['#93C5FD', '#3B82F6', '#1E40AF', '#1E3A8A', '#172554'];
+                      return schoolNames.slice(0, 5).map((schoolName: string, index: number) => (
+                        <Bar 
+                          key={schoolName}
+                          dataKey={`school_${index}_average`} 
+                          fill={blueShades[index % blueShades.length]}
+                          name={schoolName}
+                          radius={[8, 8, 0, 0]}
+                          stroke={blueShades[index % blueShades.length]}
+                          strokeWidth={1}
+                        />
+                      ));
+                    })()}
                   </BarChart>
                 </ResponsiveContainer>
               </div>

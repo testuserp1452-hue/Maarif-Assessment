@@ -2115,10 +2115,13 @@ export const getQuestionsBySubject = async (req, res) => {
         q.max_time_sec,
         q.time_source,
         u.username as created_by_username,
-        g.display_name as grade_name
+        g.display_name as grade_name,
+        c.code
       FROM questions q
       LEFT JOIN users u ON q.created_by = u.id
       LEFT JOIN grades g ON q.grade_id = g.id
+      LEFT JOIN questions_competencies qc ON q.id = qc.question_id
+      LEFT JOIN competencies c ON qc.competency_id = c.id
       WHERE q.subject_id = ?
     `;
     let questionsParams = [subjectId];
@@ -2218,6 +2221,7 @@ export const getQuestionsBySubject = async (req, res) => {
         createdByUsername: q.created_by_username,
         gradeName: q.grade_name,
         expectedTimeSec: q.expected_time_sec ?? 30,
+        comp_code: q.code || null,
         maxTimeSec: q.max_time_sec ?? undefined,
         timeSource: q.time_source ?? undefined
       };
@@ -2968,7 +2972,31 @@ export const getStudentsBySchoolAndGrade = async (req, res) => {
 // Performance Analytics Functions
 export const getSubjectPerformanceDashboard = async (req, res) => {
   try {
-    const { schoolId, gradeId, year } = req.query;
+    const { schoolId, schoolIds, gradeId, year } = req.query;
+    
+    // Parse school IDs for multiple selection
+    let selectedSchools = [];
+    
+    // Handle array parameters properly
+    if (schoolIds) {
+      // schoolIds could be an array, string, or undefined
+      if (Array.isArray(schoolIds)) {
+        selectedSchools = schoolIds.map(id => parseInt(id)).filter(id => !isNaN(id));
+      } else if (typeof schoolIds === 'string') {
+        // Handle comma-separated or single value
+        selectedSchools = schoolIds.split(',').map(id => parseInt(id.trim())).filter(id => !isNaN(id));
+      } else {
+        selectedSchools = [parseInt(schoolIds)].filter(id => !isNaN(id));
+      }
+    } else if (schoolId) {
+      selectedSchools = [parseInt(schoolId)].filter(id => !isNaN(id));
+    }
+    
+    console.log('School ID parsing debug:');
+    console.log('- schoolIds (query param):', schoolIds);
+    console.log('- schoolId (query param):', schoolId);
+    console.log('- selectedSchools (parsed):', selectedSchools);
+    console.log('- selectedSchools.length:', selectedSchools.length);
     
     // Build where clause
     let whereClause = 'WHERE a.rit_score IS NOT NULL';
@@ -2989,6 +3017,8 @@ export const getSubjectPerformanceDashboard = async (req, res) => {
     }
 
     let subjectPerformance = [];
+    let districtPerformance = [];
+    let schoolBreakdown = [];
     let growthRates = [];
     let yearTrends = [];
 
@@ -3006,7 +3036,7 @@ export const getSubjectPerformanceDashboard = async (req, res) => {
     }
 
     try {
-      // Get average scores by subject
+      // Get average scores by subject for selected schools/filters
       subjectPerformance = await executeQuery(`
         SELECT 
           s.id as subject_id,
@@ -3015,7 +3045,8 @@ export const getSubjectPerformanceDashboard = async (req, res) => {
           COUNT(DISTINCT a.student_id) as student_count,
           MIN(a.rit_score) as min_score,
           MAX(a.rit_score) as max_score,
-          IFNULL(STDDEV_POP(a.rit_score), 0) as standard_deviation
+          IFNULL(STDDEV_POP(a.rit_score), 0) as standard_deviation,
+          'filtered' as data_type
         FROM assessments a
         JOIN users u ON a.student_id = u.id
         JOIN subjects s ON a.subject_id = s.id
@@ -3025,7 +3056,109 @@ export const getSubjectPerformanceDashboard = async (req, res) => {
         ORDER BY AVG(a.rit_score) DESC
       `, params);
       
-      console.log(`Found ${subjectPerformance.length} subjects with performance data`);
+      // Get district-wide averages for comparison (same grade/year filters but no school filter)
+      let districtWhereClause = 'WHERE a.rit_score IS NOT NULL';
+      let districtParams = [];
+      
+      // Always apply grade and year filters to district data
+      if (gradeId) {
+        districtWhereClause += ' AND u.grade_id = ?';
+        districtParams.push(gradeId);
+      }
+      if (year) {
+        districtWhereClause += ' AND (a.year = ? OR YEAR(a.created_at) = ?)';
+        districtParams.push(year, year);
+      }
+      
+      console.log('District query clause:', districtWhereClause);
+      console.log('District params:', districtParams);
+      
+      districtPerformance = await executeQuery(`
+        SELECT 
+          s.id as subject_id,
+          s.name as subject_name,
+          AVG(a.rit_score) as average_rit_score,
+          COUNT(DISTINCT a.student_id) as student_count,
+          MIN(a.rit_score) as min_score,
+          MAX(a.rit_score) as max_score,
+          IFNULL(STDDEV_POP(a.rit_score), 0) as standard_deviation,
+          'district' as data_type
+        FROM assessments a
+        JOIN users u ON a.student_id = u.id
+        JOIN subjects s ON a.subject_id = s.id
+        ${districtWhereClause}
+        GROUP BY s.id, s.name
+        HAVING AVG(a.rit_score) > 0
+        ORDER BY AVG(a.rit_score) DESC
+      `, districtParams);
+      
+      console.log('District query executed successfully. Results:', districtPerformance.length);
+      console.log('districtPerformance variable after query:', districtPerformance);
+      
+      // Get individual school breakdowns when multiple schools are selected
+      if (selectedSchools && selectedSchools.length > 1) {
+        console.log('School breakdown - selectedSchools:', selectedSchools);
+        console.log('School breakdown - selectedSchools.length:', selectedSchools.length);
+        
+        for (const schoolId of selectedSchools) {
+          console.log(`Processing school breakdown for schoolId: ${schoolId}`);
+          const schoolWhereClause = 'WHERE a.rit_score IS NOT NULL AND u.school_id = ?';
+          let schoolParams = [schoolId];
+          
+          if (gradeId) {
+            schoolWhereClause += ' AND u.grade_id = ?';
+            schoolParams.push(gradeId);
+          }
+          if (year) {
+            schoolWhereClause += ' AND (a.year = ? OR YEAR(a.created_at) = ?)';
+            schoolParams.push(year, year);
+          }
+          
+          console.log(`School breakdown query for school ${schoolId}:`, schoolWhereClause, schoolParams);
+          
+          const schoolData = await executeQuery(`
+            SELECT 
+              s.id as subject_id,
+              s.name as subject_name,
+              AVG(a.rit_score) as average_rit_score,
+              COUNT(DISTINCT a.student_id) as student_count,
+              MIN(a.rit_score) as min_score,
+              MAX(a.rit_score) as max_score,
+              IFNULL(STDDEV_POP(a.rit_score), 0) as standard_deviation,
+              ? as school_id,
+              (SELECT name FROM schools WHERE id = ?) as school_name,
+              'school' as data_type
+            FROM assessments a
+            JOIN users u ON a.student_id = u.id
+            JOIN subjects s ON a.subject_id = s.id
+            ${schoolWhereClause}
+            GROUP BY s.id, s.name
+            HAVING AVG(a.rit_score) > 0
+            ORDER BY AVG(a.rit_score) DESC
+          `, [schoolId, schoolId, ...schoolParams]);
+          
+          console.log(`School breakdown results for school ${schoolId}:`, schoolData.length);
+          if (schoolData.length > 0) {
+            console.log('Sample school data:', schoolData[0]);
+          }
+          
+          schoolBreakdown.push(...schoolData);
+        }
+        
+        console.log('Final schoolBreakdown length:', schoolBreakdown.length);
+      }
+      
+      console.log('Found', subjectPerformance.length, 'subjects with performance data');
+      console.log('Found', districtPerformance.length, 'district averages');
+      console.log('Found', schoolBreakdown.length, 'school breakdown records');
+      
+      // Debug: Log sample data
+      if (districtPerformance.length > 0) {
+        console.log('Sample district data:', districtPerformance[0]);
+      }
+      if (schoolBreakdown.length > 0) {
+        console.log('Sample school breakdown:', schoolBreakdown[0]);
+      }
 
       // Get growth rates - handle both BOY/EOY and Fall/Spring/Winter periods
       // Use subquery to avoid MySQL alias reference issues in HAVING/ORDER BY
@@ -3085,27 +3218,58 @@ export const getSubjectPerformanceDashboard = async (req, res) => {
       console.log(`Found ${growthRates.length} growth rate records and ${yearTrends.length} year trend records`);
 
     } catch (queryError) {
-      console.error('Query error in getSubjectPerformanceDashboard:', queryError);
+      console.error('🚨 CATCH BLOCK TRIGGERED in getSubjectPerformanceDashboard!');
       console.error('Query error details:', {
         message: queryError.message,
         code: queryError.code,
         sqlState: queryError.sqlState,
         sqlMessage: queryError.sqlMessage,
-        errno: queryError.errno
+        errno: queryError.errno,
+        stack: queryError.stack
       });
+      
+      console.log('CATCH BLOCK - Before resetting variables:');
+      console.log('- districtPerformance length:', districtPerformance.length);
+      console.log('- subjectPerformance length:', subjectPerformance.length);
+      console.log('- schoolBreakdown length:', schoolBreakdown.length);
+      console.log('- growthRates length:', growthRates.length);
+      console.log('- yearTrends length:', yearTrends.length);
       
       // Return empty arrays if query fails - don't throw 500 error
       subjectPerformance = [];
+      districtPerformance = [];
+      schoolBreakdown = [];
       growthRates = [];
       yearTrends = [];
+      
+      console.log('CATCH BLOCK - After resetting variables:');
+      console.log('- districtPerformance length:', districtPerformance.length);
+      console.log('- schoolBreakdown length:', schoolBreakdown.length);
     }
 
     // Always return success with data (even if empty)
-    res.json({
+    console.log('Before response - districtPerformance length:', districtPerformance.length);
+    console.log('Before response - districtPerformance data:', districtPerformance);
+    console.log('Before response - schoolBreakdown length:', schoolBreakdown.length);
+    console.log('Before response - schoolBreakdown data:', schoolBreakdown);
+    
+    const responseData = {
       subjectPerformance: subjectPerformance || [],
+      districtPerformance: districtPerformance || [],
+      schoolBreakdown: schoolBreakdown || [],
       growthRates: growthRates || [],
       yearTrends: yearTrends || []
+    };
+    
+    console.log('Response data lengths:', {
+      subjectPerformance: responseData.subjectPerformance.length,
+      districtPerformance: responseData.districtPerformance.length,
+      schoolBreakdown: responseData.schoolBreakdown.length,
+      growthRates: responseData.growthRates.length,
+      yearTrends: responseData.yearTrends.length
     });
+    
+    res.json(responseData);
   } catch (error) {
     console.error('Error in getSubjectPerformanceDashboard:', error);
     console.error('Full error:', {
@@ -3118,6 +3282,8 @@ export const getSubjectPerformanceDashboard = async (req, res) => {
     // Return empty data instead of 500 error so frontend can still render
     res.json({
       subjectPerformance: [],
+      districtPerformance: [],
+      schoolBreakdown: [],
       growthRates: [],
       yearTrends: [],
       error: 'Failed to fetch data',
