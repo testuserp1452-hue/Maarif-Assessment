@@ -86,6 +86,9 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
   const [searchingQuestions, setSearchingQuestions] = useState(false);
   const searchDropdownRef = React.useRef<HTMLDivElement>(null);
   const [selectedQuestionDokLevel, setSelectedQuestionDokLevel] = useState<number | null>(null); // Track the DOK level of selected question
+  
+  // Diagnostic modal state
+  const [showDiagnosticModal, setShowDiagnosticModal] = useState(false);
 
   useEffect(() => {
     const fetchData = async () => {
@@ -106,16 +109,29 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
   useEffect(() => {
     console.log('QuestionForm useEffect - editingQuestion:', editingQuestion);
     if (editingQuestion) {
-      console.log('Setting form data for editing:', {
+      console.log('Setting form data for editing - ALL FIELDS:', {
         subjectId: editingQuestion.subjectId,
         gradeId: editingQuestion.gradeId,
         questionText: editingQuestion.questionText,
         options: editingQuestion.options,
         correctOptionIndex: editingQuestion.correctOptionIndex,
         difficultyLevel: editingQuestion.difficultyLevel,
-        questionType: editingQuestion.questionType
+        questionType: editingQuestion.questionType,
+        dokLevel: editingQuestion.dokLevel,
+        standard: editingQuestion.standard,
+        standardFocus: editingQuestion.standardFocus,
+        contentFocus: editingQuestion.contentFocus,
+        feedbackCorrect: editingQuestion.feedbackCorrect,
+        feedbackIncorrect: editingQuestion.feedbackIncorrect,
+        expectedTimeSec: editingQuestion.expectedTimeSec
       });
       setQuestionType(editingQuestion.questionType || 'MCQ');
+      
+      // Debug log for questionType
+      console.log('=== QUESTION TYPE SET ===');
+      console.log('questionType:', editingQuestion.questionType || 'MCQ');
+      console.log('This should enable the optional fields');
+      console.log('========================');
       
       // For True/False questions, set correctAnswer from correctAnswer or derive from correctOptionIndex
       let correctAnswer = editingQuestion.correctAnswer || '';
@@ -204,6 +220,14 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
         expectedTimeSec: editingQuestion.expectedTimeSec ?? 30,
         maxTimeSec: (editingQuestion as any).maxTimeSec,
         timeSource: (editingQuestion as any).timeSource
+      });
+      
+      // Debug log for optional fields
+      console.log('Editing question - Optional fields:', {
+        standardFocus: editingQuestion.standardFocus,
+        contentFocus: editingQuestion.contentFocus,
+        feedbackCorrect: editingQuestion.feedbackCorrect,
+        feedbackIncorrect: editingQuestion.feedbackIncorrect
       });
       
       // For FillInBlank, also auto-detect blanks from question text if not already set
@@ -491,6 +515,15 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
         maxTimeSec: formData.maxTimeSec != null && formData.maxTimeSec >= 1 ? formData.maxTimeSec : undefined,
         timeSource: formData.timeSource || undefined
       };
+      
+      // Debug log for optional fields
+      console.log('=== SAVING QUESTION - Optional Fields ===');
+      console.log('standardFocus:', formData.standardFocus);
+      console.log('contentFocus:', formData.contentFocus);
+      console.log('feedbackCorrect:', formData.feedbackCorrect);
+      console.log('feedbackIncorrect:', formData.feedbackIncorrect);
+      console.log('questionData being sent:', questionData);
+      console.log('=========================================');
 
       // Add type-specific fields
       if (questionType === 'MCQ') {
@@ -1073,13 +1106,216 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
         <h3 className="text-lg font-semibold text-gray-900">
           {editingQuestion ? 'Edit Question' : 'Add New Question'}
         </h3>
-        <button
-          onClick={onCancel}
-          className="text-gray-500 hover:text-gray-700 transition-colors"
-        >
-          <X className="h-5 w-5" />
-        </button>
+        <div className="flex items-center space-x-2">
+          {editingQuestion && (
+            <button
+              type="button"
+              onClick={() => setShowDiagnosticModal(true)}
+              className="px-3 py-1.5 bg-yellow-500 text-white text-sm rounded-lg hover:bg-yellow-600 transition-colors flex items-center space-x-1"
+            >
+              <AlertCircle className="h-4 w-4" />
+              <span>Diagnostic</span>
+            </button>
+          )}
+          <button
+            onClick={onCancel}
+            className="text-gray-500 hover:text-gray-700 transition-colors"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
       </div>
+
+      {/* Diagnostic Modal - NEW IMPROVED VERSION */}
+      {showDiagnosticModal && editingQuestion && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-lg shadow-xl max-w-5xl w-full max-h-[90vh] overflow-y-auto">
+            <div className="sticky top-0 bg-gradient-to-r from-blue-600 to-indigo-600 px-6 py-4 flex items-center justify-between">
+              <div className="flex items-center space-x-3">
+                <AlertCircle className="h-6 w-6 text-white" />
+                <h2 className="text-xl font-bold text-white">Optional Fields Diagnostic & Fixer</h2>
+              </div>
+              <button
+                onClick={() => setShowDiagnosticModal(false)}
+                className="text-white hover:text-gray-200 transition-colors"
+              >
+                <X className="h-6 w-6" />
+              </button>
+            </div>
+
+            <div className="p-6 space-y-6">
+              {/* Quick Status */}
+              <div className="bg-gradient-to-r from-blue-50 to-indigo-50 border-2 border-blue-200 rounded-lg p-4">
+                <h3 className="font-bold text-blue-900 mb-2 text-lg">📊 Current Status</h3>
+                <div className="grid grid-cols-2 gap-4">
+                  {[
+                    { name: 'Standard Focus', key: 'standardFocus', value: editingQuestion.standardFocus },
+                    { name: 'Content Focus', key: 'contentFocus', value: editingQuestion.contentFocus },
+                    { name: 'Feedback Correct', key: 'feedbackCorrect', value: editingQuestion.feedbackCorrect },
+                    { name: 'Feedback Incorrect', key: 'feedbackIncorrect', value: editingQuestion.feedbackIncorrect }
+                  ].map((field) => {
+                    const hasValue = field.value !== null && field.value !== undefined && field.value !== '';
+                    return (
+                      <div key={field.key} className={`p-3 rounded-lg border-2 ${hasValue ? 'bg-green-50 border-green-300' : 'bg-red-50 border-red-300'}`}>
+                        <div className="flex items-center justify-between">
+                          <span className="font-medium text-gray-900">{field.name}</span>
+                          {hasValue ? (
+                            <CheckCircle className="h-5 w-5 text-green-600" />
+                          ) : (
+                            <XCircle className="h-5 w-5 text-red-600" />
+                          )}
+                        </div>
+                        <div className="text-xs mt-1 text-gray-600">
+                          {hasValue ? 'Has data in database' : 'Empty in database'}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Test & Fix Section */}
+              <div className="bg-yellow-50 border-2 border-yellow-300 rounded-lg p-5">
+                <h3 className="font-bold text-yellow-900 mb-3 text-lg flex items-center">
+                  <Sparkles className="h-5 w-5 mr-2" />
+                  Quick Fix: Add Test Data to Database
+                </h3>
+                <p className="text-sm text-yellow-800 mb-4">
+                  Click the button below to directly add test data to the database for question {editingQuestion.id}. This will help verify if the fields are working.
+                </p>
+                <button
+                  onClick={async () => {
+                    try {
+                      const response = await fetch(`/api/admin/questions/${editingQuestion.id}`, {
+                        method: 'PUT',
+                        headers: {
+                          'Content-Type': 'application/json',
+                          'Authorization': `Bearer ${localStorage.getItem('token')}`
+                        },
+                        body: JSON.stringify({
+                          ...editingQuestion,
+                          standardFocus: 'TEST: evidence and inference',
+                          contentFocus: 'TEST: Students should demonstrate understanding of textual evidence',
+                          feedbackCorrect: 'TEST: Excellent work! You got it right.',
+                          feedbackIncorrect: 'TEST: Not quite. Review the material again.'
+                        })
+                      });
+                      
+                      if (response.ok) {
+                        alert('✅ Test data added successfully! Close this modal and refresh the page (Ctrl+F5), then edit this question again to see the data.');
+                      } else {
+                        const error = await response.json();
+                        alert(`❌ Failed to add test data: ${error.error || 'Unknown error'}`);
+                      }
+                    } catch (err: any) {
+                      alert(`❌ Error: ${err.message}`);
+                    }
+                  }}
+                  className="w-full px-4 py-3 bg-yellow-600 text-white rounded-lg hover:bg-yellow-700 transition-colors font-semibold flex items-center justify-center space-x-2"
+                >
+                  <Sparkles className="h-5 w-5" />
+                  <span>Add Test Data to Database Now</span>
+                </button>
+                <p className="text-xs text-yellow-700 mt-2">
+                  This will add "TEST:" prefix to all optional fields so you can easily identify them.
+                </p>
+              </div>
+
+              {/* Manual Test Section */}
+              <div className="bg-blue-50 border-2 border-blue-300 rounded-lg p-5">
+                <h3 className="font-bold text-blue-900 mb-3 text-lg">🧪 Manual Test</h3>
+                <div className="space-y-3">
+                  <div>
+                    <label className="block text-sm font-medium text-blue-900 mb-1">Test Standard Focus:</label>
+                    <input
+                      type="text"
+                      placeholder="Type something here to test..."
+                      className="w-full px-3 py-2 border border-blue-300 rounded-lg"
+                      onChange={(e) => {
+                        console.log('✅ Input is working! You typed:', e.target.value);
+                        setFormData({ ...formData, standardFocus: e.target.value });
+                      }}
+                    />
+                    <p className="text-xs text-blue-700 mt-1">Type here and check browser console (F12) to see if input is working</p>
+                  </div>
+                  
+                  <button
+                    onClick={() => {
+                      console.log('=== CURRENT FORM DATA ===');
+                      console.log('standardFocus:', formData.standardFocus);
+                      console.log('contentFocus:', formData.contentFocus);
+                      console.log('feedbackCorrect:', formData.feedbackCorrect);
+                      console.log('feedbackIncorrect:', formData.feedbackIncorrect);
+                      console.log('========================');
+                      alert('Form data logged to console. Press F12 to view.');
+                    }}
+                    className="w-full px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors"
+                  >
+                    Check Current Form Values (Console)
+                  </button>
+                </div>
+              </div>
+
+              {/* Instructions */}
+              <div className="bg-green-50 border-2 border-green-300 rounded-lg p-5">
+                <h3 className="font-bold text-green-900 mb-3 text-lg">📋 Step-by-Step Fix</h3>
+                <ol className="list-decimal list-inside space-y-2 text-sm text-green-800">
+                  <li className="font-medium">Click "Add Test Data to Database Now" button above</li>
+                  <li className="font-medium">Close this modal</li>
+                  <li className="font-medium">Refresh the page (Ctrl+F5 or Cmd+R)</li>
+                  <li className="font-medium">Click Edit on this question again</li>
+                  <li className="font-medium">Scroll down to see the optional fields - they should now have "TEST:" data</li>
+                  <li className="font-medium">If you see the data, the fields are working! You can now edit them normally.</li>
+                </ol>
+              </div>
+
+              {/* Debug Info */}
+              <details className="border-2 border-gray-300 rounded-lg">
+                <summary className="cursor-pointer p-4 font-semibold text-gray-900 hover:bg-gray-50 flex items-center justify-between">
+                  <span>🔧 Advanced Debug Info</span>
+                  <span className="text-xs text-gray-500">Click to expand</span>
+                </summary>
+                <div className="p-4 border-t border-gray-200 bg-gray-50 space-y-3">
+                  <div className="text-sm">
+                    <strong>Question ID:</strong> {editingQuestion.id}<br/>
+                    <strong>Question Type:</strong> {editingQuestion.questionType}<br/>
+                    <strong>Created:</strong> {editingQuestion.createdAt}
+                  </div>
+                  
+                  <div className="space-y-2">
+                    <strong className="text-sm">Database Values:</strong>
+                    <div className="bg-white p-3 rounded border text-xs font-mono">
+                      standardFocus: {editingQuestion.standardFocus || 'null'}<br/>
+                      contentFocus: {editingQuestion.contentFocus || 'null'}<br/>
+                      feedbackCorrect: {editingQuestion.feedbackCorrect || 'null'}<br/>
+                      feedbackIncorrect: {editingQuestion.feedbackIncorrect || 'null'}
+                    </div>
+                  </div>
+                  
+                  <div className="space-y-2">
+                    <strong className="text-sm">Form State Values:</strong>
+                    <div className="bg-white p-3 rounded border text-xs font-mono">
+                      standardFocus: {formData.standardFocus || 'empty'}<br/>
+                      contentFocus: {formData.contentFocus || 'empty'}<br/>
+                      feedbackCorrect: {formData.feedbackCorrect || 'empty'}<br/>
+                      feedbackIncorrect: {formData.feedbackIncorrect || 'empty'}
+                    </div>
+                  </div>
+                </div>
+              </details>
+            </div>
+
+            <div className="sticky bottom-0 bg-gray-100 border-t-2 border-gray-300 px-6 py-4 flex justify-end">
+              <button
+                onClick={() => setShowDiagnosticModal(false)}
+                className="px-6 py-2 bg-gray-600 text-white rounded-lg hover:bg-gray-700 transition-colors font-semibold"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Mode Tabs */}
       {!editingQuestion && (
@@ -2922,26 +3158,6 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
           </div>
         )}
 
-        {/* Standard - Available for all question types */}
-        {questionType && (
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-2">
-              Standard (Optional)
-            </label>
-            <input
-              type="text"
-              value={formData.standard}
-              onChange={(e) => setFormData({ ...formData, standard: e.target.value })}
-              placeholder="Enter standard identifier (e.g., NGSS, CGSA, or any keyword)"
-              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent disabled:opacity-50 disabled:cursor-not-allowed"
-              disabled={!questionType}
-            />
-            <p className="mt-2 text-sm text-gray-500">
-              Enter the standard identifier or keyword. Examples: NGSS for Science, CGSA for English and Maths. Optional field.
-            </p>
-          </div>
-        )}
-
         {/* Standard Focus (Sub-parameter) - Available for all question types */}
         {questionType && (
           <div>
@@ -2950,11 +3166,17 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
             </label>
             <input
               type="text"
-              value={formData.standardFocus}
-              onChange={(e) => setFormData({ ...formData, standardFocus: e.target.value })}
+              value={formData.standardFocus || ''}
+              onChange={(e) => {
+                console.log('✏️ Standard Focus changed:', e.target.value);
+                console.log('Current formData.standardFocus:', formData.standardFocus);
+                setFormData({ ...formData, standardFocus: e.target.value });
+              }}
+              onBlur={() => {
+                console.log('✅ Standard Focus onBlur - Final value:', formData.standardFocus);
+              }}
               placeholder="e.g., evidence, inference, modeling, procedural fluency"
-              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent disabled:opacity-50 disabled:cursor-not-allowed"
-              disabled={!questionType}
+              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
             />
             <p className="mt-2 text-sm text-gray-500">
               Sub-parameter/focus area within the standard. Examples: "evidence" for CCSS ELA Reading, "modeling" for CCSS Math, "data reasoning" for NGSS. Helps with categorization and reporting. Optional field.
@@ -2969,12 +3191,17 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
               Content Focus (Optional)
             </label>
             <textarea
-              value={formData.contentFocus}
-              onChange={(e) => setFormData({ ...formData, contentFocus: e.target.value })}
+              value={formData.contentFocus || ''}
+              onChange={(e) => {
+                console.log('✏️ Content Focus changed:', e.target.value);
+                setFormData({ ...formData, contentFocus: e.target.value });
+              }}
+              onBlur={() => {
+                console.log('✅ Content Focus onBlur - Final value:', formData.contentFocus);
+              }}
               placeholder="Enter content focus description - parameters for DOK level used in AI grading"
               rows={3}
-              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent disabled:opacity-50 disabled:cursor-not-allowed"
-              disabled={!questionType}
+              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
             />
             <p className="mt-2 text-sm text-gray-500">
               Enter the content focus description. This field works with DOK level to provide parameters for AI grading. Optional field.
@@ -2990,12 +3217,17 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
                 Feedback for Correct Answer (Optional)
               </label>
               <textarea
-                value={formData.feedbackCorrect}
-                onChange={(e) => setFormData({ ...formData, feedbackCorrect: e.target.value })}
+                value={formData.feedbackCorrect || ''}
+                onChange={(e) => {
+                  console.log('✏️ Feedback Correct changed:', e.target.value);
+                  setFormData({ ...formData, feedbackCorrect: e.target.value });
+                }}
+                onBlur={() => {
+                  console.log('✅ Feedback Correct onBlur - Final value:', formData.feedbackCorrect);
+                }}
                 placeholder="Encouraging feedback shown when student answers correctly..."
                 rows={2}
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent disabled:opacity-50 disabled:cursor-not-allowed"
-                disabled={!questionType}
+                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
               />
               <p className="mt-2 text-sm text-gray-500">
                 Optional feedback message displayed when the student answers correctly. Helps reinforce learning.
@@ -3007,12 +3239,17 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
                 Feedback for Incorrect Answer (Optional)
               </label>
               <textarea
-                value={formData.feedbackIncorrect}
-                onChange={(e) => setFormData({ ...formData, feedbackIncorrect: e.target.value })}
+                value={formData.feedbackIncorrect || ''}
+                onChange={(e) => {
+                  console.log('✏️ Feedback Incorrect changed:', e.target.value);
+                  setFormData({ ...formData, feedbackIncorrect: e.target.value });
+                }}
+                onBlur={() => {
+                  console.log('✅ Feedback Incorrect onBlur - Final value:', formData.feedbackIncorrect);
+                }}
                 placeholder="Constructive feedback explaining common misconceptions..."
                 rows={2}
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent disabled:opacity-50 disabled:cursor-not-allowed"
-                disabled={!questionType}
+                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
               />
               <p className="mt-2 text-sm text-gray-500">
                 Optional feedback message displayed when the student answers incorrectly. Use this to explain common misconceptions or guide students toward the correct understanding.
@@ -3147,6 +3384,45 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
                 </p>
               </div>
             </div>
+
+        {/* Debug Panel - Shows current state of optional fields */}
+        {questionType && (formData.standardFocus || formData.contentFocus || formData.feedbackCorrect || formData.feedbackIncorrect) && (
+          <div className="mt-6 p-4 bg-green-50 border border-green-200 rounded-lg">
+            <div className="flex items-center space-x-2 mb-3">
+              <CheckCircle className="h-5 w-5 text-green-600" />
+              <h3 className="text-sm font-semibold text-green-900">Optional Fields Status (Live Preview)</h3>
+            </div>
+            <div className="space-y-2 text-sm">
+              {formData.standardFocus && (
+                <div className="flex items-start space-x-2">
+                  <span className="font-medium text-green-700 min-w-[140px]">Standard Focus:</span>
+                  <span className="text-green-900">{formData.standardFocus}</span>
+                </div>
+              )}
+              {formData.contentFocus && (
+                <div className="flex items-start space-x-2">
+                  <span className="font-medium text-green-700 min-w-[140px]">Content Focus:</span>
+                  <span className="text-green-900">{formData.contentFocus}</span>
+                </div>
+              )}
+              {formData.feedbackCorrect && (
+                <div className="flex items-start space-x-2">
+                  <span className="font-medium text-green-700 min-w-[140px]">Feedback Correct:</span>
+                  <span className="text-green-900">{formData.feedbackCorrect}</span>
+                </div>
+              )}
+              {formData.feedbackIncorrect && (
+                <div className="flex items-start space-x-2">
+                  <span className="font-medium text-green-700 min-w-[140px]">Feedback Incorrect:</span>
+                  <span className="text-green-900">{formData.feedbackIncorrect}</span>
+                </div>
+              )}
+            </div>
+            <p className="mt-3 text-xs text-green-700">
+              ✓ These fields are being tracked in the form state and will be saved when you click "Save Question"
+            </p>
+          </div>
+        )}
 
         <div className="flex justify-end space-x-3 pt-4">
           <button

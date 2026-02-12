@@ -184,6 +184,7 @@ const RichTextEditor: React.FC<RichTextEditorProps> = ({
         formats={formats}
         placeholder={placeholder}
         style={{ height: `calc(${height} - 42px)`, marginBottom: '42px' }}
+        preserveWhitespace
       />
       <style>{`
         .rich-text-editor .ql-container {

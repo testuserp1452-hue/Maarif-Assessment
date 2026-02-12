@@ -1488,6 +1488,15 @@ export const createQuestion = async (req, res) => {
   try {
     let { subjectId, gradeId, questionText, options, correctOptionIndex, difficultyLevel, dokLevel, standard, standardFocus, contentFocus, feedbackCorrect, feedbackIncorrect, competencies, questionType, correctAnswer, questionMetadata, expectedTimeSec, maxTimeSec, timeSource, status } = req.body;
 
+    // Debug log for optional fields
+    console.log('=== CREATE QUESTION - Optional Fields Received ===');
+    console.log('standardFocus:', standardFocus, '(type:', typeof standardFocus, ')');
+    console.log('contentFocus:', contentFocus, '(type:', typeof contentFocus, ')');
+    console.log('feedbackCorrect:', feedbackCorrect, '(type:', typeof feedbackCorrect, ')');
+    console.log('feedbackIncorrect:', feedbackIncorrect, '(type:', typeof feedbackIncorrect, ')');
+    console.log('Full req.body keys:', Object.keys(req.body));
+    console.log('==================================================');
+
     // Convert image placeholders to img tags in question text
     questionText = convertImagePlaceholders(questionText, req);
 
@@ -1799,10 +1808,24 @@ export const createQuestion = async (req, res) => {
     // Validate status - default to 'Draft' for AI-generated, 'Operational' for manual creation
     const validStatuses = ['Draft', 'Operational', 'Rejected', 'Retired'];
     const questionStatus = status && validStatuses.includes(status) ? status : (timeSourceVal === 'AI' ? 'Draft' : 'Operational');
+    
+    // Debug log before INSERT
+    console.log('=== BEFORE INSERT - Values to Database ===');
+    console.log('standard:', standard || null);
+    console.log('standardFocus:', standardFocus || null);
+    console.log('contentFocus:', contentFocus || null);
+    console.log('feedbackCorrect:', feedbackCorrect || null);
+    console.log('feedbackIncorrect:', feedbackIncorrect || null);
+    console.log('==========================================');
+    
     const result = await executeQuery(
       'INSERT INTO questions (subject_id, grade_id, question_text, question_type, options, correct_option_index, correct_answer, question_metadata, difficulty_level, dok_level, standard, standard_focus, content_focus, feedback_correct, feedback_incorrect, created_by, expected_time_sec, max_time_sec, time_source, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
       [subjectId, gradeId, questionText, qType, JSON.stringify(optionsArray), finalCorrectOptionIndex, finalCorrectAnswer, finalQuestionMetadata, difficultyLevel, finalDokLevel, standard || null, standardFocus || null, contentFocus || null, feedbackCorrect || null, feedbackIncorrect || null, req.user.id, expectedTime, maxTime, timeSourceVal, questionStatus]
     );
+    
+    console.log('=== INSERT COMPLETED ===');
+    console.log('New question ID:', result.insertId);
+    console.log('========================');
     
     // Verify the inserted data
     if (qType === 'MultipleSelect') {
@@ -2254,6 +2277,15 @@ export const updateQuestion = async (req, res) => {
     const { id } = req.params;
     let { subjectId, gradeId, questionText, options, correctOptionIndex, difficultyLevel, dokLevel, standard, standardFocus, contentFocus, feedbackCorrect, feedbackIncorrect, competencies, questionType, correctAnswer, questionMetadata, expectedTimeSec, maxTimeSec, timeSource, status } = req.body;
 
+    // Debug log for optional fields
+    console.log('=== BACKEND RECEIVED - Optional Fields ===');
+    console.log('Question ID:', id);
+    console.log('standardFocus:', standardFocus);
+    console.log('contentFocus:', contentFocus);
+    console.log('feedbackCorrect:', feedbackCorrect);
+    console.log('feedbackIncorrect:', feedbackIncorrect);
+    console.log('==========================================');
+
     // Convert image placeholders to img tags in question text
     questionText = convertImagePlaceholders(questionText, req);
 
@@ -2558,10 +2590,24 @@ export const updateQuestion = async (req, res) => {
     const maxTime = maxTimeSec !== undefined && maxTimeSec !== null && Number(maxTimeSec) >= 1 ? Number(maxTimeSec) : null;
     const timeSourceVal = timeSource !== undefined ? (timeSource && ['author', 'AI', 'empirical'].includes(String(timeSource)) ? String(timeSource) : null) : null;
 
+    // Debug log before SQL UPDATE
+    console.log('=== BEFORE SQL UPDATE ===');
+    console.log('Values being sent to database:');
+    console.log('standard:', standard || null);
+    console.log('standardFocus:', standardFocus || null);
+    console.log('contentFocus:', contentFocus || null);
+    console.log('feedbackCorrect:', feedbackCorrect || null);
+    console.log('feedbackIncorrect:', feedbackIncorrect || null);
+    console.log('=========================');
+
     await executeQuery(
       'UPDATE questions SET subject_id = ?, grade_id = ?, question_text = ?, question_type = ?, options = ?, correct_option_index = ?, correct_answer = ?, question_metadata = ?, difficulty_level = ?, dok_level = ?, standard = ?, standard_focus = ?, content_focus = ?, feedback_correct = ?, feedback_incorrect = ?, updated_at = CURRENT_TIMESTAMP, expected_time_sec = COALESCE(?, expected_time_sec), max_time_sec = ?, time_source = ?, status = COALESCE(?, status) WHERE id = ?',
       [subjectId, gradeId, questionText, qType, JSON.stringify(optionsArray), finalCorrectOptionIndex, finalCorrectAnswer, finalQuestionMetadata, difficultyLevel, finalDokLevel, standard || null, standardFocus || null, contentFocus || null, feedbackCorrect || null, feedbackIncorrect || null, expectedTime, maxTime, timeSourceVal, status || null, id]
     );
+
+    console.log('=== SQL UPDATE COMPLETED ===');
+    console.log('Question', id, 'updated successfully');
+    console.log('============================');
 
     // Update competency relationships
     // First, remove existing relationships
