@@ -28,11 +28,15 @@ import {
   getSchoolComparison,
   getDistributionData,
   getGradeWisePerformance,
+  getAssessmentCompletionByGrade,
+  getCompletionRateBySchoolType,
   getMonthlyTrends,
+  getStudentDistributionByGrade,
   getStudentAssessmentResponses,
   generateQuestions,
   overrideAIGrade,
-  getAllSubmissions
+  getAllSubmissions,
+  getSubjectWiseAssignmentReport
 } from '../controllers/adminController.js';
 import { authenticateToken, adminOnly } from '../middleware/auth.js';
 import { validateId, validateSubjectId, validateQuestion, validateBulkQuestions, validateStudent } from '../middleware/validation.js';
@@ -50,7 +54,11 @@ router.get('/top-performing-schools', getTopPerformingSchools);
 router.get('/school-comparison', getSchoolComparison);
 router.get('/distribution-data', getDistributionData);
 router.get('/grade-wise-performance', getGradeWisePerformance);
+router.get('/assessment-completion-by-grade', getAssessmentCompletionByGrade);
+router.get('/completion-rate-by-school-type', getCompletionRateBySchoolType);
 router.get('/monthly-trends', getMonthlyTrends);
+router.get('/student-distribution-by-grade', getStudentDistributionByGrade);
+router.get('/subject-wise-assignment-report', getSubjectWiseAssignmentReport);
 
 // Students
 router.get('/students', getStudents);

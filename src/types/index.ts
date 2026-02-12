@@ -369,6 +369,10 @@ export interface AdminStats {
     name: string;
     question_count: number;
   }>;
+  subjectAssessmentCounts?: Array<{
+    name: string;
+    assessment_count: number;
+  }>;
   gradePerformance?: Array<{
     id: number;
     display_name: string;
