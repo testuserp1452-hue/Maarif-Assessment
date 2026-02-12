@@ -25,6 +25,11 @@ import SaudiArabiaMap from '../components/SaudiArabiaMap';
 import TopPerformingSchools from '../components/TopPerformingSchools';
 import SchoolComparison from '../components/SchoolComparison';
 import StudentDistributionByGrade from '../components/StudentDistributionByGrade';
+import GradeWisePerformanceChart from '../components/GradeWisePerformanceChart';
+import AssessmentCompletionByGrade from '../components/AssessmentCompletionByGrade';
+import CompletionRateBySchoolType from '../components/CompletionRateBySchoolType';
+import SubjectWiseQuestionCount from '../components/SubjectWiseQuestionCount';
+import SubjectWiseAssessmentCount from '../components/SubjectWiseAssessmentCount';
 import DistributionCharts from '../components/DistributionCharts';
 import GradeWisePerformance from '../components/GradeWisePerformance';
 import MonthlyTrends from '../components/MonthlyTrends';
@@ -795,9 +800,14 @@ const AdminDashboard: React.FC = () => {
                     {/* Student Distribution by Grade Section */}
                     <StudentDistributionByGrade />
 
-                    {/* Monthly Trends Section */}
-                    <div className="relative bg-white rounded-xl shadow-lg border border-gray-200 p-6">
-                      <MonthlyTrends />
+                    {/* Subject-wise Charts Section */}
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                      {stats?.subjectDistribution && stats.subjectDistribution.length > 0 && (
+                        <SubjectWiseQuestionCount data={stats.subjectDistribution} />
+                      )}
+                      {stats?.subjectAssessmentCounts && stats.subjectAssessmentCounts.length > 0 && (
+                        <SubjectWiseAssessmentCount data={stats.subjectAssessmentCounts} />
+                      )}
                     </div>
 
                   </div>

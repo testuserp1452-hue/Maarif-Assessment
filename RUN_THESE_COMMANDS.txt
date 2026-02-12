@@ -1,0 +1,50 @@
+====================================
+EXACT COMMANDS TO FIX THE ERROR
+====================================
+
+STEP 1: Stop the backend server
+-----------------------------------
+In your terminal where backend is running:
+Press: Ctrl + C
+(Wait for it to stop completely)
+
+
+STEP 2: Restart the backend server
+-----------------------------------
+cd backend
+npm start
+
+(Wait until you see "Server running on port 5000")
+
+
+STEP 3: Test the endpoint
+-----------------------------------
+Open your browser and go to:
+http://localhost:5000/api/admin/subject-wise-assignment-report
+
+You should see JSON data (not HTML)
+
+
+STEP 4: Clear browser cache
+-----------------------------------
+In your browser:
+Press: Ctrl + Shift + R
+(This does a hard refresh)
+
+
+STEP 5: Check the dashboard
+-----------------------------------
+1. Go to your admin dashboard
+2. Scroll down
+3. You should see the "Subject-wise Assignment Report"
+4. No errors in console (F12)
+
+
+====================================
+THAT'S IT!
+====================================
+
+The error happens because the backend server
+needs to be restarted to load the new route.
+
+After restarting, the report will work!

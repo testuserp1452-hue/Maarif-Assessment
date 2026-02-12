@@ -825,7 +825,7 @@ export const getAdminStats = async (req, res) => {
       ORDER BY difficulty_range
     `);
 
-    // Get subject distribution
+    // Get subject distribution (questions)
     const subjectDistribution = await executeQuery(`
       SELECT 
         s.id,
@@ -833,6 +833,18 @@ export const getAdminStats = async (req, res) => {
         COUNT(q.id) as question_count
       FROM subjects s
       LEFT JOIN questions q ON s.id = q.subject_id
+      GROUP BY s.id, s.name
+      ORDER BY s.name
+    `);
+
+    // Get subject-wise assessment counts (total assessments per subject)
+    const subjectAssessmentCounts = await executeQuery(`
+      SELECT 
+        s.id,
+        s.name,
+        COUNT(a.id) as assessment_count
+      FROM subjects s
+      LEFT JOIN assessments a ON s.id = a.subject_id
       GROUP BY s.id, s.name
       ORDER BY s.name
     `);
@@ -883,6 +895,7 @@ export const getAdminStats = async (req, res) => {
       totalSchools,
       difficultyDistribution,
       subjectDistribution,
+      subjectAssessmentCounts,
       gradePerformance: gradePerformanceWithPercentage,
       trends: {
         questions: {
@@ -1227,10 +1240,10 @@ export const getGradeWisePerformance = async (req, res) => {
         : 0;
 
       return {
-        gradeId: grade.grade_id,
+        grade: grade.grade_level || grade.grade_id, // Use grade_level as grade number
         gradeName: grade.grade_name,
         gradeLevel: grade.grade_level,
-        totalStudents: grade.total_students,
+        studentCount: grade.total_students,
         totalAssessments: grade.total_assessments,
         averageScore: Math.round(grade.average_score * 10) / 10,
         highestScore: grade.highest_score,
@@ -1242,25 +1255,26 @@ export const getGradeWisePerformance = async (req, res) => {
       };
     });
 
-    // Filter out grades with no data
+    // Filter out grades with no data for statistics calculation
     const gradesWithData = formattedData.filter(g => g.totalAssessments > 0);
 
-    // Find highest and lowest performing grades
+    // Find highest and lowest performing grades (only from grades with data)
     const sortedByPerformance = [...gradesWithData].sort((a, b) => b.averageScore - a.averageScore);
-    const highestPerforming = sortedByPerformance[0] || null;
-    const lowestPerforming = sortedByPerformance[sortedByPerformance.length - 1] || null;
+    const highestPerformingGrade = sortedByPerformance[0] || null;
+    const lowestPerformingGrade = sortedByPerformance[sortedByPerformance.length - 1] || null;
 
     // Calculate overall statistics
-    const totalStudents = formattedData.reduce((sum, g) => sum + g.totalStudents, 0);
+    const totalStudents = formattedData.reduce((sum, g) => sum + g.studentCount, 0);
     const totalAssessments = formattedData.reduce((sum, g) => sum + g.totalAssessments, 0);
     const overallAverage = gradesWithData.length > 0
       ? Math.round((gradesWithData.reduce((sum, g) => sum + g.averageScore, 0) / gradesWithData.length) * 10) / 10
       : 0;
 
     res.json({
-      grades: formattedData,
-      highestPerforming,
-      lowestPerforming,
+      grades: formattedData, // Return ALL grades, including those without data
+      highestPerformingGrade,
+      lowestPerformingGrade,
+      overallAverage,
       summary: {
         totalGrades: formattedData.length,
         gradesWithData: gradesWithData.length,
@@ -1274,6 +1288,140 @@ export const getGradeWisePerformance = async (req, res) => {
     res.status(500).json({
       error: 'Failed to fetch grade-wise performance',
       code: 'FETCH_GRADE_PERFORMANCE_ERROR'
+    });
+  }
+};
+
+// Get assessment completion by grade
+export const getAssessmentCompletionByGrade = async (req, res) => {
+  try {
+    const schoolId = req.query.schoolId ? parseInt(req.query.schoolId, 10) : null;
+    
+    // Build the WHERE clause based on schoolId
+    const schoolFilter = schoolId ? 'AND u.school_id = ?' : '';
+    const params = schoolId ? [schoolId] : [];
+
+    // Get assessment completion data by grade
+    // Using assessments table to track completion
+    const gradeData = await executeQuery(`
+      SELECT 
+        g.id as grade_id,
+        g.display_name as grade_name,
+        g.grade_level,
+        COUNT(DISTINCT u.id) as student_count,
+        COUNT(DISTINCT a.id) as total_assigned,
+        COUNT(DISTINCT CASE WHEN a.rit_score IS NOT NULL THEN a.id END) as total_completed,
+        COUNT(DISTINCT CASE WHEN a.id IS NOT NULL THEN a.student_id END) as total_attended,
+        COUNT(DISTINCT CASE WHEN a.id IS NULL THEN u.id END) as total_not_attended
+      FROM grades g
+      LEFT JOIN users u ON g.id = u.grade_id AND u.role = 'student' ${schoolFilter}
+      LEFT JOIN assessments a ON u.id = a.student_id
+      GROUP BY g.id, g.display_name, g.grade_level
+      ORDER BY COALESCE(g.grade_level, 999), g.display_name
+    `, params);
+
+    // Format the data
+    const formattedData = gradeData.map((grade) => {
+      const completionRate = grade.total_assigned > 0
+        ? Math.round((grade.total_completed / grade.total_assigned) * 100)
+        : 0;
+
+      return {
+        grade: grade.grade_level || grade.grade_id,
+        gradeName: grade.grade_name,
+        totalAssigned: grade.total_assigned,
+        totalCompleted: grade.total_completed,
+        totalAttended: grade.total_attended,
+        totalNotAttended: grade.total_not_attended,
+        studentCount: grade.student_count,
+        completionRate
+      };
+    });
+
+    // Calculate summary statistics
+    const summary = {
+      totalAssigned: formattedData.reduce((sum, g) => sum + g.totalAssigned, 0),
+      totalCompleted: formattedData.reduce((sum, g) => sum + g.totalCompleted, 0),
+      totalAttended: formattedData.reduce((sum, g) => sum + g.totalAttended, 0),
+      totalNotAttended: formattedData.reduce((sum, g) => sum + g.totalNotAttended, 0),
+      overallCompletionRate: 0
+    };
+
+    summary.overallCompletionRate = summary.totalAssigned > 0
+      ? Math.round((summary.totalCompleted / summary.totalAssigned) * 100)
+      : 0;
+
+    res.json({
+      grades: formattedData,
+      summary
+    });
+  } catch (error) {
+    console.error('Error fetching assessment completion by grade:', error);
+    res.status(500).json({
+      error: 'Failed to fetch assessment completion data',
+      code: 'FETCH_ASSESSMENT_COMPLETION_ERROR',
+      details: error.message
+    });
+  }
+};
+
+// Get completion rate by school type
+export const getCompletionRateBySchoolType = async (req, res) => {
+  try {
+    // Get completion rate for each school grouped by school type
+    const schoolData = await executeQuery(`
+      SELECT 
+        s.id as school_id,
+        s.name as school_name,
+        s.school_type,
+        COUNT(DISTINCT a.id) as total_assigned,
+        COUNT(DISTINCT CASE WHEN a.rit_score IS NOT NULL THEN a.id END) as total_completed
+      FROM schools s
+      LEFT JOIN users u ON s.id = u.school_id AND u.role = 'student'
+      LEFT JOIN assessments a ON u.id = a.student_id
+      GROUP BY s.id, s.name, s.school_type
+      ORDER BY s.school_type, s.name
+    `);
+
+    // Format and group by school type
+    const international = [];
+    const national = [];
+    const nationalAndInternational = [];
+
+    schoolData.forEach((school) => {
+      const completionRate = school.total_assigned > 0
+        ? Math.round((school.total_completed / school.total_assigned) * 100)
+        : 0;
+
+      const schoolInfo = {
+        schoolId: school.school_id,
+        schoolName: school.school_name,
+        schoolType: school.school_type,
+        completionRate,
+        totalAssigned: school.total_assigned,
+        totalCompleted: school.total_completed
+      };
+
+      if (school.school_type === 'International') {
+        international.push(schoolInfo);
+      } else if (school.school_type === 'National') {
+        national.push(schoolInfo);
+      } else if (school.school_type === 'National & International') {
+        nationalAndInternational.push(schoolInfo);
+      }
+    });
+
+    res.json({
+      international,
+      national,
+      nationalAndInternational
+    });
+  } catch (error) {
+    console.error('Error fetching completion rate by school type:', error);
+    res.status(500).json({
+      error: 'Failed to fetch completion rate data',
+      code: 'FETCH_COMPLETION_RATE_ERROR',
+      details: error.message
     });
   }
 };
@@ -5604,6 +5752,162 @@ export const generateQuestions = async (req, res) => {
     res.status(500).json({
       error: 'Failed to generate questions',
       code: 'GENERATE_QUESTIONS_ERROR',
+      details: error.message
+    });
+  }
+};
+
+
+// Get student distribution by grade
+export const getStudentDistributionByGrade = async (req, res) => {
+  try {
+    const schoolId = req.query.schoolId ? parseInt(req.query.schoolId, 10) : null;
+    
+    // Build the WHERE clause based on schoolId
+    const schoolFilter = schoolId ? 'AND u.school_id = ?' : '';
+    const params = schoolId ? [schoolId] : [];
+
+    // Get student count by grade
+    // Using grade_id from users table directly
+    const gradeDistribution = await executeQuery(`
+      SELECT 
+        u.grade_id,
+        COUNT(u.id) as student_count
+      FROM users u
+      WHERE u.role = 'student'
+      ${schoolFilter}
+      GROUP BY u.grade_id
+      ORDER BY u.grade_id ASC
+    `, params);
+
+    // Format the data for grades 1-12
+    const formattedData = [];
+    for (let i = 1; i <= 12; i++) {
+      const gradeData = gradeDistribution.find(g => g.grade_id === i);
+      formattedData.push({
+        grade: i,
+        gradeName: `Grade ${i}`,
+        studentCount: gradeData ? gradeData.student_count : 0
+      });
+    }
+
+    res.json({
+      grades: formattedData,
+      totalStudents: formattedData.reduce((sum, g) => sum + g.studentCount, 0),
+      schoolId: schoolId || 'all'
+    });
+  } catch (error) {
+    console.error('Error fetching student distribution by grade:', error);
+    res.status(500).json({
+      error: 'Failed to fetch student distribution data',
+      code: 'FETCH_GRADE_DISTRIBUTION_ERROR',
+      details: error.message
+    });
+  }
+};
+
+
+// Get subject-wise assessment report (student assessments by schools and grades)
+export const getSubjectWiseAssignmentReport = async (req, res) => {
+  try {
+    const { subjectId, gradeId, schoolId } = req.query;
+
+    // Build dynamic WHERE clause
+    let whereConditions = ['a.rit_score IS NOT NULL']; // Only completed assessments
+    let params = [];
+
+    if (subjectId) {
+      whereConditions.push('a.subject_id = ?');
+      params.push(parseInt(subjectId));
+    }
+
+    if (gradeId) {
+      whereConditions.push('a.grade_id = ?');
+      params.push(parseInt(gradeId));
+    }
+
+    if (schoolId) {
+      whereConditions.push('u.school_id = ?');
+      params.push(parseInt(schoolId));
+    }
+
+    const whereClause = whereConditions.length > 0 ? `WHERE ${whereConditions.join(' AND ')}` : '';
+
+    // Get assessments with their details
+    const query = `
+      SELECT 
+        a.id as assessment_id,
+        a.assessment_period,
+        a.year,
+        a.assessment_mode,
+        s.id as subject_id,
+        s.name as subject_name,
+        g.id as grade_id,
+        g.display_name as grade_name,
+        g.grade_level,
+        a.total_questions,
+        a.correct_answers,
+        a.time_limit_minutes,
+        a.duration_minutes,
+        a.rit_score,
+        a.date_taken,
+        u.id as student_id,
+        u.username,
+        u.first_name,
+        u.last_name,
+        sch.id as school_id,
+        sch.name as school_name,
+        sch.school_type,
+        ROUND((a.correct_answers / a.total_questions) * 100, 2) as accuracy_percentage
+      FROM assessments a
+      JOIN subjects s ON a.subject_id = s.id
+      JOIN grades g ON a.grade_id = g.id
+      JOIN users u ON a.student_id = u.id
+      LEFT JOIN schools sch ON u.school_id = sch.id
+      ${whereClause}
+      ORDER BY s.name, g.grade_level, a.date_taken DESC
+    `;
+
+    const assessments = await executeQuery(query, params);
+
+    // Group by subject
+    const groupedBySubject = assessments.reduce((acc, assessment) => {
+      if (!acc[assessment.subject_name]) {
+        acc[assessment.subject_name] = {
+          subjectId: assessment.subject_id,
+          subjectName: assessment.subject_name,
+          assessments: []
+        };
+      }
+      acc[assessment.subject_name].assessments.push(assessment);
+      return acc;
+    }, {});
+
+    // Calculate summary statistics
+    const totalAssessments = assessments.length;
+    const totalStudents = new Set(assessments.map(a => a.student_id)).size;
+    const averageAccuracy = assessments.length > 0
+      ? assessments.reduce((sum, a) => sum + parseFloat(a.accuracy_percentage), 0) / assessments.length
+      : 0;
+
+    res.json({
+      success: true,
+      data: Object.values(groupedBySubject),
+      totalAssessments,
+      totalStudents,
+      averageAccuracy: Math.round(averageAccuracy * 100) / 100,
+      filters: {
+        subjectId: subjectId || null,
+        gradeId: gradeId || null,
+        schoolId: schoolId || null
+      }
+    });
+
+  } catch (error) {
+    console.error('Error fetching subject-wise assessment report:', error);
+    res.status(500).json({
+      error: 'Failed to fetch assessment report',
+      code: 'FETCH_ASSESSMENT_REPORT_ERROR',
       details: error.message
     });
   }

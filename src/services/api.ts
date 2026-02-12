@@ -184,6 +184,12 @@ export const adminAPI = {
     return response.data;
   },
 
+  getStudentDistributionByGrade: async (schoolId?: number) => {
+    const params = schoolId ? { schoolId } : {};
+    const response = await api.get('/admin/student-distribution-by-grade', { params });
+    return response.data;
+  },
+
   getDistributionData: async () => {
     const response = await api.get('/admin/distribution-data');
     return response.data;
@@ -194,6 +200,19 @@ export const adminAPI = {
       ? `/admin/grade-wise-performance?schoolId=${schoolId}`
       : '/admin/grade-wise-performance';
     const response = await api.get(url);
+    return response.data;
+  },
+
+  getAssessmentCompletionByGrade: async (schoolId?: number) => {
+    const url = schoolId 
+      ? `/admin/assessment-completion-by-grade?schoolId=${schoolId}`
+      : '/admin/assessment-completion-by-grade';
+    const response = await api.get(url);
+    return response.data;
+  },
+
+  getCompletionRateBySchoolType: async () => {
+    const response = await api.get('/admin/completion-rate-by-school-type');
     return response.data;
   },
 
@@ -341,6 +360,19 @@ export const adminAPI = {
         'Content-Type': 'multipart/form-data'
       }
     });
+    return response.data;
+  },
+
+  getSubjectWiseAssignmentReport: async (filters?: {
+    subjectId?: number;
+    gradeId?: number;
+    schoolId?: number;
+  }) => {
+    const params = new URLSearchParams();
+    if (filters?.subjectId) params.append('subjectId', filters.subjectId.toString());
+    if (filters?.gradeId) params.append('gradeId', filters.gradeId.toString());
+    if (filters?.schoolId) params.append('schoolId', filters.schoolId.toString());
+    const response = await api.get(`/admin/subject-wise-assignment-report?${params}`);
     return response.data;
   }
 };

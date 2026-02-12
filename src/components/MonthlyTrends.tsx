@@ -70,125 +70,227 @@ const MonthlyTrends: React.FC = () => {
     }
   };
 
-  const renderLineChart = (
-    dataPoints: number[],
-    labels: string[],
-    color: string,
-    title: string,
-    unit: string = ''
-  ) => {
-    if (dataPoints.length === 0) return null;
+  const renderCombinedLineChart = () => {
+    if (!data || data.monthlyData.length === 0) return null;
 
-    const maxValue = Math.max(...dataPoints);
-    const minValue = Math.min(...dataPoints);
-    const range = maxValue - minValue || 1;
+    const labels = data.monthlyData.map(m => m.monthLabel);
     
-    const width = 800;
-    const height = 200;
-    const padding = 40;
-    const chartWidth = width - padding * 2;
-    const chartHeight = height - padding * 2;
+    // Normalize data to 0-100 scale for better visualization
+    const assessmentData = data.monthlyData.map(m => m.assessmentCount);
+    const scoreData = data.monthlyData.map(m => m.averageScore);
+    const participationData = data.monthlyData.map(m => m.participationRate);
 
-    // Calculate points for the line
-    const points = dataPoints.map((value, index) => {
-      const x = padding + (index / (dataPoints.length - 1 || 1)) * chartWidth;
-      const y = padding + chartHeight - ((value - minValue) / range) * chartHeight;
-      return { x, y, value };
-    });
-
-    // Create path for the line
-    const linePath = points.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ');
+    const maxAssessment = Math.max(...assessmentData, 1);
+    const maxScore = Math.max(...scoreData, 1);
     
-    // Create path for the area under the line
-    const areaPath = `${linePath} L ${points[points.length - 1].x} ${height - padding} L ${padding} ${height - padding} Z`;
+    // Normalize to percentage scale
+    const normalizedAssessments = assessmentData.map(v => (v / maxAssessment) * 100);
+    const normalizedScores = scoreData.map(v => (v / maxScore) * 100);
+    const normalizedParticipation = participationData; // Already in percentage
+
+    const width = 1000;
+    const height = 300;
+    const padding = { top: 40, right: 120, bottom: 60, left: 60 };
+    const chartWidth = width - padding.left - padding.right;
+    const chartHeight = height - padding.top - padding.bottom;
+
+    // Calculate points for each line
+    const createPoints = (dataPoints: number[]) => {
+      return dataPoints.map((value, index) => {
+        const x = padding.left + (index / (dataPoints.length - 1 || 1)) * chartWidth;
+        const y = padding.top + chartHeight - (value / 100) * chartHeight;
+        return { x, y, value };
+      });
+    };
+
+    const assessmentPoints = createPoints(normalizedAssessments);
+    const scorePoints = createPoints(normalizedScores);
+    const participationPoints = createPoints(normalizedParticipation);
+
+    // Create paths
+    const createPath = (points: { x: number; y: number }[]) => {
+      return points.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ');
+    };
+
+    const assessmentPath = createPath(assessmentPoints);
+    const scorePath = createPath(scorePoints);
+    const participationPath = createPath(participationPoints);
 
     return (
-      <div className="space-y-2">
-        <h4 className="text-sm font-semibold text-gray-700">{title}</h4>
+      <div className="space-y-4">
         <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-auto">
           {/* Grid lines */}
-          {[0, 0.25, 0.5, 0.75, 1].map((ratio, i) => {
-            const y = padding + chartHeight * (1 - ratio);
-            const value = minValue + range * ratio;
+          {[0, 25, 50, 75, 100].map((value, i) => {
+            const y = padding.top + chartHeight * (1 - value / 100);
             return (
               <g key={i}>
                 <line
-                  x1={padding}
+                  x1={padding.left}
                   y1={y}
-                  x2={width - padding}
+                  x2={width - padding.right}
                   y2={y}
                   stroke="#e5e7eb"
                   strokeWidth="1"
+                  strokeDasharray="4 4"
                 />
                 <text
-                  x={padding - 10}
+                  x={padding.left - 10}
                   y={y + 4}
                   textAnchor="end"
-                  fontSize="10"
+                  fontSize="11"
                   fill="#6b7280"
+                  fontWeight="500"
                 >
-                  {Math.round(value)}{unit}
+                  {value}
                 </text>
               </g>
             );
           })}
 
-          {/* Area under the line */}
+          {/* Assessment Count Line */}
           <path
-            d={areaPath}
-            fill={color}
-            fillOpacity="0.1"
-          />
-
-          {/* Line */}
-          <path
-            d={linePath}
+            d={assessmentPath}
             fill="none"
-            stroke={color}
+            stroke="#3b82f6"
             strokeWidth="3"
             strokeLinecap="round"
             strokeLinejoin="round"
           />
 
-          {/* Data points */}
-          {points.map((point, index) => (
-            <g key={index}>
+          {/* Average Score Line */}
+          <path
+            d={scorePath}
+            fill="none"
+            stroke="#10b981"
+            strokeWidth="3"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+
+          {/* Participation Rate Line */}
+          <path
+            d={participationPath}
+            fill="none"
+            stroke="#8b5cf6"
+            strokeWidth="3"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+
+          {/* Data points for Assessment */}
+          {assessmentPoints.map((point, index) => (
+            <g key={`assessment-${index}`}>
               <circle
                 cx={point.x}
                 cy={point.y}
                 r="5"
                 fill="white"
-                stroke={color}
-                strokeWidth="3"
+                stroke="#3b82f6"
+                strokeWidth="2"
               />
               <circle
                 cx={point.x}
                 cy={point.y}
                 r="8"
                 fill="transparent"
-                className="hover:fill-gray-100 cursor-pointer transition-all"
+                className="hover:fill-blue-100 cursor-pointer transition-all"
               >
-                <title>{`${labels[index]}: ${point.value}${unit}`}</title>
+                <title>{`${labels[index]}: ${assessmentData[index]} assessments`}</title>
+              </circle>
+            </g>
+          ))}
+
+          {/* Data points for Score */}
+          {scorePoints.map((point, index) => (
+            <g key={`score-${index}`}>
+              <circle
+                cx={point.x}
+                cy={point.y}
+                r="5"
+                fill="white"
+                stroke="#10b981"
+                strokeWidth="2"
+              />
+              <circle
+                cx={point.x}
+                cy={point.y}
+                r="8"
+                fill="transparent"
+                className="hover:fill-green-100 cursor-pointer transition-all"
+              >
+                <title>{`${labels[index]}: ${scoreData[index]} avg score`}</title>
+              </circle>
+            </g>
+          ))}
+
+          {/* Data points for Participation */}
+          {participationPoints.map((point, index) => (
+            <g key={`participation-${index}`}>
+              <circle
+                cx={point.x}
+                cy={point.y}
+                r="5"
+                fill="white"
+                stroke="#8b5cf6"
+                strokeWidth="2"
+              />
+              <circle
+                cx={point.x}
+                cy={point.y}
+                r="8"
+                fill="transparent"
+                className="hover:fill-purple-100 cursor-pointer transition-all"
+              >
+                <title>{`${labels[index]}: ${participationData[index]}% participation`}</title>
               </circle>
             </g>
           ))}
 
           {/* X-axis labels */}
           {labels.map((label, index) => {
-            const x = padding + (index / (labels.length - 1 || 1)) * chartWidth;
+            const x = padding.left + (index / (labels.length - 1 || 1)) * chartWidth;
             return (
               <text
                 key={index}
                 x={x}
-                y={height - padding + 20}
+                y={height - padding.bottom + 25}
                 textAnchor="middle"
-                fontSize="10"
+                fontSize="11"
                 fill="#6b7280"
+                fontWeight="500"
               >
                 {label}
               </text>
             );
           })}
+
+          {/* Legend */}
+          <g transform={`translate(${width - padding.right + 20}, ${padding.top})`}>
+            {/* Assessment Count */}
+            <g>
+              <line x1="0" y1="0" x2="20" y2="0" stroke="#3b82f6" strokeWidth="3" />
+              <circle cx="10" cy="0" r="4" fill="white" stroke="#3b82f6" strokeWidth="2" />
+              <text x="30" y="4" fontSize="12" fill="#374151" fontWeight="500">
+                Assessments
+              </text>
+            </g>
+            {/* Average Score */}
+            <g transform="translate(0, 30)">
+              <line x1="0" y1="0" x2="20" y2="0" stroke="#10b981" strokeWidth="3" />
+              <circle cx="10" cy="0" r="4" fill="white" stroke="#10b981" strokeWidth="2" />
+              <text x="30" y="4" fontSize="12" fill="#374151" fontWeight="500">
+                Avg Score
+              </text>
+            </g>
+            {/* Participation */}
+            <g transform="translate(0, 60)">
+              <line x1="0" y1="0" x2="20" y2="0" stroke="#8b5cf6" strokeWidth="3" />
+              <circle cx="10" cy="0" r="4" fill="white" stroke="#8b5cf6" strokeWidth="2" />
+              <text x="30" y="4" fontSize="12" fill="#374151" fontWeight="500">
+                Participation
+              </text>
+            </g>
+          </g>
         </svg>
       </div>
     );
@@ -243,11 +345,11 @@ const MonthlyTrends: React.FC = () => {
   const participationGrowth = getGrowthIndicator(data.growth.participationGrowth);
 
   return (
-    <div className="space-y-6">
+    <div className="bg-white rounded-xl border-2 border-gray-200 p-6 space-y-6">
       {/* Header with Filters */}
       <div className="flex items-center justify-between flex-wrap gap-4">
         <div>
-          <h2 className="text-2xl font-bold text-gray-900">Monthly Trends & Growth Analysis</h2>
+          <h2 className="text-xl font-bold text-gray-900">Monthly Trends & Growth Analysis</h2>
           <p className="text-sm text-gray-600 mt-1">
             Track performance improvements and usage patterns over time
           </p>
@@ -283,123 +385,56 @@ const MonthlyTrends: React.FC = () => {
 
       {/* Growth Summary Cards */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <div className={`${assessmentGrowth.bg} rounded-xl border-2 ${assessmentGrowth.border} p-6`}>
-          <div className="flex items-center justify-between mb-3">
+        <div className={`${assessmentGrowth.bg} rounded-xl border-2 ${assessmentGrowth.border} p-4`}>
+          <div className="flex items-center justify-between mb-2">
             <div className="flex items-center gap-2">
-              <BarChart3 className="h-5 w-5 text-gray-600" />
-              <span className="text-sm font-medium text-gray-700">Assessment Growth</span>
+              <BarChart3 className="h-4 w-4 text-gray-600" />
+              <span className="text-xs font-medium text-gray-700">Assessment Growth</span>
             </div>
             <div className={`flex items-center gap-1 ${assessmentGrowth.color}`}>
               {assessmentGrowth.icon}
-              <span className="text-lg font-bold">{assessmentGrowth.text}</span>
+              <span className="text-sm font-bold">{assessmentGrowth.text}</span>
             </div>
           </div>
-          <p className="text-2xl font-bold text-gray-900">{data.summary.totalAssessments}</p>
+          <p className="text-xl font-bold text-gray-900">{data.summary.totalAssessments}</p>
           <p className="text-xs text-gray-600 mt-1">Total assessments in period</p>
         </div>
 
-        <div className={`${scoreGrowth.bg} rounded-xl border-2 ${scoreGrowth.border} p-6`}>
-          <div className="flex items-center justify-between mb-3">
+        <div className={`${scoreGrowth.bg} rounded-xl border-2 ${scoreGrowth.border} p-4`}>
+          <div className="flex items-center justify-between mb-2">
             <div className="flex items-center gap-2">
-              <TrendingUp className="h-5 w-5 text-gray-600" />
-              <span className="text-sm font-medium text-gray-700">Score Improvement</span>
+              <TrendingUp className="h-4 w-4 text-gray-600" />
+              <span className="text-xs font-medium text-gray-700">Score Improvement</span>
             </div>
             <div className={`flex items-center gap-1 ${scoreGrowth.color}`}>
               {scoreGrowth.icon}
-              <span className="text-lg font-bold">{scoreGrowth.text}</span>
+              <span className="text-sm font-bold">{scoreGrowth.text}</span>
             </div>
           </div>
-          <p className="text-2xl font-bold text-gray-900">{data.summary.averageScore}</p>
+          <p className="text-xl font-bold text-gray-900">{data.summary.averageScore}</p>
           <p className="text-xs text-gray-600 mt-1">Average score across period</p>
         </div>
 
-        <div className={`${participationGrowth.bg} rounded-xl border-2 ${participationGrowth.border} p-6`}>
-          <div className="flex items-center justify-between mb-3">
+        <div className={`${participationGrowth.bg} rounded-xl border-2 ${participationGrowth.border} p-4`}>
+          <div className="flex items-center justify-between mb-2">
             <div className="flex items-center gap-2">
-              <Users className="h-5 w-5 text-gray-600" />
-              <span className="text-sm font-medium text-gray-700">Participation Growth</span>
+              <Users className="h-4 w-4 text-gray-600" />
+              <span className="text-xs font-medium text-gray-700">Participation Growth</span>
             </div>
             <div className={`flex items-center gap-1 ${participationGrowth.color}`}>
               {participationGrowth.icon}
-              <span className="text-lg font-bold">{participationGrowth.text}</span>
+              <span className="text-sm font-bold">{participationGrowth.text}</span>
             </div>
           </div>
-          <p className="text-2xl font-bold text-gray-900">{data.summary.averageParticipation}%</p>
+          <p className="text-xl font-bold text-gray-900">{data.summary.averageParticipation}%</p>
           <p className="text-xs text-gray-600 mt-1">Average participation rate</p>
         </div>
       </div>
 
-      {/* Line Charts */}
-      <div className="grid grid-cols-1 gap-6">
-        {/* Assessment Growth Chart */}
-        <div className="bg-white rounded-xl border-2 border-blue-200 p-6">
-          {renderLineChart(
-            data.monthlyData.map(m => m.assessmentCount),
-            data.monthlyData.map(m => m.monthLabel),
-            '#3b82f6',
-            'Monthly Assessment Growth',
-            ''
-          )}
-        </div>
-
-        {/* Average Score Trend Chart */}
-        <div className="bg-white rounded-xl border-2 border-green-200 p-6">
-          {renderLineChart(
-            data.monthlyData.map(m => m.averageScore),
-            data.monthlyData.map(m => m.monthLabel),
-            '#10b981',
-            'Monthly Average Score Trend',
-            ''
-          )}
-        </div>
-
-        {/* Participation Trend Chart */}
-        <div className="bg-white rounded-xl border-2 border-purple-200 p-6">
-          {renderLineChart(
-            data.monthlyData.map(m => m.participationRate),
-            data.monthlyData.map(m => m.monthLabel),
-            '#8b5cf6',
-            'Student Participation Trend',
-            '%'
-          )}
-        </div>
-      </div>
-
-      {/* Insights */}
-      <div className="bg-gradient-to-br from-indigo-50 to-white rounded-xl border-2 border-indigo-200 p-6">
-        <h3 className="text-lg font-bold text-gray-900 mb-4 flex items-center gap-2">
-          <Activity className="h-5 w-5 text-indigo-600" />
-          Key Insights
-        </h3>
-        <div className="space-y-2 text-sm text-gray-700">
-          <p className="flex items-start gap-2">
-            <span className={data.growth.assessmentGrowth >= 0 ? 'text-green-600' : 'text-red-600'}>
-              {data.growth.assessmentGrowth >= 0 ? '✓' : '!'}
-            </span>
-            <span>
-              Assessment volume has {data.growth.assessmentGrowth >= 0 ? 'increased' : 'decreased'} by{' '}
-              <strong>{Math.abs(data.growth.assessmentGrowth)}%</strong> compared to the previous month
-            </span>
-          </p>
-          <p className="flex items-start gap-2">
-            <span className={data.growth.scoreGrowth >= 0 ? 'text-green-600' : 'text-red-600'}>
-              {data.growth.scoreGrowth >= 0 ? '✓' : '!'}
-            </span>
-            <span>
-              Average scores are {data.growth.scoreGrowth >= 0 ? 'improving' : 'declining'} with a{' '}
-              <strong>{Math.abs(data.growth.scoreGrowth)}%</strong> change month-over-month
-            </span>
-          </p>
-          <p className="flex items-start gap-2">
-            <span className={data.growth.participationGrowth >= 0 ? 'text-green-600' : 'text-red-600'}>
-              {data.growth.participationGrowth >= 0 ? '✓' : '!'}
-            </span>
-            <span>
-              Student participation is {data.growth.participationGrowth >= 0 ? 'growing' : 'declining'} by{' '}
-              <strong>{Math.abs(data.growth.participationGrowth)}%</strong> from last month
-            </span>
-          </p>
-        </div>
+      {/* Combined Line Chart */}
+      <div className="bg-gray-50 rounded-xl border-2 border-gray-200 p-6">
+        <h3 className="text-base font-bold text-gray-900 mb-4">Combined Trends Overview</h3>
+        {renderCombinedLineChart()}
       </div>
     </div>
   );
