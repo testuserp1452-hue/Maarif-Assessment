@@ -22,7 +22,14 @@ import CSVImportModal from '../components/CSVImportModal';
 import QuestionCSVImportModal from '../components/QuestionCSVImportModal';
 import SSOSettings from '../components/SSOSettings';
 import SaudiArabiaMap from '../components/SaudiArabiaMap';
-import { Plus, BookOpen, Users, FileQuestion, BarChart3, TrendingUp, User, Settings, Building, GraduationCap, Clock, Target, Brain, Upload, Database, Activity, Zap, Key, FileText, ChevronDown, ChevronRight, AlertTriangle, ArrowDownRight, Trophy, Medal } from 'lucide-react';
+import TopPerformingSchools from '../components/TopPerformingSchools';
+import SchoolComparison from '../components/SchoolComparison';
+import StudentDistributionByGrade from '../components/StudentDistributionByGrade';
+import DistributionCharts from '../components/DistributionCharts';
+import GradeWisePerformance from '../components/GradeWisePerformance';
+import MonthlyTrends from '../components/MonthlyTrends';
+import GradeDistribution from '../components/GradeDistribution';
+import { Plus, BookOpen, Users, FileQuestion, BarChart3, TrendingUp, User, Settings, Building, GraduationCap, Clock, Target, Brain, Upload, Database, Activity, Zap, Key, FileText, ChevronDown, ChevronRight, AlertTriangle, ArrowDownRight } from 'lucide-react';
 
 const AdminDashboard: React.FC = () => {
   const location = useLocation();
@@ -34,15 +41,6 @@ const AdminDashboard: React.FC = () => {
   const [editingQuestion, setEditingQuestion] = useState<Question | null>(null);
   const [stats, setStats] = useState<AdminStats | null>(null);
   const [loading, setLoading] = useState(true);
-  const [topPerformers, setTopPerformers] = useState<Array<{
-    studentId: number;
-    studentName: string;
-    schoolName: string;
-    gradeName?: string;
-    highestScore: number;
-    subjectName: string;
-  }>>([]);
-  const [topPerformersLoading, setTopPerformersLoading] = useState(false);
   
   // Pagination states
   const [currentPage, setCurrentPage] = useState(1);
@@ -117,22 +115,7 @@ const AdminDashboard: React.FC = () => {
 
   useEffect(() => {
     loadInitialData();
-    loadTopPerformers();
   }, []);
-
-  // Load top performing students
-  const loadTopPerformers = async () => {
-    setTopPerformersLoading(true);
-    try {
-      const response = await adminAPI.getTopPerformers();
-      setTopPerformers(response);
-    } catch (error) {
-      console.error('Failed to load top performers:', error);
-      setTopPerformers([]);
-    } finally {
-      setTopPerformersLoading(false);
-    }
-  };
 
   // Update active tab when location state changes
   useEffect(() => {
@@ -767,11 +750,10 @@ const AdminDashboard: React.FC = () => {
                       </div>
                     </div>
 
-                    {/* Schools Overview and Best Performance - Side by Side */}
+                    {/* Schools Overview and Top Performing Schools - Side by Side */}
                     <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-stretch">
-                      {/* Schools Overview Section - 2/3 width */}
-                      <div className="lg:col-span-2 relative bg-gradient-to-br from-white via-blue-50/30 to-white rounded-xl shadow-xl border-2 border-blue-100 p-4 hover:shadow-2xl transition-all duration-300 overflow-hidden flex flex-col h-full">
-                        <div className="absolute top-0 right-0 w-64 h-64 bg-gradient-to-br from-blue-200/20 to-transparent rounded-full blur-3xl"></div>
+                      {/* Schools Overview - 2/3 width */}
+                      <div className="lg:col-span-2 relative bg-white rounded-xl shadow-lg border-2 border-gray-200 p-4 hover:shadow-xl transition-all duration-300 overflow-hidden flex flex-col h-full">
                         <div className="relative flex flex-col h-full">
                           <div className="flex items-center justify-between mb-2 flex-shrink-0">
                             <div>
@@ -791,231 +773,33 @@ const AdminDashboard: React.FC = () => {
                         </div>
                       </div>
 
-                      {/* Best Performance Section - 1/3 width */}
-                      <div className="lg:col-span-1 relative bg-gradient-to-br from-blue-50/40 via-blue-50/20 to-white rounded-xl shadow-lg border border-blue-200/30 p-4 overflow-hidden flex flex-col h-full hover:shadow-xl transition-all duration-300">
-                        <div className="absolute top-0 right-0 w-32 h-32 bg-gradient-to-br from-blue-200/20 to-transparent rounded-full blur-2xl"></div>
-                        <div className="relative">
+                      {/* Top Performing Schools - 1/3 width */}
+                      <div className="lg:col-span-1 relative bg-white rounded-xl shadow-lg border-2 border-gray-200 p-4 overflow-hidden flex flex-col h-full hover:shadow-xl transition-all duration-300">
+                        <div className="relative flex flex-col h-full">
                           <div className="flex items-center gap-2 mb-2">
-                            <Trophy className="h-5 w-5 text-yellow-500" />
-                            <h3 className="text-base font-bold text-gray-900">Best Performance</h3>
+                            <TrendingUp className="h-5 w-5 text-indigo-600" />
+                            <h3 className="text-base font-bold text-gray-900">Top Performing Schools</h3>
                             <span className="h-2 w-2 bg-green-500 rounded-full ml-auto"></span>
                           </div>
-                          <p className="text-xs text-gray-600 mb-3">Top performing students with highest scores</p>
-                          {topPerformersLoading ? (
-                            <div className="flex items-center justify-center py-12">
-                              <div className="rounded-full h-8 w-8 border-4 border-gray-200 border-t-gray-400 animate-spin"></div>
-                            </div>
-                          ) : topPerformers.length === 0 ? (
-                            <div className="text-center py-12">
-                              <div className="relative mx-auto w-16 h-16 mb-4">
-                                <Trophy className="h-16 w-16 text-gray-300 mx-auto" />
-                                <div className="absolute inset-0 bg-gray-300 rounded-full blur-xl opacity-50"></div>
-                              </div>
-                              <p className="text-sm text-gray-500 font-medium">No performance data available</p>
-                            </div>
-                          ) : (
-                            <div className="space-y-2">
-                              {topPerformers.map((performer, index) => {
-                                const rank = index + 1;
-                                // Card styling based on rank
-                                const cardStyles = [
-                                  { bg: 'bg-yellow-50', badge: 'bg-yellow-400', badgeText: 'text-white', text: 'text-gray-900', icon: Trophy, iconColor: 'text-yellow-600' },
-                                  { bg: 'bg-gray-100', badge: 'bg-gray-400', badgeText: 'text-white', text: 'text-gray-900', icon: Medal, iconColor: 'text-gray-500' },
-                                  { bg: 'bg-orange-50', badge: 'bg-orange-400', badgeText: 'text-white', text: 'text-gray-900', icon: Medal, iconColor: 'text-orange-600' },
-                                  { bg: 'bg-white', badge: 'bg-gray-200', badgeText: 'text-gray-700', text: 'text-gray-900', icon: TrendingUp, iconColor: 'text-gray-400' },
-                                  { bg: 'bg-white', badge: 'bg-gray-200', badgeText: 'text-gray-700', text: 'text-gray-900', icon: TrendingUp, iconColor: 'text-gray-400' }
-                                ];
-                                const style = cardStyles[index] || cardStyles[3];
-                                const IconComponent = style.icon;
-                                
-                                return (
-                                  <div 
-                                    key={performer.studentId} 
-                                    className={`relative flex items-center gap-3 p-2.5 rounded-lg ${style.bg} border border-blue-200/30 hover:border-blue-300/50 transition-all duration-200`}
-                                  >
-                                    {/* Rank Badge */}
-                                    <div className={`flex-shrink-0 h-10 w-10 rounded-full flex items-center justify-center ${style.badge} ${style.badgeText} font-bold text-sm shadow-sm`}>
-                                      {rank}
-                                    </div>
-                                    
-                                    {/* Student Info */}
-                                    <div className="flex-1 min-w-0">
-                                      <div className="flex items-center gap-2 mb-1">
-                                        <p className={`text-sm font-bold ${style.text} truncate`}>
-                                          {performer.studentName}
-                                        </p>
-                                        {performer.gradeName && (
-                                          <span className="px-2 py-0.5 bg-gray-200 rounded-full text-[10px] font-medium text-gray-700 whitespace-nowrap">
-                                            {performer.gradeName}
-                                          </span>
-                                        )}
-                                      </div>
-                                      <p className={`text-xs ${style.text} opacity-80 truncate mb-1`}>
-                                        {performer.schoolName}
-                                      </p>
-                                      <div className="flex items-center gap-1.5">
-                                        <span className="h-1.5 w-1.5 bg-green-500 rounded-full"></span>
-                                        <span className={`text-xs font-medium ${style.text}`}>
-                                          {performer.highestScore}
-                                        </span>
-                                        <span className={`text-xs ${style.text} opacity-60`}>•</span>
-                                        <span className={`text-xs ${style.text} opacity-80 truncate`}>
-                                          {performer.subjectName}
-                                        </span>
-                                      </div>
-                                    </div>
-                                    
-                                    {/* Award Icon */}
-                                    <div className="flex-shrink-0">
-                                      <IconComponent className={`h-5 w-5 ${style.iconColor}`} />
-                                    </div>
-                                  </div>
-                                );
-                              })}
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Bottom Row - Two Charts */}
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                      {/* Subject Distribution (Enhanced) */}
-                      <div className="group relative bg-gradient-to-br from-white to-purple-50/30 rounded-xl shadow-lg border-2 border-purple-100 p-6 overflow-hidden">
-                        <div className="absolute top-0 right-0 w-40 h-40 bg-purple-200/20 rounded-full blur-2xl"></div>
-                        <div className="relative">
-                          <h3 className="text-2xl font-bold text-gray-900 mb-8 flex items-center gap-3">
-                            <BookOpen className="h-6 w-6 text-purple-600" />
-                            Subject Distribution
-                          </h3>
-                          <div className="flex items-center gap-8">
-                            <div className="flex-1">
-                              {/* Donut chart */}
-                              <div className="relative w-56 h-56 mx-auto">
-                                <svg className="transform -rotate-90" viewBox="0 0 100 100">
-                                  {stats.subjectDistribution && stats.subjectDistribution.length > 0 && (() => {
-                                    const total = stats.subjectDistribution.reduce((sum: number, s: any) => sum + (s.question_count || 0), 0);
-                                    let currentAngle = 0;
-                                    const colors = ['#8b5cf6', '#06b6d4', '#f59e0b', '#10b981', '#ef4444', '#ec4899'];
-                                    return stats.subjectDistribution.slice(0, 5).map((subject: any, idx: number) => {
-                                      const percentage = total > 0 ? (subject.question_count / total) * 100 : 0;
-                                      const angle = (percentage / 100) * 360;
-                                      const startAngle = currentAngle;
-                                      currentAngle += angle;
-                                      const largeArc = angle > 180 ? 1 : 0;
-                                      const x1 = 50 + 40 * Math.cos((startAngle * Math.PI) / 180);
-                                      const y1 = 50 + 40 * Math.sin((startAngle * Math.PI) / 180);
-                                      const x2 = 50 + 40 * Math.cos((currentAngle * Math.PI) / 180);
-                                      const y2 = 50 + 40 * Math.sin((currentAngle * Math.PI) / 180);
-                                      return (
-                                        <path
-                                          key={idx}
-                                          d={`M 50 50 L ${x1} ${y1} A 40 40 0 ${largeArc} 1 ${x2} ${y2} Z`}
-                                          fill={colors[idx % colors.length]}
-                                        />
-                                      );
-                                    });
-                                  })()}
-                                  <circle cx="50" cy="50" r="25" fill="white" className="drop-shadow-sm" />
-                                </svg>
-                              </div>
-                            </div>
-                            <div className="flex-1 space-y-4">
-                              {stats.subjectDistribution?.slice(0, 4).map((subject: any, idx: number) => {
-                                const chartColors = ['#8b5cf6', '#06b6d4', '#f59e0b', '#10b981', '#ef4444', '#ec4899'];
-                                const bgColors = ['bg-purple-50', 'bg-cyan-50', 'bg-amber-50', 'bg-emerald-50', 'bg-red-50', 'bg-pink-50'];
-                                const textColors = ['text-purple-700', 'text-cyan-700', 'text-amber-700', 'text-emerald-700', 'text-red-700', 'text-pink-700'];
-                                const color = chartColors[idx % chartColors.length];
-                                const bgColor = bgColors[idx % bgColors.length];
-                                const textColor = textColors[idx % textColors.length];
-                                return (
-                                  <div key={idx} className={`flex items-center gap-3 p-4 rounded-lg ${bgColor} ${textColor}`}>
-                                    <div className="h-4 w-4 rounded-full" style={{ backgroundColor: color }}></div>
-                                    <span className="text-base font-semibold">{subject.name}</span>
-                                    <span className="text-base font-bold ml-auto">{subject.question_count || 0}</span>
-                                  </div>
-                                );
-                              })}
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Performance by Grade (Enhanced) */}
-                      <div className="group relative bg-gradient-to-br from-white to-indigo-50/30 rounded-xl shadow-lg border-2 border-indigo-100 p-6 hover:shadow-2xl transition-all duration-300 overflow-hidden">
-                        <div className="absolute top-0 right-0 w-40 h-40 bg-indigo-200/20 rounded-full blur-2xl"></div>
-                        <div className="relative">
-                          <h3 className="text-xl font-bold text-gray-900 mb-6 flex items-center gap-2">
-                            <TrendingUp className="h-5 w-5 text-indigo-600" />
-                            Performance by Grade
-                          </h3>
-                          <div className="space-y-4">
-                            {stats.gradePerformance && stats.gradePerformance.length > 0 ? (
-                              stats.gradePerformance.slice(0, 5).map((gradePerf: any, idx: number) => {
-                                const colors = [
-                                  { bg: 'bg-gradient-to-r from-red-500 to-red-600', text: 'text-red-700' },
-                                  { bg: 'bg-gradient-to-r from-yellow-500 to-yellow-600', text: 'text-yellow-700' },
-                                  { bg: 'bg-gradient-to-r from-green-500 to-green-600', text: 'text-green-700' },
-                                  { bg: 'bg-gradient-to-r from-blue-500 to-blue-600', text: 'text-blue-700' },
-                                  { bg: 'bg-gradient-to-r from-gray-500 to-gray-600', text: 'text-gray-700' }
-                                ];
-                                const width = gradePerf.performance_percentage || 0;
-                                const colorSet = colors[idx % colors.length];
-                                return (
-                                  <div key={gradePerf.id} className="group/item">
-                                    <div className="flex items-center justify-between mb-2">
-                                      <span className="text-sm font-semibold text-gray-800">{gradePerf.display_name || `Grade ${gradePerf.id}`}</span>
-                                      <span className={`text-xs font-bold ${colorSet.text}`}>{width}%</span>
-                                    </div>
-                                    <div className="w-full bg-gray-200 rounded-full h-3 overflow-hidden shadow-inner">
-                                      <div
-                                        className={`h-full rounded-full ${colorSet.bg} transition-all duration-1000 ease-out group-hover/item:scale-y-110`}
-                                        style={{ width: `${width}%` }}
-                                      >
-                                        <div className="h-full bg-gradient-to-r from-transparent via-white/30 to-transparent animate-shimmer"></div>
-                                      </div>
-                                    </div>
-                                  </div>
-                                );
-                              })
-                            ) : (
-                              grades.slice(0, 5).map((grade, idx) => {
-                                const colors = [
-                                  { bg: 'bg-gradient-to-r from-red-500 to-red-600', text: 'text-red-700' },
-                                  { bg: 'bg-gradient-to-r from-yellow-500 to-yellow-600', text: 'text-yellow-700' },
-                                  { bg: 'bg-gradient-to-r from-green-500 to-green-600', text: 'text-green-700' },
-                                  { bg: 'bg-gradient-to-r from-blue-500 to-blue-600', text: 'text-blue-700' },
-                                  { bg: 'bg-gradient-to-r from-gray-500 to-gray-600', text: 'text-gray-700' }
-                                ];
-                                const width = 0; // No data available
-                                const colorSet = colors[idx % colors.length];
-                                return (
-                                  <div key={grade.id} className="group/item">
-                                    <div className="flex items-center justify-between mb-2">
-                                      <span className="text-sm font-semibold text-gray-800">{grade.display_name || `Grade ${grade.id}`}</span>
-                                      <span className={`text-xs font-bold ${colorSet.text}`}>N/A</span>
-                                    </div>
-                                    <div className="w-full bg-gray-200 rounded-full h-3 overflow-hidden shadow-inner">
-                                      <div
-                                        className={`h-full rounded-full ${colorSet.bg} transition-all duration-1000 ease-out group-hover/item:scale-y-110`}
-                                        style={{ width: `${width}%` }}
-                                      >
-                                        <div className="h-full bg-gradient-to-r from-transparent via-white/30 to-transparent animate-shimmer"></div>
-                                      </div>
-                                    </div>
-                                  </div>
-                                );
-                              })
-                            )}
-                          </div>
-                          <div className="flex items-center justify-between mt-6 pt-4 border-t border-gray-200">
-                            <span className="text-xs font-medium text-gray-500">Low</span>
-                            <span className="text-xs font-medium text-gray-500">Medium</span>
-                            <span className="text-xs font-medium text-gray-500">High</span>
+                          <p className="text-xs text-gray-600 mb-3">Schools ranked by average student performance</p>
+                          <div className="flex-1 overflow-y-auto">
+                            <TopPerformingSchools />
                           </div>
                         </div>
                       </div>
                     </div>
+
+                    {/* School Comparison Section */}
+                    <SchoolComparison />
+
+                    {/* Student Distribution by Grade Section */}
+                    <StudentDistributionByGrade />
+
+                    {/* Monthly Trends Section */}
+                    <div className="relative bg-white rounded-xl shadow-lg border border-gray-200 p-6">
+                      <MonthlyTrends />
+                    </div>
+
                   </div>
                 )}
               </div>

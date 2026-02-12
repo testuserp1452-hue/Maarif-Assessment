@@ -173,8 +173,34 @@ export const adminAPI = {
     const response = await api.get('/admin/stats');
     return response.data;
   },
-  getTopPerformers: async (limit: number = 5) => {
-    const response = await api.get(`/admin/top-performers?limit=${limit}`);
+
+  getTopPerformingSchools: async (limit: number = 10) => {
+    const response = await api.get(`/admin/top-performing-schools?limit=${limit}`);
+    return response.data;
+  },
+
+  getSchoolComparison: async () => {
+    const response = await api.get('/admin/school-comparison');
+    return response.data;
+  },
+
+  getDistributionData: async () => {
+    const response = await api.get('/admin/distribution-data');
+    return response.data;
+  },
+
+  getGradeWisePerformance: async (schoolId?: number) => {
+    const url = schoolId 
+      ? `/admin/grade-wise-performance?schoolId=${schoolId}`
+      : '/admin/grade-wise-performance';
+    const response = await api.get(url);
+    return response.data;
+  },
+
+  getMonthlyTrends: async (months: number = 6, schoolId?: number) => {
+    const params = new URLSearchParams({ months: months.toString() });
+    if (schoolId) params.append('schoolId', schoolId.toString());
+    const response = await api.get(`/admin/monthly-trends?${params}`);
     return response.data;
   },
 
