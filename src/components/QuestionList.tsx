@@ -45,7 +45,7 @@ const QuestionList: React.FC<QuestionListProps> = ({
   const [filterQuestionType, setFilterQuestionType] = useState<string[]>([]);
   const [filterDokLevel, setFilterDokLevel] = useState<number | 'all'>('all');
   const [filterDifficulty, setFilterDifficulty] = useState<string | 'all'>('all'); // 'all' or difficulty range like '100-150'
-  const [filterStatus, setFilterStatus] = useState<string>(''); // '' = default (exclude Rejected), 'all' = show all, 'Draft'/'Operational' = filter by status
+  const [filterStatus, setFilterStatus] = useState<string>('all'); // '' = default (exclude Rejected), 'all' = show all, 'Draft'/'Operational' = filter by status
   const [filterStandard, setFilterStandard] = useState<string>(''); // Standard code filter
   const [filterStandardFocus, setFilterStandardFocus] = useState<string>(''); // Standard focus filter
   const [filterExpectedTimeMin, setFilterExpectedTimeMin] = useState<string>(''); // Min expected time (seconds)
@@ -696,9 +696,9 @@ const QuestionList: React.FC<QuestionListProps> = ({
                   onChange={(e) => setFilterStatus(e.target.value)}
                   className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                 >
-                  <option value="">Operational Only (Default)</option>
-                  <option value="Draft">Draft</option>
                   <option value="all">All Statuses</option>
+                  <option value="">Operational Only</option>
+                  <option value="Draft">Draft</option>
                 </select>
               </div>
             </div>
@@ -866,9 +866,11 @@ const QuestionList: React.FC<QuestionListProps> = ({
               <div className="flex items-start justify-between mb-3">
                 <div className="flex-1">
                   <div className="flex items-center space-x-3 mb-2 flex-wrap gap-2">
-                    <span className="text-sm font-medium text-gray-500">
-                      Question #{originalIndex + 1}
-                    </span>
+                    {question.status !== 'Draft' && (
+                      <span className="text-sm font-medium text-gray-500">
+                        Question #{originalIndex + 1}
+                      </span>
+                    )}
                     <span className={`px-3 py-1 rounded-full text-xs font-medium ${getDifficultyColor(question.difficultyLevel)}`}>
                       {question.difficultyLevel}
                     </span>
