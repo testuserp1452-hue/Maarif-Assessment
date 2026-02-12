@@ -3,7 +3,7 @@ import { executeQuery, getConnection } from '../config/database.js';
 // Create a new assignment (Standard or Adaptive)
 export const createAssignment = async (req, res) => {
   try {
-    const { mode, general, questions, assign } = req.body;
+    const { mode, general, questions, assign, is_active = 1 } = req.body;
     const createdBy = req.user.id; // Admin user creating the assignment
 
     // Validate required fields
@@ -33,20 +33,6 @@ export const createAssignment = async (req, res) => {
     const hasSchools = assign.selectedSchools && assign.selectedSchools.length > 0;
     const hasGrades = assign.selectedGrades && assign.selectedGrades.length > 0;
     const hasStudents = assign.selectedStudents && assign.selectedStudents.length > 0;
-
-    if (!hasSchools && !hasGrades && !hasStudents) {
-      return res.status(400).json({
-        error: 'At least one school, grade, or specific student must be selected',
-        code: 'NO_SELECTIONS'
-      });
-    }
-
-    if (!assign.startDate) {
-      return res.status(400).json({
-        error: 'Start date is required',
-        code: 'MISSING_START_DATE'
-      });
-    }
 
     // Automatically set times: start at 00:00, end at 23:59
     const startTime = assign.startTime || '00:00';
@@ -119,7 +105,7 @@ export const createAssignment = async (req, res) => {
         createdBy,
         finalTimeLimitMinutes,
         general.questionCount,
-        1, // is_active
+        is_active, // Use is_active from request
         1, // is_published (published by default)
         general.questionSequence || 'fixed',
         general.optionSequence || 'fixed',
@@ -179,14 +165,6 @@ export const createAssignment = async (req, res) => {
 
         const [students] = await connection.execute(query, params);
         studentsToAssign = students;
-      }
-
-      if (studentsToAssign.length === 0) {
-        await connection.query('ROLLBACK');
-        return res.status(400).json({
-          error: 'No students found matching the selected criteria',
-          code: 'NO_STUDENTS_FOUND'
-        });
       }
 
       // Create assignment_students records
@@ -400,7 +378,7 @@ export const getAssignmentById = async (req, res) => {
 export const updateAssignment = async (req, res) => {
   try {
     const { id } = req.params;
-    const { mode, general, questions, assign } = req.body;
+    const { mode, general, questions, assign, is_active } = req.body;
 
     // Check if assignment exists
     const existing = await executeQuery('SELECT id, assignment_mode FROM assignments WHERE id = ?', [id]);
@@ -486,7 +464,7 @@ export const updateAssignment = async (req, res) => {
         await connection.execute(`
           UPDATE assignments 
           SET name = ?, description = ?, subject_id = ?, grade_id = ?,
-              time_limit_minutes = ?, total_questions = ?,
+              time_limit_minutes = ?, total_questions = ?, is_active = ?,
               question_sequence = ?, option_sequence = ?, difficulty_level = ?,
               target_duration_sec = ?, buffer_percent = ?, 
               assessment_period = ?, year = ?,
@@ -500,6 +478,7 @@ export const updateAssignment = async (req, res) => {
           general.gradeId,
           finalTimeLimitMinutes,
           general.questionCount,
+          is_active !== undefined ? is_active : 1, // Use is_active from request or default to 1
           general.questionSequence || 'fixed',
           general.optionSequence || 'fixed',
           general.difficultyLevel || 225,
@@ -618,7 +597,7 @@ export const updateAssignment = async (req, res) => {
               `, [id, student.id]);
 
               // Only add if not already assigned (completed ones stay)
-              if (existing[0].length === 0) {
+              if (existing.length === 0) {
                 await connection.execute(`
                   INSERT INTO assignment_students 
                   (assignment_id, student_id, assigned_by, due_date)
@@ -824,14 +803,6 @@ export const reassignAssignment = async (req, res) => {
         studentsToAssign = students;
       }
 
-      if (studentsToAssign.length === 0) {
-        await connection.query('ROLLBACK');
-        return res.status(400).json({
-          error: 'No students found matching the selected criteria',
-          code: 'NO_STUDENTS_FOUND'
-        });
-      }
-
       // Remove existing assignments for these students (if they haven't completed)
       const studentIds = studentsToAssign.map(s => s.id);
       await connection.execute(`
@@ -850,7 +821,7 @@ export const reassignAssignment = async (req, res) => {
         `, [id, student.id]);
 
         // Only add if not already assigned (or if we want to update due date)
-        if (existing[0].length === 0) {
+        if (existing.length === 0) {
           await connection.execute(`
             INSERT INTO assignment_students 
             (assignment_id, student_id, assigned_by, due_date)

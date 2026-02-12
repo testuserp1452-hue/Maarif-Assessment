@@ -198,6 +198,9 @@ const ReassignAssignmentModal: React.FC<ReassignAssignmentModalProps> = ({
         reassignData.startTime = startTime;
       }
 
+      // Set assignment as active when reassigning
+      reassignData.is_active = 1;
+
       const result = await assignmentsAPI.reassign(assignmentId, reassignData);
       
       setSuccess(result.message || `Successfully reassigned to ${result.studentsAssigned || 0} student(s)`);
