@@ -10,7 +10,7 @@ lerna-debug.log*
 # Uploads
 backend/uploads/
 uploads/
-
+*.sql
 node_modules
 dist.zip
 dist
@@ -29,7 +29,6 @@ dist-ssr
 *.sln
 *.sw?
 .env
-*.sql
 *.tar
 *.zip
 *.tar.gz

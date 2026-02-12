@@ -441,6 +441,7 @@ const CreateAssessmentPage: React.FC = () => {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
   const [showSuccessPopup, setShowSuccessPopup] = useState(false);
+  const [createdAssignmentId, setCreatedAssignmentId] = useState<number | null>(null);
   
   // Alert Modal state
   const [showAlertModal, setShowAlertModal] = useState(false);
@@ -451,7 +452,7 @@ const CreateAssessmentPage: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    if (mode === 'Standard' && currentStep === 'questions' && generalData.subjectId && generalData.gradeId) {
+    if (mode === 'Standard' && (currentStep as Step) === 'questions' && generalData.subjectId && generalData.gradeId) {
       loadQuestions();
     }
   }, [mode, currentStep, generalData.subjectId, generalData.gradeId]);
@@ -666,6 +667,69 @@ const CreateAssessmentPage: React.FC = () => {
     return ['general', 'assign'];
   };
 
+  const handleCreateDraftAndNavigate = async () => {
+    setSubmitting(true);
+    try {
+      // Auto-compute timeLimitMinutes if not set (Standard mode with questions)
+      let finalTimeLimitMinutes = generalData.timeLimitMinutes;
+      if (mode === 'Standard' && (!finalTimeLimitMinutes || finalTimeLimitMinutes === null) && selectedQuestions.length > 0) {
+        // Compute: sum of question times + buffer
+        const computedSec = selectedQuestions.reduce((sum, qId) => {
+          const q = availableQuestions.find(qq => qq.id === qId);
+          return sum + (Number((q as Question & { expectedTimeSec?: number }).expectedTimeSec) || 30);
+        }, 0);
+        const bufferPercent = generalData.bufferPercent ?? 0;
+        const finalDurationSec = computedSec + Math.round(computedSec * (bufferPercent / 100));
+        finalTimeLimitMinutes = Math.ceil(finalDurationSec / 60); // Round up to nearest minute
+      }
+
+      const assignmentData = {
+        mode,
+        general: {
+          ...generalData,
+          timeLimitMinutes: finalTimeLimitMinutes ?? (mode === 'Adaptive' ? 30 : null) // Adaptive still needs a default
+        },
+        questions: mode === 'Standard' ? selectedQuestions : [],
+        assign: {
+          selectedSchools: [],
+          selectedGrades: [],
+          selectedStudents: [],
+          startDate: '',
+          endDate: '',
+          startTime: '',
+          endTime: ''
+        },
+        is_active: 0 // Set as draft
+      };
+
+      const response = await assignmentsAPI.create(assignmentData);
+      
+      // Debug: Log the actual response structure
+      console.log('API Response:', response);
+      
+      // Store the created assignment ID for later use in assign step
+      // The response structure might be different than expected
+      const assignmentId = response?.assignment?.id || response?.id || response?.data?.assignment?.id || response?.data?.id;
+      console.log('Extracted Assignment ID:', assignmentId);
+      
+      if (!assignmentId) {
+        throw new Error('Failed to get assignment ID from response');
+      }
+      
+      setCreatedAssignmentId(assignmentId);
+      
+      // Navigate to AssessmentConfigList instead of assign step
+      navigate('/admin', { state: { activeTab: 'configs' } });
+      
+    } catch (error: any) {
+      console.error('Error creating draft assessment:', error);
+      const errorMessage = error.response?.data?.error || 'Failed to create draft assessment';
+      alert(errorMessage);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const handleNext = () => {
     const steps = getSteps();
     const currentIndex = steps.indexOf(currentStep);
@@ -676,10 +740,11 @@ const CreateAssessmentPage: React.FC = () => {
         return;
       }
     }
-    if (currentStep === 'questions' && !validateQuestions()) {
+    if ((currentStep as Step) === 'questions' && !validateQuestions()) {
       return;
     }
     
+    // Just move to next step
     if (currentIndex < steps.length - 1) {
       setCurrentStep(steps[currentIndex + 1]);
     }
@@ -758,37 +823,62 @@ const CreateAssessmentPage: React.FC = () => {
         finalTimeLimitMinutes = Math.ceil(finalDurationSec / 60); // Round up to nearest minute
       }
 
-      const assignmentData = {
-        mode,
-        general: {
-          ...generalData,
-          timeLimitMinutes: finalTimeLimitMinutes ?? (mode === 'Adaptive' ? 30 : null) // Adaptive still needs a default
-        },
-        questions: mode === 'Standard' ? selectedQuestions : [],
-        assign: hasAssignmentData ? {
-          ...assignData,
-          startTime: assignData.startDate ? '00:00' : '',
-          endTime: assignData.endDate ? '23:59' : ''
-        } : {
-          selectedSchools: [],
-          selectedGrades: [],
-          selectedStudents: [],
-          startDate: '',
-          endDate: '',
-          startTime: '',
-          endTime: ''
-        }
-      };
+      if (createdAssignmentId) {
+        // Activate existing draft assignment
+        const assignmentData = {
+          assign: hasAssignmentData ? {
+            ...assignData,
+            startTime: assignData.startDate ? '00:00' : '',
+            endTime: assignData.endDate ? '23:59' : ''
+          } : {
+            selectedSchools: [],
+            selectedGrades: [],
+            selectedStudents: [],
+            startDate: '',
+            endDate: '',
+            startTime: '',
+            endTime: ''
+          },
+          is_active: 1 // Set as active
+        };
 
-      await assignmentsAPI.create(assignmentData);
+        console.log('Activating draft assignment with data:', assignmentData);
+        await assignmentsAPI.update(createdAssignmentId, assignmentData);
+      } else {
+        // Create new assignment (direct creation without draft)
+        const assignmentData = {
+          mode,
+          general: {
+            ...generalData,
+            timeLimitMinutes: finalTimeLimitMinutes ?? (mode === 'Adaptive' ? 30 : null) // Adaptive still needs a default
+          },
+          questions: mode === 'Standard' ? selectedQuestions : [],
+          assign: hasAssignmentData ? {
+            ...assignData,
+            startTime: assignData.startDate ? '00:00' : '',
+            endTime: assignData.endDate ? '23:59' : ''
+          } : {
+            selectedSchools: [],
+            selectedGrades: [],
+            selectedStudents: [],
+            startDate: '',
+            endDate: '',
+            startTime: '',
+            endTime: ''
+          },
+          is_active: 1 // Set as active
+        };
+
+        await assignmentsAPI.create(assignmentData);
+      }
       
       setShowSuccessPopup(true);
       setTimeout(() => {
         navigate('/admin', { state: { activeTab: 'configs' } });
       }, 2000);
     } catch (error: any) {
-      console.error('Error creating assessment:', error);
-      const errorMessage = error.response?.data?.error || 'Failed to create assessment';
+      console.error('Error creating/activating assessment:', error);
+      const errorMessage = error.response?.data?.error || 'Failed to create/activate assessment';
       alert(errorMessage);
     } finally {
       setSubmitting(false);
@@ -1723,7 +1813,7 @@ const CreateAssessmentPage: React.FC = () => {
                       onClick={handleNext}
                       className="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700 flex items-center space-x-2"
                     >
-                      <span>Next</span>
+                      <span>{(currentStep as Step) === 'questions' ? 'Create Assignment as Draft' : 'Next'}</span>
                       <ChevronRight className="h-4 w-4" />
                     </button>
                   </div>
@@ -1731,7 +1821,7 @@ const CreateAssessmentPage: React.FC = () => {
               )}
 
               {/* Questions Step (Standard Mode Only) */}
-              {currentStep === 'questions' && mode === 'Standard' && (
+              {(currentStep as Step) === 'questions' && mode === 'Standard' && (
                 <div className="space-y-6">
                   <div className="mb-6">
                     <h2 className="text-2xl font-bold text-gray-900">Manage Questions</h2>
@@ -3400,14 +3490,24 @@ const CreateAssessmentPage: React.FC = () => {
                       <ArrowLeft className="h-4 w-4" />
                       <span>Previous</span>
                     </button>
-                    <button
-                      type="button"
-                      onClick={handleNext}
-                      className="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700 flex items-center space-x-2"
-                    >
-                      <span>Next</span>
-                      <ChevronRight className="h-4 w-4" />
-                    </button>
+                    <div className="flex items-center space-x-2">
+                      <button
+                        type="button"
+                        onClick={handleCreateDraftAndNavigate}
+                        disabled={submitting}
+                        className="px-4 py-2 text-sm font-medium text-white bg-green-600 rounded-md hover:bg-green-700 disabled:opacity-50 disabled:cursor-not-allowed flex items-center space-x-2"
+                      >
+                        <span>{submitting ? 'Creating Draft...' : 'Create Assignment as Draft'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleNext}
+                        className="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700 flex items-center space-x-2"
+                      >
+                        <span>Next</span>
+                        <ChevronRight className="h-4 w-4" />
+                      </button>
+                    </div>
                   </div>
                 </div>
               )}
@@ -3627,7 +3727,7 @@ const CreateAssessmentPage: React.FC = () => {
                       className="px-4 py-2 text-sm font-medium text-white bg-green-600 rounded-md hover:bg-green-700 disabled:opacity-50 disabled:cursor-not-allowed flex items-center space-x-2"
                     >
                       <Save className="h-4 w-4" />
-                      <span>{submitting ? 'Creating...' : 'Create Assessment'}</span>
+                      <span>{submitting ? 'Assigning...' : 'Assign and Activate'}</span>
                     </button>
                   </div>
                 </div>
