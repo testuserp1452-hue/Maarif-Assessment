@@ -246,9 +246,12 @@ export const adminAPI = {
   },
   
   // Analytics APIs
-  getSubjectPerformance: async (filters?: { schoolId?: number; gradeId?: number; year?: number }) => {
+  getSubjectPerformance: async (filters?: { schoolId?: number; schoolIds?: number[]; gradeId?: number; year?: number }) => {
     const params = new URLSearchParams();
     if (filters?.schoolId) params.append('schoolId', filters.schoolId.toString());
+    if (filters?.schoolIds) {
+      filters.schoolIds.forEach(id => params.append('schoolIds', id.toString()));
+    }
     if (filters?.gradeId) params.append('gradeId', filters.gradeId.toString());
     if (filters?.year) params.append('year', filters.year.toString());
     const response = await api.get(`/admin/analytics/subject-performance?${params}`);

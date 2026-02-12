@@ -292,6 +292,7 @@ const QuestionList: React.FC<QuestionListProps> = ({
       // When filterStatus is "Draft", pass "Draft" to get only Draft questions
       const statusParam = filterStatus === '' ? undefined : filterStatus;
       const response = await adminAPI.getQuestions(subjectId, 1, 10000, selectedGrade, statusParam);
+      console.log("Questions are:", response.questions);
       setAllQuestions(response.questions || []);
     } catch (err) {
       console.error('Failed to fetch all questions:', err);
@@ -434,9 +435,9 @@ const QuestionList: React.FC<QuestionListProps> = ({
       }
     }
 
-    // Status Filter - server-side filtering handles most of this, but apply client-side for consistency
-    // When filterStatus is set, server already filtered, but we double-check here
+    // Status Filter
     if (filterStatus && filterStatus !== 'all') {
+      // Specific status filter (Draft only)
       const questionStatus = question.status || 'Operational';
       if (questionStatus !== filterStatus) {
         return false;
@@ -866,11 +867,6 @@ const QuestionList: React.FC<QuestionListProps> = ({
               <div className="flex items-start justify-between mb-3">
                 <div className="flex-1">
                   <div className="flex items-center space-x-3 mb-2 flex-wrap gap-2">
-                    {question.status !== 'Draft' && (
-                      <span className="text-sm font-medium text-gray-500">
-                        Question #{originalIndex + 1}
-                      </span>
-                    )}
                     <span className={`px-3 py-1 rounded-full text-xs font-medium ${getDifficultyColor(question.difficultyLevel)}`}>
                       {question.difficultyLevel}
                     </span>
@@ -919,6 +915,11 @@ const QuestionList: React.FC<QuestionListProps> = ({
                     {question.status === 'Operational' && (
                       <span className="px-3 py-1 rounded-full text-xs font-medium bg-green-100 text-green-800" title="Operational question">
                         Operational
+                      </span>
+                    )}
+                    {question.comp_code && (
+                      <span className="px-2 py-1 rounded-full text-xs font-medium bg-blue-100 text-blue-800">
+                        {question.comp_code}
                       </span>
                     )}
                   </div>

@@ -10,13 +10,13 @@ lerna-debug.log*
 # Uploads
 backend/uploads/
 uploads/
-*.sql
 node_modules
 dist.zip
 dist
 backend.zip
 dist-ssr
 *.local
+*.sql
 
 # Editor directories and files
 .vscode/*
