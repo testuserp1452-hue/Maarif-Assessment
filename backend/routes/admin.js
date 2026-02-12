@@ -24,6 +24,11 @@ import {
   importStudentsFromCSV,
   importQuestionsFromCSV,
   getTopPerformers,
+  getTopPerformingSchools,
+  getSchoolComparison,
+  getDistributionData,
+  getGradeWisePerformance,
+  getMonthlyTrends,
   getStudentAssessmentResponses,
   generateQuestions,
   overrideAIGrade,
@@ -41,6 +46,11 @@ router.use(adminOnly);
 // Stats
 router.get('/stats', getAdminStats);
 router.get('/top-performers', getTopPerformers);
+router.get('/top-performing-schools', getTopPerformingSchools);
+router.get('/school-comparison', getSchoolComparison);
+router.get('/distribution-data', getDistributionData);
+router.get('/grade-wise-performance', getGradeWisePerformance);
+router.get('/monthly-trends', getMonthlyTrends);
 
 // Students
 router.get('/students', getStudents);
