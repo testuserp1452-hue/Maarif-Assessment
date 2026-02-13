@@ -3385,45 +3385,7 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
               </div>
             </div>
 
-        {/* Debug Panel - Shows current state of optional fields */}
-        {questionType && (formData.standardFocus || formData.contentFocus || formData.feedbackCorrect || formData.feedbackIncorrect) && (
-          <div className="mt-6 p-4 bg-green-50 border border-green-200 rounded-lg">
-            <div className="flex items-center space-x-2 mb-3">
-              <CheckCircle className="h-5 w-5 text-green-600" />
-              <h3 className="text-sm font-semibold text-green-900">Optional Fields Status (Live Preview)</h3>
-            </div>
-            <div className="space-y-2 text-sm">
-              {formData.standardFocus && (
-                <div className="flex items-start space-x-2">
-                  <span className="font-medium text-green-700 min-w-[140px]">Standard Focus:</span>
-                  <span className="text-green-900">{formData.standardFocus}</span>
-                </div>
-              )}
-              {formData.contentFocus && (
-                <div className="flex items-start space-x-2">
-                  <span className="font-medium text-green-700 min-w-[140px]">Content Focus:</span>
-                  <span className="text-green-900">{formData.contentFocus}</span>
-                </div>
-              )}
-              {formData.feedbackCorrect && (
-                <div className="flex items-start space-x-2">
-                  <span className="font-medium text-green-700 min-w-[140px]">Feedback Correct:</span>
-                  <span className="text-green-900">{formData.feedbackCorrect}</span>
-                </div>
-              )}
-              {formData.feedbackIncorrect && (
-                <div className="flex items-start space-x-2">
-                  <span className="font-medium text-green-700 min-w-[140px]">Feedback Incorrect:</span>
-                  <span className="text-green-900">{formData.feedbackIncorrect}</span>
-                </div>
-              )}
-            </div>
-            <p className="mt-3 text-xs text-green-700">
-              ✓ These fields are being tracked in the form state and will be saved when you click "Save Question"
-            </p>
-          </div>
-        )}
-
+    
         <div className="flex justify-end space-x-3 pt-4">
           <button
             type="button"

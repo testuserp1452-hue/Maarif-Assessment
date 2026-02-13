@@ -38,5 +38,4 @@ dist-ssr
 *.tar.lz
 *.tar.lzo
 *.tar.lrz
-*.tar.lzo
-*.tar.lzo
+*.md

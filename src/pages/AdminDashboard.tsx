@@ -265,6 +265,12 @@ const AdminDashboard: React.FC = () => {
   const loadQuestionsWithGrade = async (subjectId: number, page: number = 1, gradeId: number | null = null) => {
     try {
       const response = await adminAPI.getQuestions(subjectId, page, 20, gradeId);
+      
+      // If current page is empty and we're not on page 1, go to page 1
+      if (response.questions.length === 0 && page > 1) {
+        return loadQuestionsWithGrade(subjectId, 1, gradeId);
+      }
+      
       setQuestions(response.questions);
       setCurrentPage(response.pagination.currentPage);
       setTotalPages(response.pagination.totalPages);
@@ -274,26 +280,33 @@ const AdminDashboard: React.FC = () => {
     }
   };
 
-  const handleQuestionCreated = () => {
+  const handleQuestionCreated = async () => {
     setShowQuestionForm(false);
     if (selectedSubject) {
-      loadQuestions(selectedSubject.id, 1);
+      // Load questions for current page to maintain pagination state
+      await loadQuestionsWithGrade(selectedSubject.id, currentPage, selectedGradeFilter);
     }
+    // Also refresh initial data to update stats
     loadInitialData();
   };
 
-  const handleQuestionUpdated = () => {
+  const handleQuestionUpdated = async () => {
     setEditingQuestion(null);
     setShowQuestionForm(false);
     if (selectedSubject) {
-      loadQuestions(selectedSubject.id, 1);
+      // Load questions for the current page to maintain pagination state
+      await loadQuestionsWithGrade(selectedSubject.id, currentPage, selectedGradeFilter);
     }
+    // Also refresh initial data to update stats
+    loadInitialData();
   };
 
-  const handleQuestionDeleted = () => {
+  const handleQuestionDeleted = async () => {
     if (selectedSubject) {
-      loadQuestions(selectedSubject.id, 1);
+      // Load questions for the current page, but if current page becomes empty, go to page 1
+      await loadQuestionsWithGrade(selectedSubject.id, currentPage, selectedGradeFilter);
     }
+    // Also refresh initial data to update stats
     loadInitialData();
   };
 

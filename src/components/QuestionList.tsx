@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Question, Grade } from '../types';
 import { adminAPI, gradesAPI } from '../services/api';
-import { Edit, Trash2, AlertTriangle, Filter, ChevronLeft, ChevronRight, List, CheckCircle2, Type, FileText, ArrowLeftRight, Droplets, Search, X, CheckCircle, XCircle, Clock, Tag, BookOpen } from 'lucide-react';
+import { Edit, Trash2, AlertTriangle, Filter, ChevronLeft, ChevronRight, List, CheckCircle2, Type, FileText, ArrowLeftRight, Droplets, Search, X, CheckCircle, XCircle, Clock, Tag, BookOpen, RefreshCw } from 'lucide-react';
 
 interface QuestionListProps {
   questions: Question[];
@@ -36,6 +36,7 @@ const QuestionList: React.FC<QuestionListProps> = ({
   const [allQuestions, setAllQuestions] = useState<Question[]>([]); // Store all questions when filters are active
   const [loadingAllQuestions, setLoadingAllQuestions] = useState(false);
   const [clientSidePage, setClientSidePage] = useState(1);
+  const [refreshing, setRefreshing] = useState(false);
   const questionsPerPage = 20;
   const searchInputRef = useRef<HTMLInputElement>(null);
 
@@ -294,19 +295,19 @@ const QuestionList: React.FC<QuestionListProps> = ({
       const response = await adminAPI.getQuestions(subjectId, 1, 10000, selectedGrade, statusParam);
       console.log("Questions are:", response.questions);
       setAllQuestions(response.questions || []);
-    } catch (err) {
-      console.error('Failed to fetch all questions:', err);
+    } catch (error) {
+      console.error('Failed to fetch all questions:', error);
       setAllQuestions([]);
     } finally {
       setLoadingAllQuestions(false);
     }
   };
 
-  // Fetch grades on component mount
+  // Fetch grades
   useEffect(() => {
     const fetchGrades = async () => {
       try {
-        const gradesData = await gradesAPI.getActive();
+        const gradesData = await gradesAPI.getAll();
         setGrades(gradesData);
       } catch (err) {
         console.error('Failed to fetch grades:', err);
@@ -314,6 +315,26 @@ const QuestionList: React.FC<QuestionListProps> = ({
     };
     fetchGrades();
   }, []);
+
+  // Refresh questions with current filters
+  const handleRefresh = async () => {
+    if (!subjectId) return;
+    setRefreshing(true);
+    try {
+      if (hasActiveFilters) {
+        // Refresh with filters - fetch all questions again
+        await fetchAllQuestions();
+        setClientSidePage(1); // Reset to first page
+      } else {
+        // Refresh without filters - trigger parent refresh
+        await onDelete(); // This will trigger parent to refresh questions
+      }
+    } catch (error) {
+      console.error('Failed to refresh questions:', error);
+    } finally {
+      setRefreshing(false);
+    }
+  };
 
   // Fetch all questions when filters are active (debounced for search term)
   useEffect(() => {
@@ -598,9 +619,21 @@ const QuestionList: React.FC<QuestionListProps> = ({
 
         {/* Filters Section */}
         <div className="bg-gray-50 border border-gray-200 rounded-lg p-4 mb-6 space-y-4">
-          <div className="flex items-center space-x-2 mb-3">
-            <Filter className="h-4 w-4 text-gray-600" />
-            <h3 className="text-sm font-semibold text-gray-700">Additional Filters</h3>
+          <div className="flex items-center justify-between mb-3">
+            <div className="flex items-center space-x-2">
+              <Filter className="h-4 w-4 text-gray-600" />
+              <h3 className="text-sm font-semibold text-gray-700">Additional Filters</h3>
+            </div>
+            <button
+              type="button"
+              onClick={handleRefresh}
+              disabled={refreshing}
+              className="flex items-center space-x-2 px-3 py-2 bg-blue-600 text-white text-sm font-medium rounded-lg hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+              title="Refresh questions with current filters"
+            >
+              <RefreshCw className={`h-4 w-4 ${refreshing ? 'animate-spin' : ''}`} />
+              <span>{refreshing ? 'Refreshing...' : 'Refresh'}</span>
+            </button>
           </div>
           
           <div className="space-y-4">
