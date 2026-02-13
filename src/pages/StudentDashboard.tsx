@@ -519,17 +519,17 @@ const StudentDashboard: React.FC = () => {
                     <div className="flex flex-wrap items-center gap-3 mb-4">
                       {/* School Tag */}
                       {user?.school && (
-                        <div className="flex items-center space-x-2 px-3 py-1.5 bg-gray-100 rounded-lg border border-gray-200">
-                          <School className="h-4 w-4 text-gray-700" />
-                          <span className="text-sm font-medium text-gray-900">{user.school.name}</span>
+                        <div className="flex items-center space-x-2 px-3 py-1.5 bg-gradient-to-r from-blue-50 to-blue-100 rounded-lg border border-blue-200 shadow-sm">
+                          <School className="h-4 w-4 text-blue-700" />
+                          <span className="text-sm font-semibold text-blue-900">{user.school.name}</span>
                         </div>
                       )}
                       
                       {/* Grade Tag */}
                       {user?.grade && (
-                        <div className="flex items-center space-x-2 px-3 py-1.5 bg-gray-100 rounded-lg border border-gray-200">
-                          <GraduationCap className="h-4 w-4 text-gray-700" />
-                          <span className="text-sm font-medium text-gray-900">{user.grade.display_name}</span>
+                        <div className="flex items-center space-x-2 px-3 py-1.5 bg-gradient-to-r from-purple-50 to-purple-100 rounded-lg border border-purple-200 shadow-sm">
+                          <GraduationCap className="h-4 w-4 text-purple-700" />
+                          <span className="text-sm font-semibold text-purple-900">{user.grade.display_name}</span>
                         </div>
                       )}
                     </div>
@@ -547,12 +547,12 @@ const StudentDashboard: React.FC = () => {
               {/* Academic Statistics */}
               <div className="grid grid-cols-3 gap-6">
                 {/* JOINED */}
-                <div className="text-center">
+                <div className="text-center p-4 bg-gradient-to-br from-blue-50 to-blue-100 rounded-lg border border-blue-200 shadow-sm">
                   <div className="flex justify-center mb-2">
-                    <Calendar className="h-5 w-5 text-gray-600" />
+                    <Calendar className="h-5 w-5 text-blue-600" />
                   </div>
-                  <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">JOINED</p>
-                  <p className="text-base font-bold text-gray-900">
+                  <p className="text-xs font-bold text-blue-700 uppercase tracking-wide mb-2">JOINED</p>
+                  <p className="text-base font-bold text-blue-900">
                     {(() => {
                       const userCreatedAt = (user as any)?.created_at;
                       if (userCreatedAt) {
@@ -569,22 +569,22 @@ const StudentDashboard: React.FC = () => {
                 </div>
 
                 {/* SUBJECTS */}
-                <div className="text-center">
+                <div className="text-center p-4 bg-gradient-to-br from-purple-50 to-purple-100 rounded-lg border border-purple-200 shadow-sm">
                   <div className="flex justify-center mb-2">
-                    <BookOpen className="h-5 w-5 text-gray-600" />
+                    <BookOpen className="h-5 w-5 text-purple-600" />
                   </div>
-                  <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">SUBJECTS</p>
-                  <p className="text-base font-bold text-gray-900">
+                  <p className="text-xs font-bold text-purple-700 uppercase tracking-wide mb-2">SUBJECTS</p>
+                  <p className="text-base font-bold text-purple-900">
                     {loading ? '...' : `${subjects.length} Active`}
                   </p>
                 </div>
 
                 {/* STATUS */}
-                <div className="text-center">
+                <div className="text-center p-4 bg-gradient-to-br from-green-50 to-green-100 rounded-lg border border-green-200 shadow-sm">
                   <div className="flex justify-center mb-2">
-                    <GraduationCap className="h-5 w-5 text-gray-600" />
+                    <GraduationCap className="h-5 w-5 text-green-600" />
                   </div>
-                  <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">STATUS</p>
+                  <p className="text-xs font-bold text-green-700 uppercase tracking-wide mb-2">STATUS</p>
                   <p className="text-base font-bold text-green-600">Active</p>
                 </div>
               </div>
@@ -656,38 +656,39 @@ const StudentDashboard: React.FC = () => {
               {getActiveAssignments().length > 0 ? (
                 <div className="space-y-3 max-h-[420px] overflow-y-auto pr-2 scrollbar-thin scrollbar-thumb-gray-300 scrollbar-track-gray-100 hover:scrollbar-thumb-gray-400">
                   {getActiveAssignments().map((assignment) => (
-                    <div key={assignment.id} className="bg-white rounded-lg p-4 border border-gray-200 shadow-sm hover:shadow-md transition-shadow">
-                      <div className="flex items-center gap-4 flex-wrap">
-                        {/* Left Side - Assessment Icon */}
-                        <div className="flex-shrink-0">
-                          <div className="w-12 h-12 bg-blue-500 rounded-lg flex items-center justify-center">
-                            <FileText className="h-6 w-6 text-white" />
+                    <div key={assignment.id} className="bg-white rounded-lg p-4 border-l-4 border-blue-500 shadow-sm hover:shadow-md transition-all">
+                      <div className="flex items-center justify-between gap-4">
+                        {/* Left Side - Assessment Icon & Details */}
+                        <div className="flex items-center gap-4 flex-1 min-w-0">
+                          <div className="flex-shrink-0">
+                            <div className="w-12 h-12 bg-blue-500 rounded-lg flex items-center justify-center shadow-sm">
+                              <FileText className="h-6 w-6 text-white" />
+                            </div>
                           </div>
-                        </div>
 
-                        {/* Middle Section - Assessment Details */}
-                        <div className="flex-1 min-w-0">
-                          <div className="flex items-center gap-2 mb-1 flex-wrap">
-                            <h3 className="text-base font-bold text-gray-900">{assignment.name}</h3>
-                            <span className={`inline-flex items-center px-2 py-0.5 text-xs font-semibold rounded-md ${
-                              assignment.mode === 'Standard'
-                                ? 'bg-green-100 text-green-700'
-                                : 'bg-purple-100 text-purple-700'
-                            }`}>
-                              {assignment.mode}
-                            </span>
+                          <div className="flex-1 min-w-0">
+                            <div className="flex items-center gap-2 mb-1">
+                              <h3 className="text-base font-bold text-gray-900 truncate">{assignment.name}</h3>
+                              <span className={`inline-flex items-center px-2.5 py-0.5 text-xs font-bold rounded-full ${
+                                assignment.mode === 'Standard'
+                                  ? 'bg-green-100 text-green-700'
+                                  : 'bg-purple-100 text-purple-700'
+                              }`}>
+                                {assignment.mode}
+                              </span>
+                            </div>
+                            <p className="text-sm font-semibold text-gray-600">{assignment.subjectName || `Subject ID: ${assignment.subjectId}`}</p>
+                            {assignment.description && (
+                              <p className="text-xs text-gray-500 mt-1 line-clamp-1">{assignment.description}</p>
+                            )}
                           </div>
-                          <p className="text-sm text-gray-700 mb-1">{assignment.subjectName || `Subject ID: ${assignment.subjectId}`}</p>
-                          {assignment.description && (
-                            <p className="text-xs text-gray-600">{assignment.description}</p>
-                          )}
                         </div>
 
                         {/* Right Side - Start Button */}
                         <div className="flex-shrink-0">
                           <button
                             onClick={() => startAssignment(assignment.id, assignment.mode)}
-                            className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg transition-colors flex items-center gap-2 font-semibold shadow-sm whitespace-nowrap"
+                            className="bg-blue-600 hover:bg-blue-700 text-white px-5 py-2.5 rounded-lg transition-colors flex items-center gap-2 font-bold shadow-sm whitespace-nowrap"
                           >
                             <Play className="h-4 w-4" />
                             <span>Start</span>
@@ -720,7 +721,7 @@ const StudentDashboard: React.FC = () => {
               </div>
 
               {completedAssignments.length > 0 ? (
-                <div className="space-y-3 max-h-96 overflow-y-auto">
+                <div className="space-y-3 max-h-96 overflow-y-auto pr-2 scrollbar-thin scrollbar-thumb-gray-300 scrollbar-track-gray-100 hover:scrollbar-thumb-gray-400">
                   {completedAssignments.map((assignment) => (
                     <div 
                       key={assignment.id} 
@@ -729,59 +730,60 @@ const StudentDashboard: React.FC = () => {
                           viewAssessmentDetails(assignment.assessmentId);
                         }
                       }}
-                      className="bg-white rounded-lg p-4 border border-gray-200 shadow-sm hover:shadow-md transition-all cursor-pointer hover:border-green-300 hover:bg-green-50"
+                      className="bg-white rounded-lg p-4 border-l-4 border-green-500 shadow-sm hover:shadow-md transition-all cursor-pointer"
                     >
-                      <div className="flex items-center gap-4 flex-wrap">
-                        {/* Left Side - Status Icon */}
-                        <div className="flex-shrink-0">
-                          <div className="w-12 h-12 bg-green-100 rounded-full flex items-center justify-center">
-                            <CheckCircle className="h-6 w-6 text-green-600" />
-                          </div>
-                        </div>
-
-                        {/* Middle Section - Assessment Details */}
-                        <div className="flex-1 min-w-0">
-                          <div className="flex items-center gap-2 mb-1 flex-wrap">
-                            <h3 className="text-base font-bold text-gray-900">{assignment.name}</h3>
-                            <span className="inline-flex items-center px-2 py-0.5 text-xs font-semibold rounded-md bg-blue-100 text-blue-700">
-                              {assignment.mode}
-                            </span>
-                          </div>
-                          <p className="text-sm text-gray-700 mb-1">{assignment.subjectName || `Subject ID: ${assignment.subjectId}`}</p>
-                          {assignment.description && (
-                            <p className="text-xs text-gray-600">{assignment.description}</p>
-                          )}
-                        </div>
-
-                        {/* Right Side - Score, Correct, Date */}
-                        <div className="flex items-center gap-4 md:gap-6 flex-shrink-0 flex-wrap">
-                          {/* Score */}
-                          <div className="flex items-center gap-2">
-                            <Eye className="h-4 w-4 text-gray-600 flex-shrink-0" />
-                            <div className="text-sm whitespace-nowrap">
-                              <span className="font-semibold text-gray-900">{assignment.score || 'N/A'}</span>
-                              <span className="text-gray-600 ml-1">Score</span>
+                      <div className="flex items-center justify-between gap-4">
+                        {/* Left Side - Status Icon & Details */}
+                        <div className="flex items-center gap-4 flex-1 min-w-0">
+                          <div className="flex-shrink-0">
+                            <div className="w-12 h-12 bg-green-100 rounded-full flex items-center justify-center shadow-sm">
+                              <CheckCircle className="h-6 w-6 text-green-600" />
                             </div>
                           </div>
 
+                          <div className="flex-1 min-w-0">
+                            <div className="flex items-center gap-2 mb-1">
+                              <h3 className="text-base font-bold text-gray-900 truncate">{assignment.name}</h3>
+                              <span className="inline-flex items-center px-2.5 py-0.5 text-xs font-bold rounded-full bg-green-100 text-green-700">
+                                {assignment.mode}
+                              </span>
+                              <span className="inline-flex items-center px-2.5 py-0.5 text-xs font-bold rounded-full bg-blue-100 text-blue-700">
+                                Completed
+                              </span>
+                            </div>
+                            <p className="text-sm font-semibold text-gray-600">{assignment.subjectName || `Subject ID: ${assignment.subjectId}`}</p>
+                          </div>
+                        </div>
+
+                        {/* Right Side - Stats */}
+                        <div className="flex items-center gap-6 flex-shrink-0">
+                          {/* Score */}
+                          <div className="text-center">
+                            <div className="flex items-center gap-1.5">
+                              <Eye className="h-4 w-4 text-gray-500" />
+                              <span className="text-lg font-bold text-gray-900">{assignment.score || 'N/A'}</span>
+                            </div>
+                            <p className="text-xs text-gray-500 font-medium">Score</p>
+                          </div>
+
                           {/* Correct Answers */}
-                          <div className="flex items-center gap-2">
-                            <Target className="h-4 w-4 text-gray-600 flex-shrink-0" />
-                            <div className="text-sm whitespace-nowrap">
-                              <span className="font-semibold text-gray-900">
+                          <div className="text-center">
+                            <div className="flex items-center gap-1.5">
+                              <Target className="h-4 w-4 text-gray-500" />
+                              <span className="text-lg font-bold text-gray-900">
                                 {assignment.correctAnswers !== null && assignment.assessmentTotalQuestions 
                                   ? `${assignment.correctAnswers}/${assignment.assessmentTotalQuestions}`
                                   : 'N/A'}
                               </span>
-                              <span className="text-gray-600 ml-1">Correct</span>
                             </div>
+                            <p className="text-xs text-gray-500 font-medium">Correct</p>
                           </div>
 
                           {/* Completion Date */}
-                          <div className="flex items-center gap-2">
-                            <Clock className="h-4 w-4 text-gray-600 flex-shrink-0" />
-                            <div className="text-sm whitespace-nowrap">
-                              <span className="font-semibold text-gray-900">
+                          <div className="text-center">
+                            <div className="flex items-center gap-1.5">
+                              <Clock className="h-4 w-4 text-gray-500" />
+                              <span className="text-sm font-bold text-gray-900">
                                 {assignment.completedAt 
                                   ? new Date(assignment.completedAt).toLocaleDateString('en-US', { 
                                       month: 'short', 
@@ -790,9 +792,17 @@ const StudentDashboard: React.FC = () => {
                                     })
                                   : 'N/A'}
                               </span>
-                              <span className="text-gray-600 ml-1">Date</span>
                             </div>
+                            <p className="text-xs text-gray-500 font-medium">Date</p>
                           </div>
+
+                          {/* View Result Button */}
+                          <button
+                            className="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg transition-colors flex items-center gap-2 font-bold shadow-sm whitespace-nowrap"
+                          >
+                            <Eye className="h-4 w-4" />
+                            <span>View Result</span>
+                          </button>
                         </div>
                       </div>
                     </div>

@@ -477,9 +477,9 @@ const SubjectPerformanceDashboard: React.FC<SubjectPerformanceDashboardProps> = 
                     );
                     
                     return (
-                      <div key={schoolName} className="bg-white border border-gray-200 rounded-lg p-4 hover:shadow-md transition-shadow">
+                      <div key={schoolName} className="bg-white border-l-4 border-gray-400 rounded-lg p-5 shadow-sm">
                         <h4 className="font-bold text-lg text-gray-900 mb-4 flex items-center gap-2">
-                          <Building className="h-5 w-5 text-blue-600" />
+                          <Building className="h-5 w-5 text-gray-600" />
                           {schoolName}
                         </h4>
                         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
@@ -487,25 +487,34 @@ const SubjectPerformanceDashboard: React.FC<SubjectPerformanceDashboardProps> = 
                             .filter((subject: any) => selectedSubjects.length === 0 || selectedSubjects.includes(subject.subject_id))
                             .map((subject: any) => {
                               const growthRate = ((subject.eoy_avg - subject.boy_avg) / subject.boy_avg * 100).toFixed(1);
+                              const isPositive = Number(growthRate) > 0;
+                              const isNegative = Number(growthRate) < 0;
                               return (
-                                <div key={`${schoolName}-${subject.subject_id}`} className="bg-gray-50 border border-gray-100 rounded-lg p-3">
-                                  <div className="flex items-center justify-between mb-2">
-                                    <h5 className="font-semibold text-gray-900">{subject.subject_name}</h5>
+                                <div 
+                                  key={`${schoolName}-${subject.subject_id}`} 
+                                  className="bg-white border-l-4 border-gray-300 rounded-lg p-4 shadow-sm"
+                                >
+                                  <div className="flex items-center justify-between mb-3">
+                                    <h5 className="font-bold text-gray-900">
+                                      {subject.subject_name}
+                                    </h5>
                                     {growthRate && getGrowthIcon(Number(growthRate))}
                                   </div>
-                                  <div className="space-y-1 text-sm">
+                                  <div className="space-y-2 text-sm">
                                     <div className="flex justify-between">
-                                      <span className="text-gray-600">BOY:</span>
-                                      <span className="font-semibold text-gray-900">{subject.boy_avg ? Number(subject.boy_avg).toFixed(1) : 'N/A'}</span>
+                                      <span className="text-gray-700 font-medium">BOY:</span>
+                                      <span className="font-bold text-gray-900">{subject.boy_avg ? Number(subject.boy_avg).toFixed(1) : 'N/A'}</span>
                                     </div>
                                     <div className="flex justify-between">
-                                      <span className="text-gray-600">EOY:</span>
-                                      <span className="font-semibold text-gray-900">{subject.eoy_avg ? Number(subject.eoy_avg).toFixed(1) : 'N/A'}</span>
+                                      <span className="text-gray-700 font-medium">EOY:</span>
+                                      <span className="font-bold text-gray-900">{subject.eoy_avg ? Number(subject.eoy_avg).toFixed(1) : 'N/A'}</span>
                                     </div>
-                                    <div className="border-t border-gray-200 pt-1 mt-1">
+                                    <div className="border-t-2 border-gray-200 pt-2 mt-2">
                                       <div className="flex justify-between items-center">
-                                        <span className="text-gray-600 font-medium">Growth:</span>
-                                        <span className={`font-bold ${Number(growthRate) > 0 ? 'text-green-600' : Number(growthRate) < 0 ? 'text-red-600' : 'text-gray-600'}`}>
+                                        <span className="font-bold text-gray-900">
+                                          Growth:
+                                        </span>
+                                        <span className={`font-bold text-lg ${isPositive ? 'text-green-600' : isNegative ? 'text-red-600' : 'text-gray-600'}`}>
                                           {growthRate ? `${growthRate}%` : 'N/A'}
                                         </span>
                                       </div>
@@ -526,25 +535,34 @@ const SubjectPerformanceDashboard: React.FC<SubjectPerformanceDashboardProps> = 
                     .filter((subject: any) => selectedSubjects.length === 0 || selectedSubjects.includes(subject.subject_id))
                     .map((subject: any) => {
                       const growthRate = getGrowthRate(subject);
+                      const isPositive = growthRate && Number(growthRate) > 0;
+                      const isNegative = growthRate && Number(growthRate) < 0;
                       return (
-                        <div key={subject.subject_id} className="bg-white border border-gray-200 rounded-lg p-4 hover:shadow-md transition-shadow">
-                          <div className="flex items-center justify-between mb-3">
-                            <h4 className="font-semibold text-gray-900">{subject.subject_name}</h4>
+                        <div 
+                          key={subject.subject_id} 
+                          className="bg-white border-l-4 border-gray-300 rounded-lg p-5 shadow-md hover:shadow-lg transition-shadow"
+                        >
+                          <div className="flex items-center justify-between mb-4">
+                            <h4 className="font-bold text-lg text-gray-900">
+                              {subject.subject_name}
+                            </h4>
                             {growthRate && getGrowthIcon(Number(growthRate))}
                           </div>
                           <div className="space-y-2 text-sm">
                             <div className="flex justify-between items-center py-1">
-                              <span className="text-gray-600">BOY:</span>
-                              <span className="font-semibold text-gray-900">{subject.boy_avg ? Number(subject.boy_avg).toFixed(1) : 'N/A'}</span>
+                              <span className="text-gray-700 font-medium">BOY:</span>
+                              <span className="font-bold text-gray-900">{subject.boy_avg ? Number(subject.boy_avg).toFixed(1) : 'N/A'}</span>
                             </div>
                             <div className="flex justify-between items-center py-1">
-                              <span className="text-gray-600">EOY:</span>
-                              <span className="font-semibold text-gray-900">{subject.eoy_avg ? Number(subject.eoy_avg).toFixed(1) : 'N/A'}</span>
+                              <span className="text-gray-700 font-medium">EOY:</span>
+                              <span className="font-bold text-gray-900">{subject.eoy_avg ? Number(subject.eoy_avg).toFixed(1) : 'N/A'}</span>
                             </div>
-                            <div className="border-t border-gray-200 pt-2 mt-2">
+                            <div className="border-t-2 border-gray-200 pt-3 mt-3">
                               <div className="flex justify-between items-center">
-                                <span className="text-gray-600 font-medium">Growth:</span>
-                                <span className={`font-bold text-lg ${Number(growthRate) > 0 ? 'text-green-600' : Number(growthRate) < 0 ? 'text-red-600' : 'text-gray-600'}`}>
+                                <span className="font-bold text-gray-900">
+                                  Growth:
+                                </span>
+                                <span className={`font-bold text-xl ${isPositive ? 'text-green-600' : isNegative ? 'text-red-600' : 'text-gray-600'}`}>
                                   {growthRate ? `${growthRate}%` : 'N/A'}
                                 </span>
                               </div>
