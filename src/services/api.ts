@@ -1,8 +1,8 @@
 import axios from 'axios';
 import { Subject, Question, Assessment, AssessmentResponse, DashboardData, AdminStats, School, Grade, AssessmentConfiguration, Competency, CompetencyStats, PaginationInfo, StartAssessmentResponse, AssessmentSubmission } from '../types';
 
-const API_BASE_URL = 'https://maarif-assessment.legatolxp.online/api/';
-//  const API_BASE_URL = 'http://localhost:5000/api';
+// const API_BASE_URL = 'https://maarif-assessment.legatolxp.online/api/';
+ const API_BASE_URL = 'http://localhost:5000/api';
 
 const api = axios.create({
   baseURL: API_BASE_URL,
@@ -527,6 +527,11 @@ export const assignmentsAPI = {
     return response.data;
   },
 
+  toggleActive: async (id: number) => {
+    const response = await api.patch(`/admin/assignments/${id}/toggle-active`);
+    return response.data;
+  },
+
   getStudentResponses: async (assessmentId: number) => {
     const response = await api.get(`/admin/assessments/${assessmentId}/responses`);
     return response.data;
@@ -553,8 +558,9 @@ export const studentAPI = {
     return response.data;
   },
 
-  getDashboardData: async (): Promise<DashboardData[]> => {
-    const response = await api.get('/student/assessments/dashboard');
+  getDashboardData: async (term?: string): Promise<DashboardData[]> => {
+    const url = term ? `/student/assessments/dashboard?term=${term}` : '/student/assessments/dashboard';
+    const response = await api.get(url);
     return response.data;
   },
 
@@ -630,6 +636,16 @@ export const studentAPI = {
 
   getCompetencyFeedback: async (assessmentId: number, competencyId: number) => {
     const response = await api.get(`/student/assessments/${assessmentId}/competencies/${competencyId}/feedback`);
+    return response.data;
+  },
+
+  getAvailableTerms: async () => {
+    const response = await api.get('/student/assessments/terms');
+    return response.data;
+  },
+
+  getComparisonData: async () => {
+    const response = await api.get('/student/reports/comparison-data');
     return response.data;
   }
 };

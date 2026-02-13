@@ -61,9 +61,6 @@ const ReportsPage: React.FC = () => {
   const navigate = useNavigate();
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [loading, setLoading] = useState(true);
-  const [currentStudentIndex, setCurrentStudentIndex] = useState(0);
-  const [selectedTerm, setSelectedTerm] = useState('');
-  const [availableTerms, setAvailableTerms] = useState<string[]>([]);
   
   // Data states
   const [subjectScores, setSubjectScores] = useState<SubjectScore[]>([]);
@@ -88,33 +85,15 @@ const ReportsPage: React.FC = () => {
   const [aiLoading, setAiLoading] = useState(false);
 
   useEffect(() => {
-    loadAvailableTerms();
+    loadReportData();
   }, []);
-
-  useEffect(() => {
-    if (selectedTerm) {
-      loadReportData();
-    }
-  }, [selectedTerm]);
-
-  const loadAvailableTerms = async () => {
-    try {
-      const terms = await studentAPI.getAvailableTerms();
-      setAvailableTerms(terms);
-      if (terms.length > 0) {
-        setSelectedTerm(terms[0]); // Set the most recent term as default
-      }
-    } catch (error) {
-      console.error('Failed to load available terms:', error);
-    }
-  };
 
   const loadReportData = async () => {
     try {
       setLoading(true);
       
-      // Fetch dashboard data with term filter
-      const data = await studentAPI.getDashboardData(selectedTerm);
+      // Fetch dashboard data
+      const data = await studentAPI.getDashboardData();
       
       // Fetch real comparison data from backend
       const comparisonDataFromAPI = await studentAPI.getComparisonData();
@@ -214,9 +193,9 @@ const ReportsPage: React.FC = () => {
           const prevScore = prevAssessment.ritScore || prevAssessment.rit_score || 0;
           const currentScore = currentAssessment.ritScore || currentAssessment.rit_score || 0;
           
-          // Calculate expected growth (typically 5-10 points per assessment period)
-          const expectedGrowth = 8; // Standard expected growth
-          const targetScore = prevScore + expectedGrowth;
+          // Use previous score as the baseline target
+          // This shows if the student improved from their last assessment
+          const targetScore = prevScore;
           
           // Get period and year from current assessment
           const period = currentAssessment.assessmentPeriod || currentAssessment.assessment_period || 'Assessment';
@@ -237,17 +216,17 @@ const ReportsPage: React.FC = () => {
         // Keep only the most recent 2 goals
         setGrowthGoals(goals.reverse().slice(0, 2));
       } else if (allAssessmentsData.length === 1) {
-        // If only one assessment, create a future goal
+        // If only one assessment, show current score as baseline
         const assessment = allAssessmentsData[0];
         const currentScore = assessment.ritScore || assessment.rit_score || 0;
-        const period = assessment.assessmentPeriod || assessment.assessment_period || 'Next Assessment';
+        const period = assessment.assessmentPeriod || assessment.assessment_period || 'Current';
         const year = new Date(assessment.dateTaken || assessment.date_taken).getFullYear();
         const subjectName = assessment.subjectName || 'Subject';
         
         setGrowthGoals([
           {
-            period: `${subjectName} ${period} ${year + 1}`,
-            targetScore: currentScore + 10,
+            period: `${subjectName} ${period} ${year}`,
+            targetScore: currentScore,
             actualScore: currentScore,
             status: 'IN PROGRESS'
           }
@@ -364,9 +343,13 @@ const ReportsPage: React.FC = () => {
       };
       
       // Call AI service (you'll need to create this endpoint)
-      const response = await fetch('/api/student/generate-report-insights', {
+      const token = localStorage.getItem('token');
+      const response = await fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:5000'}/api/student/generate-report-insights`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`
+        },
         body: JSON.stringify(prompt)
       });
       
@@ -478,53 +461,14 @@ const ReportsPage: React.FC = () => {
             
             {/* Header Section */}
             <div className="bg-gradient-to-r from-gray-600 to-gray-700 rounded-t-xl p-4 text-white">
-              <div className="flex items-center justify-between mb-4">
-                <div className="flex items-center space-x-4">
-                  <span className="text-sm font-medium">Term:</span>
-                  <select 
-                    value={selectedTerm}
-                    onChange={(e) => setSelectedTerm(e.target.value)}
-                    className="bg-gray-700 text-white px-4 py-2 rounded border border-gray-600 text-sm"
-                  >
-                    {availableTerms.map((term) => (
-                      <option key={term} value={term}>{term}</option>
-                    ))}
-                  </select>
-                </div>
-                
-                <div className="flex items-center space-x-2">
-                  <button className="p-2 hover:bg-gray-600 rounded">
-                    <Users className="h-5 w-5" />
-                  </button>
-                </div>
-              </div>
               
-              {/* Student Navigation */}
-              <div className="flex items-center justify-between">
-                <button 
-                  onClick={() => setCurrentStudentIndex(Math.max(0, currentStudentIndex - 1))}
-                  className="p-2 hover:bg-gray-600 rounded"
-                >
-                  <ChevronLeft className="h-6 w-6" />
-                </button>
-                
-                <div className="flex-1 text-center">
-                  <h1 className="text-2xl font-bold">
-                    {user?.firstName && user?.lastName 
-                      ? `${user.firstName} ${user.lastName}`
-                      : user?.username || 'Student'}
-                  </h1>
-                  <p className="text-sm text-gray-300">
-                    TR Grade: {user?.grade?.display_name || 'N/A'} • ID: {user?.id || 'N/A'}
-                  </p>
-                </div>
-                
-                <button 
-                  onClick={() => setCurrentStudentIndex(currentStudentIndex + 1)}
-                  className="p-2 hover:bg-gray-600 rounded"
-                >
-                  <ChevronRight className="h-6 w-6" />
-                </button>
+              {/* Student Info */}
+              <div className="text-center">
+                <h1 className="text-2xl font-bold">
+                  {user?.firstName && user?.lastName 
+                    ? `${user.firstName} ${user.lastName}`
+                    : user?.username || 'Student'}
+                </h1>
               </div>
             </div>
 
@@ -632,24 +576,21 @@ const ReportsPage: React.FC = () => {
                     </div>
                   ) : aiInsights ? (
                     <>
-                      <div className="flex items-start space-x-2 mb-2">
-                        <TrendingUp className="h-4 w-4 text-green-600 flex-shrink-0 mt-0.5" />
-                        <p className="text-sm text-gray-700">
-                          <strong>Performance Strength:</strong> {aiInsights.strengthAnalysis}
+                      <div className="mb-3 p-3 bg-green-50 border-l-4 border-green-500 rounded">
+                        <p className="text-sm text-gray-800">
+                          <span className="font-bold text-green-700">Performance Strength:</span> {aiInsights.strengthAnalysis}
                         </p>
                       </div>
                       
-                      <div className="flex items-start space-x-2 mb-2">
-                        <Target className="h-4 w-4 text-orange-600 flex-shrink-0 mt-0.5" />
-                        <p className="text-sm text-gray-700">
-                          <strong>Focus areas for improvement:</strong> {aiInsights.focusAreas}
+                      <div className="mb-3 p-3 bg-orange-50 border-l-4 border-orange-500 rounded">
+                        <p className="text-sm text-gray-800">
+                          <span className="font-bold text-orange-700">Focus areas for improvement:</span> {aiInsights.focusAreas}
                         </p>
                       </div>
                       
-                      <div className="flex items-start space-x-2 mb-2">
-                        <TrendingUp className="h-4 w-4 text-blue-600 flex-shrink-0 mt-0.5" />
-                        <p className="text-sm text-gray-700">
-                          <strong>Growth trend:</strong> {aiInsights.growthTrend}
+                      <div className="mb-3 p-3 bg-blue-50 border-l-4 border-blue-500 rounded">
+                        <p className="text-sm text-gray-800">
+                          <span className="font-bold text-blue-700">Growth trend:</span> {aiInsights.growthTrend}
                         </p>
                       </div>
                       
@@ -660,43 +601,49 @@ const ReportsPage: React.FC = () => {
                     </>
                   ) : subjectScores.length > 0 ? (
                     <>
-                      <p className="text-sm text-gray-700 mb-2">
-                        <strong>Compared to overall scores,</strong> {user?.firstName || 'Student'} has a strength in {subjectScores[0]?.subjectName || 'core subjects'}
-                        {subjectScores[0] && comparisonData.gradeAverage > 0 && subjectScores[0].score > comparisonData.gradeAverage && (
-                          <>, performing {subjectScores[0].score - comparisonData.gradeAverage} points above the grade average</>
-                        )}. 
-                        As a student, take advantage of this strength when learning new material.
-                      </p>
+                      <div className="mb-3 p-3 bg-blue-50 border-l-4 border-blue-500 rounded">
+                        <p className="text-sm text-gray-800">
+                          <span className="font-bold text-blue-700">Compared to overall scores,</span> {user?.firstName || 'Student'} has a strength in {subjectScores[0]?.subjectName || 'core subjects'}
+                          {subjectScores[0] && comparisonData.gradeAverage > 0 && subjectScores[0].score > comparisonData.gradeAverage && (
+                            <>, performing {subjectScores[0].score - comparisonData.gradeAverage} points above the grade average</>
+                          )}. 
+                          As a student, take advantage of this strength when learning new material.
+                        </p>
+                      </div>
                       
                       {competencies.length > 0 && competencies[0] && (
-                        <p className="text-sm text-gray-700">
-                          <strong>Focus areas for improvement:</strong> {competencies[0].competencyName} 
-                          {competencies[0].finalScore || competencies[0].score ? 
-                            ` (${Math.round(competencies[0].finalScore || competencies[0].score)}%)` : ''
-                          }. Visit Instructional Areas for more details about which goals and concepts to study.
-                        </p>
+                        <div className="mb-3 p-3 bg-orange-50 border-l-4 border-orange-500 rounded">
+                          <p className="text-sm text-gray-800">
+                            <span className="font-bold text-orange-700">Focus areas for improvement:</span> {competencies[0].competencyName} 
+                            {competencies[0].finalScore || competencies[0].score ? 
+                              ` (${Math.round(competencies[0].finalScore || competencies[0].score)}%)` : ''
+                            }. Visit Instructional Areas for more details about which goals and concepts to study.
+                          </p>
+                        </div>
                       )}
                       
                       {allAssessments.length >= 2 && (
-                        <p className="text-sm text-gray-700 mt-2">
-                          <strong>Growth trend:</strong> You've completed {allAssessments.length} assessments. 
-                          {(() => {
-                            const sorted = [...allAssessments].sort((a, b) => 
-                              new Date(a.dateTaken).getTime() - new Date(b.dateTaken).getTime()
-                            );
-                            const firstScore = sorted[0].ritScore || sorted[0].rit_score || 0;
-                            const lastScore = sorted[sorted.length - 1].ritScore || sorted[sorted.length - 1].rit_score || 0;
-                            const growth = lastScore - firstScore;
-                            
-                            if (growth > 0) {
-                              return ` Your score has improved by ${growth} points since your first assessment. Keep up the excellent work!`;
-                            } else if (growth < 0) {
-                              return ` Focus on consistent practice to improve your scores.`;
-                            } else {
-                              return ` Your scores are stable. Challenge yourself with more difficult material to continue growing.`;
-                            }
-                          })()}
-                        </p>
+                        <div className="mb-3 p-3 bg-green-50 border-l-4 border-green-500 rounded">
+                          <p className="text-sm text-gray-800">
+                            <span className="font-bold text-green-700">Growth trend:</span> You've completed {allAssessments.length} assessments. 
+                            {(() => {
+                              const sorted = [...allAssessments].sort((a, b) => 
+                                new Date(a.dateTaken).getTime() - new Date(b.dateTaken).getTime()
+                              );
+                              const firstScore = sorted[0].ritScore || sorted[0].rit_score || 0;
+                              const lastScore = sorted[sorted.length - 1].ritScore || sorted[sorted.length - 1].rit_score || 0;
+                              const growth = lastScore - firstScore;
+                              
+                              if (growth > 0) {
+                                return ` Your score has improved by ${growth} points since your first assessment. Keep up the excellent work!`;
+                              } else if (growth < 0) {
+                                return ` Focus on consistent practice to improve your scores.`;
+                              } else {
+                                return ` Your scores are stable. Challenge yourself with more difficult material to continue growing.`;
+                              }
+                            })()}
+                          </p>
+                        </div>
                       )}
                     </>
                   ) : (
@@ -872,10 +819,10 @@ const ReportsPage: React.FC = () => {
                         <div key={index} className="p-3 bg-gray-50 rounded-lg">
                           <div className="flex items-center justify-between mb-1">
                             <span className="text-sm font-bold text-gray-600 uppercase">{goal.period}</span>
-                            <span className="text-sm text-gray-600 font-semibold">Target: {goal.targetScore}</span>
+                            <span className="text-sm text-gray-600 font-semibold">Previous: {goal.targetScore}</span>
                           </div>
                           <div className="text-3xl font-bold text-gray-900 mb-1">{goal.actualScore}</div>
-                          <div className="text-sm text-gray-600 font-semibold mb-2">Actual Score Achieved</div>
+                          <div className="text-sm text-gray-600 font-semibold mb-2">Current Score</div>
                           
                           <div className="border-t border-gray-200 pt-2">
                             <div className="flex items-center justify-between mb-1">
@@ -884,12 +831,12 @@ const ReportsPage: React.FC = () => {
                                   ? 'bg-green-100 text-green-700' 
                                   : goal.status === 'IN PROGRESS'
                                   ? 'bg-blue-100 text-blue-700'
-                                  : 'bg-red-100 text-red-700'
+                                  : 'bg-orange-100 text-orange-700'
                               }`}>
-                                {goal.status}
+                                {goal.status === 'MET' ? 'GROWTH' : goal.status === 'NOT MET' ? 'NEEDS FOCUS' : goal.status}
                               </span>
                               <div className="text-right">
-                                <p className="text-sm text-gray-600 font-semibold">Growth: {goal.actualScore - goal.targetScore > 0 ? '+' : ''}{goal.actualScore - goal.targetScore}</p>
+                                <p className="text-sm text-gray-600 font-semibold">Change: {goal.actualScore - goal.targetScore > 0 ? '+' : ''}{goal.actualScore - goal.targetScore}</p>
                               </div>
                             </div>
                             
@@ -897,16 +844,16 @@ const ReportsPage: React.FC = () => {
                               <div className="mt-2 p-2 bg-green-50 rounded">
                                 <p className="text-sm text-green-700 font-bold flex items-center space-x-1">
                                   <TrendingUp className="h-3 w-3" />
-                                  <span>Exceeded target by {goal.actualScore - goal.targetScore} points</span>
+                                  <span>Improved by {goal.actualScore - goal.targetScore} points from previous assessment</span>
                                 </p>
                               </div>
                             )}
                             
                             {goal.status === 'NOT MET' && (
-                              <div className="mt-2 p-2 bg-red-50 rounded">
-                                <p className="text-sm text-red-700 font-bold flex items-center space-x-1">
+                              <div className="mt-2 p-2 bg-orange-50 rounded">
+                                <p className="text-sm text-orange-700 font-bold flex items-center space-x-1">
                                   <Target className="h-3 w-3" />
-                                  <span>Missed target by {goal.targetScore - goal.actualScore} points</span>
+                                  <span>Score decreased by {goal.targetScore - goal.actualScore} points from previous assessment</span>
                                 </p>
                               </div>
                             )}
