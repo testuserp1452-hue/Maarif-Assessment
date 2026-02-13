@@ -988,3 +988,67 @@ export const getAssignmentStudents = async (req, res) => {
     });
   }
 };
+
+
+// Toggle assignment active status
+export const toggleAssignmentActive = async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    // Check if assignment exists and get current status
+    const assignment = await executeQuery(`
+      SELECT id, is_active, name
+      FROM assignments
+      WHERE id = ?
+    `, [id]);
+
+    if (assignment.length === 0) {
+      return res.status(404).json({
+        error: 'Assignment not found',
+        code: 'ASSIGNMENT_NOT_FOUND'
+      });
+    }
+
+    const currentStatus = assignment[0].is_active;
+    const newStatus = currentStatus ? 0 : 1;
+
+    // Update the status
+    await executeQuery(`
+      UPDATE assignments
+      SET is_active = ?, updated_at = CURRENT_TIMESTAMP
+      WHERE id = ?
+    `, [newStatus, id]);
+
+    // Get updated assignment
+    const updatedAssignment = await executeQuery(`
+      SELECT 
+        a.id,
+        a.name,
+        a.description,
+        a.subject_id as subjectId,
+        a.grade_id as gradeId,
+        a.time_limit_minutes as timeLimitMinutes,
+        a.total_questions as totalQuestions,
+        a.is_active as isActive,
+        a.is_published as isPublished,
+        a.assignment_mode as mode,
+        s.name as subjectName,
+        g.display_name as gradeName
+      FROM assignments a
+      JOIN subjects s ON a.subject_id = s.id
+      JOIN grades g ON a.grade_id = g.id
+      WHERE a.id = ?
+    `, [id]);
+
+    res.json({
+      message: `Assignment ${newStatus ? 'activated' : 'deactivated'} successfully`,
+      assignment: updatedAssignment[0]
+    });
+  } catch (error) {
+    console.error('Error toggling assignment status:', error);
+    res.status(500).json({
+      error: 'Failed to toggle assignment status',
+      code: 'TOGGLE_ASSIGNMENT_ERROR'
+    });
+  }
+};

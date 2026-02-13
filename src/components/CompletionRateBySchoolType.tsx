@@ -2,6 +2,8 @@ import React, { useState, useEffect } from 'react';
 import { adminAPI } from '../services/api';
 import { AlertCircle } from 'lucide-react';
 
+// Version 2.0 - Updated chart with background highlights and improved styling
+
 interface SchoolCompletionData {
   schoolId: number;
   schoolName: string;
@@ -40,150 +42,78 @@ const CompletionRateBySchoolType: React.FC = () => {
   const renderChart = () => {
     if (!data) return null;
 
-    const width = 1000;
-    const height = 400;
-    const padding = { top: 60, right: 40, bottom: 100, left: 80 };
-    const chartWidth = width - padding.left - padding.right;
-    const chartHeight = height - padding.top - padding.bottom;
+    // Flatten all schools into a single array with their type
+    const allSchools: Array<SchoolCompletionData & { typeName: string; typeColor: string }> = [];
+    
+    data.international.forEach(school => {
+      allSchools.push({ ...school, typeName: 'International', typeColor: '#a855f7' });
+    });
+    
+    data.national.forEach(school => {
+      allSchools.push({ ...school, typeName: 'National', typeColor: '#06b6d4' });
+    });
+    
+    data.nationalAndInternational.forEach(school => {
+      allSchools.push({ ...school, typeName: 'National & International', typeColor: '#ec4899' });
+    });
 
-    // Y-axis scale 0-100%
-    const yScale = 100;
-
-    // Group data by school type
-    const groups = [
-      { name: 'International', schools: data.international, color: '#a855f7' },
-      { name: 'National', schools: data.national, color: '#06b6d4' },
-      { name: 'National & International', schools: data.nationalAndInternational, color: '#ec4899' }
-    ];
-
-    // Calculate positions
-    const groupWidth = chartWidth / groups.length;
-    const barWidth = 24;
-    const barSpacing = 8;
+    // Sort by completion rate descending
+    allSchools.sort((a, b) => b.completionRate - a.completionRate);
 
     return (
-      <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-auto">
-        {/* Grid lines */}
-        {[0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100].map((value, index) => {
-          const y = padding.top + chartHeight - (value / yScale) * chartHeight;
-          return (
-            <g key={index}>
-              <line
-                x1={padding.left}
-                y1={y}
-                x2={width - padding.right}
-                y2={y}
-                stroke="#e5e7eb"
-                strokeWidth="1"
-                opacity="0.3"
-              />
-              <text
-                x={padding.left - 15}
-                y={y + 4}
-                textAnchor="end"
-                fontSize="11"
-                fill="#6b7280"
-                fontWeight="400"
-              >
-                {value}.00
-              </text>
-            </g>
-          );
-        })}
+      <div className="space-y-3">
+        {allSchools.map((school, index) => (
+          <div key={school.schoolId} className="flex items-center gap-4">
+            {/* School Name */}
+            <div className="w-48 text-right">
+              <p className="text-sm font-semibold text-gray-700 truncate" title={school.schoolName}>
+                {school.schoolName}
+              </p>
+              <p className="text-xs text-gray-500">{school.typeName}</p>
+            </div>
 
-        {/* Render each group */}
-        {groups.map((group, groupIndex) => {
-          const groupX = padding.left + groupWidth * groupIndex;
-          const groupCenterX = groupX + groupWidth / 2;
-          
-          // Calculate total width needed for all bars in this group
-          const totalBarsWidth = group.schools.length * barWidth + (group.schools.length - 1) * barSpacing;
-          const startX = groupCenterX - totalBarsWidth / 2;
+            {/* Bar */}
+            <div className="flex-1 flex items-center gap-3">
+              <div className="flex-1 bg-gray-100 rounded-full h-8 relative overflow-hidden">
+                <div
+                  className="h-full rounded-full transition-all duration-1000 ease-out flex items-center justify-end pr-3"
+                  style={{
+                    width: `${school.completionRate}%`,
+                    backgroundColor: school.typeColor,
+                    minWidth: school.completionRate > 0 ? '40px' : '0'
+                  }}
+                >
+                  {school.completionRate > 5 && (
+                    <span className="text-xs font-bold text-white">
+                      {school.completionRate}%
+                    </span>
+                  )}
+                </div>
+              </div>
 
-          return (
-            <g key={groupIndex}>
-              {/* Bars for each school in the group */}
-              {group.schools.map((school, schoolIndex) => {
-                const x = startX + schoolIndex * (barWidth + barSpacing);
-                const barHeight = (school.completionRate / yScale) * chartHeight;
-                const y = padding.top + chartHeight - barHeight;
+              {/* Percentage outside bar if too small */}
+              {school.completionRate <= 5 && school.completionRate > 0 && (
+                <span className="text-xs font-bold text-gray-700 w-12">
+                  {school.completionRate}%
+                </span>
+              )}
+              {school.completionRate === 0 && (
+                <span className="text-xs font-bold text-gray-400 w-12">
+                  0%
+                </span>
+              )}
+            </div>
 
-                return (
-                  <g key={schoolIndex}>
-                    <rect
-                      x={x}
-                      y={y}
-                      width={barWidth}
-                      height={barHeight}
-                      fill={group.color}
-                      fillOpacity="0.8"
-                      rx="3"
-                    />
-                    {school.completionRate > 0 && (
-                      <text
-                        x={x + barWidth / 2}
-                        y={y - 8}
-                        textAnchor="middle"
-                        fontSize="11"
-                        fill="#374151"
-                        fontWeight="600"
-                      >
-                        {school.completionRate}%
-                      </text>
-                    )}
-                    <circle
-                      cx={x + barWidth / 2}
-                      cy={y}
-                      r="12"
-                      fill="transparent"
-                      className="cursor-pointer"
-                    >
-                      <title>{`${school.schoolName}: ${school.completionRate}%`}</title>
-                    </circle>
-                  </g>
-                );
-              })}
-
-              {/* Group label */}
-              <text
-                x={groupCenterX}
-                y={height - padding.bottom + 30}
-                textAnchor="middle"
-                fontSize="14"
-                fill={group.color}
-                fontWeight="700"
-              >
-                {group.name}
-              </text>
-              
-              {/* School count */}
-              <text
-                x={groupCenterX}
-                y={height - padding.bottom + 50}
-                textAnchor="middle"
-                fontSize="12"
-                fill="#9ca3af"
-                fontWeight="400"
-              >
-                ({group.schools.length} school{group.schools.length !== 1 ? 's' : ''})
-              </text>
-            </g>
-          );
-        })}
-
-        {/* Y-axis label */}
-        <text
-          x={padding.left - 60}
-          y={padding.top + chartHeight / 2}
-          textAnchor="middle"
-          fontSize="12"
-          fill="#6b7280"
-          fontWeight="500"
-          transform={`rotate(-90, ${padding.left - 60}, ${padding.top + chartHeight / 2})`}
-        >
-          Completion Rate (%)
-        </text>
-      </svg>
+            {/* Stats */}
+            <div className="text-right w-24">
+              <p className="text-xs text-gray-600">
+                {school.totalCompleted}/{school.totalAssigned}
+              </p>
+              <p className="text-xs text-gray-400">completed</p>
+            </div>
+          </div>
+        ))}
+      </div>
     );
   };
 
@@ -205,7 +135,7 @@ const CompletionRateBySchoolType: React.FC = () => {
   }
 
   return (
-    <div className="bg-white rounded-xl border-2 border-gray-200 p-6 space-y-6">
+    <div className="bg-white rounded-xl border-2 border-gray-200 p-6 space-y-4">
       {/* Header */}
       <div>
         <h2 className="text-xl font-bold text-gray-900">Completion Rate</h2>
@@ -214,8 +144,24 @@ const CompletionRateBySchoolType: React.FC = () => {
         </p>
       </div>
 
+      {/* Legend */}
+      <div className="flex flex-wrap gap-4 pb-4 border-b border-gray-200">
+        <div className="flex items-center gap-2">
+          <div className="w-4 h-4 rounded" style={{ backgroundColor: '#a855f7' }}></div>
+          <span className="text-sm font-medium text-gray-700">International</span>
+        </div>
+        <div className="flex items-center gap-2">
+          <div className="w-4 h-4 rounded" style={{ backgroundColor: '#06b6d4' }}></div>
+          <span className="text-sm font-medium text-gray-700">National</span>
+        </div>
+        <div className="flex items-center gap-2">
+          <div className="w-4 h-4 rounded" style={{ backgroundColor: '#ec4899' }}></div>
+          <span className="text-sm font-medium text-gray-700">National & International</span>
+        </div>
+      </div>
+
       {/* Chart */}
-      <div className="bg-gray-50 rounded-xl border border-gray-200 p-6">
+      <div className="max-h-96 overflow-y-auto pr-2">
         {renderChart()}
       </div>
     </div>

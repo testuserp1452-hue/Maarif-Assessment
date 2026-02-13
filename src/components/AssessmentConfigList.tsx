@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AssessmentConfiguration, Grade, Subject } from '../types';
 import { assessmentConfigAPI, gradesAPI, subjectsAPI, assignmentsAPI } from '../services/api';
-import { Edit, Trash2, Plus, Filter, Clock, Hash, AlertTriangle, Eye, UserPlus, ChevronLeft, ChevronRight, Search, X } from 'lucide-react';
+import { Edit, Trash2, Plus, Filter, Clock, Hash, AlertTriangle, Eye, UserPlus, ChevronLeft, ChevronRight, Search, X, Power } from 'lucide-react';
 import AssessmentConfigForm from './AssessmentConfigForm';
 import AssignmentViewModal from './AssignmentViewModal';
 import AssessmentQuestionsModal from './AssessmentQuestionsModal';
@@ -190,6 +190,23 @@ const AssessmentConfigList: React.FC = () => {
     } catch (err) {
       console.error('Error deleting assignment:', err);
       alert('Failed to delete assignment');
+    }
+  };
+
+  const handleToggleActive = async (id: number, currentStatus: boolean) => {
+    try {
+      const response = await assignmentsAPI.toggleActive(id);
+      // Update the assignment in the list
+      setAssignments(assigns => 
+        assigns.map(assignment => 
+          assignment.id === id 
+            ? { ...assignment, isActive: response.assignment.isActive }
+            : assignment
+        )
+      );
+    } catch (err) {
+      console.error('Error toggling assignment status:', err);
+      alert('Failed to toggle assignment status');
     }
   };
 
@@ -445,6 +462,17 @@ const AssessmentConfigList: React.FC = () => {
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap text-sm font-medium" onClick={(e) => e.stopPropagation()}>
                         <div className="flex items-center space-x-2">
+                          <button
+                            onClick={() => handleToggleActive(assignment.id, assignment.isActive)}
+                            className={`${
+                              assignment.isActive 
+                                ? 'text-green-600 hover:text-green-900' 
+                                : 'text-gray-400 hover:text-gray-600'
+                            } transition-colors`}
+                            title={assignment.isActive ? 'Deactivate Assignment' : 'Activate Assignment'}
+                          >
+                            <Power className="h-4 w-4" />
+                          </button>
                           <button
                             onClick={() => navigate(`/admin/assessments/edit/${assignment.id}`)}
                             className="text-blue-600 hover:text-blue-900 transition-colors"
