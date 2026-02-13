@@ -1107,7 +1107,7 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
           {editingQuestion ? 'Edit Question' : 'Add New Question'}
         </h3>
         <div className="flex items-center space-x-2">
-          {editingQuestion && (
+          {/* {editingQuestion && (
             <button
               type="button"
               onClick={() => setShowDiagnosticModal(true)}
@@ -1116,7 +1116,7 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
               <AlertCircle className="h-4 w-4" />
               <span>Diagnostic</span>
             </button>
-          )}
+          )} */}
           <button
             onClick={onCancel}
             className="text-gray-500 hover:text-gray-700 transition-colors"
