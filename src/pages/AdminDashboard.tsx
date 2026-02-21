@@ -984,6 +984,7 @@ const AdminDashboard: React.FC = () => {
                     selectedGrade={selectedGradeFilter}
                     onGradeChange={handleGradeChange}
                     subjectId={selectedSubject?.id}
+                    subjectName={selectedSubject?.name}
                   />
                 </>
               )}

@@ -11,6 +11,7 @@ import ItemSwapSuggestions from '../components/ItemSwapSuggestions';
 import CompetencySelectorModal from '../components/CompetencySelectorModal';
 import StandardFocusSelectorModal from '../components/StandardFocusSelectorModal';
 import { exportAssessmentToPDF } from '../utils/pdfExport';
+import { getGradeNumber, getLexileRangeForGrade } from '../utils/lexileK12';
 
 type AssessmentMode = 'Standard' | 'Adaptive';
 
@@ -391,7 +392,9 @@ const CreateAssessmentPage: React.FC = () => {
     standard: '',
     contextTopic: '',
     difficultyRange: '',
-    constraints: ''
+    constraints: '',
+    lexileMin: '' as string,
+    lexileMax: '' as string
   });
   
   // Search and Filter states
@@ -403,6 +406,8 @@ const CreateAssessmentPage: React.FC = () => {
   const [filterExpectedTimeMin, setFilterExpectedTimeMin] = useState<string>(''); // Min expected time (seconds)
   const [filterExpectedTimeMax, setFilterExpectedTimeMax] = useState<string>(''); // Max expected time (seconds)
   const [filterTimeSource, setFilterTimeSource] = useState<string | 'all'>('all'); // 'all', 'author', 'AI', 'empirical'
+  const [filterLexileMin, setFilterLexileMin] = useState<string>(''); // Lexile min (English)
+  const [filterLexileMax, setFilterLexileMax] = useState<string>(''); // Lexile max (English)
   
   // Blueprint state
   const [showBlueprintBuilder, setShowBlueprintBuilder] = useState<boolean>(false);
@@ -469,6 +474,22 @@ const CreateAssessmentPage: React.FC = () => {
       }
     }
   }, [currentStep, generalData.gradeId]);
+
+  // Autofill Lexile Min/Max from K12 chart when subject is English and grade is selected (Create Assessment AI generator)
+  useEffect(() => {
+    const subjectName = subjects.find(s => s.id === generalData.subjectId)?.name || '';
+    if (!subjectName.toLowerCase().includes('english') || !generalData.gradeId) return;
+    const grade = grades.find(g => g.id === generalData.gradeId);
+    const gradeNum = getGradeNumber(grade);
+    const range = getLexileRangeForGrade(gradeNum ?? null);
+    if (range) {
+      setAiFormData(prev => ({
+        ...prev,
+        lexileMin: String(range.min),
+        lexileMax: String(range.max)
+      }));
+    }
+  }, [generalData.subjectId, generalData.gradeId, subjects, grades]);
 
   // Filter students based on search query and selected schools/grades
   useEffect(() => {
@@ -926,6 +947,17 @@ const CreateAssessmentPage: React.FC = () => {
       return;
     }
 
+    const subjectName = subjects.find(s => s.id === generalData.subjectId)?.name || '';
+    const isEnglish = subjectName.toLowerCase().includes('english');
+    if (isEnglish) {
+      const min = aiFormData.lexileMin ? parseInt(aiFormData.lexileMin, 10) : NaN;
+      const max = aiFormData.lexileMax ? parseInt(aiFormData.lexileMax, 10) : NaN;
+      if (isNaN(min) || isNaN(max) || min < 0 || max > 2000 || min > max) {
+        alert('For English, please set both Lexile Min and Lexile Max (0–2000, Min ≤ Max).');
+        return;
+      }
+    }
+
     setAiGenerating(true);
     try {
       const result = await adminAPI.generateQuestions({
@@ -936,11 +968,13 @@ const CreateAssessmentPage: React.FC = () => {
         standard: aiSelectedCompetencies.length > 0 
           ? aiSelectedCompetencies.map(c => c.code).join(', ') 
           : undefined,
-        contextTopic: aiFormData.contextTopic || `${generalData.assessmentPeriod || 'Assessment'} - ${subjects.find(s => s.id === generalData.subjectId)?.name || 'General'}`,
+        contextTopic: aiFormData.contextTopic || `${generalData.assessmentPeriod || 'Assessment'} - ${subjectName || 'General'}`,
         totalQuestions: remainingQuestions,
         difficultyRange: aiFormData.difficultyRange || undefined,
         imagesAllowed: false, // No images for now
-        constraints: aiFormData.constraints || undefined
+        constraints: aiFormData.constraints || undefined,
+        lexileMin: isEnglish && aiFormData.lexileMin ? parseInt(aiFormData.lexileMin, 10) : undefined,
+        lexileMax: isEnglish && aiFormData.lexileMax ? parseInt(aiFormData.lexileMax, 10) : undefined
       });
 
       // Save generated questions immediately as Draft
@@ -990,6 +1024,7 @@ const CreateAssessmentPage: React.FC = () => {
       expectedTimeSec: question.expectedTimeSec || 30,
       maxTimeSec: question.maxTimeSec,
       timeSource: 'AI',
+      lexile: question.lexile != null && !isNaN(Number(question.lexile)) ? Number(question.lexile) : undefined,
       competencies: aiSelectedCompetencies.length > 0
         ? aiSelectedCompetencies.map(comp => ({ id: comp.id }))
         : []
@@ -2608,6 +2643,37 @@ const CreateAssessmentPage: React.FC = () => {
                             </div>
                           </div>
 
+                          {/* Lexile range (required for English) - K12 scale typically 0–1700L */}
+                          {subjects.find(s => s.id === generalData.subjectId)?.name?.toLowerCase().includes('english') && (
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 border-t pt-4 mt-4">
+                              <div>
+                                <label className="block text-sm font-medium text-gray-700 mb-2">Lexile Min (required for English)</label>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={2000}
+                                  value={aiFormData.lexileMin}
+                                  onChange={(e) => setAiFormData({ ...aiFormData, lexileMin: e.target.value })}
+                                  placeholder="e.g., 400"
+                                  className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md"
+                                />
+                                <p className="mt-1 text-xs text-gray-500">K12 At Benchmark for selected grade; edit if needed. Each question will get one Lexile value in this range.</p>
+                              </div>
+                              <div>
+                                <label className="block text-sm font-medium text-gray-700 mb-2">Lexile Max (required for English)</label>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={2000}
+                                  value={aiFormData.lexileMax}
+                                  onChange={(e) => setAiFormData({ ...aiFormData, lexileMax: e.target.value })}
+                                  placeholder="e.g., 600"
+                                  className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md"
+                                />
+                              </div>
+                            </div>
+                          )}
+
                           <button
                             type="button"
                             onClick={handleGenerateQuestions}
@@ -3169,12 +3235,46 @@ const CreateAssessmentPage: React.FC = () => {
                                   <option value="none">Not Set</option>
                                 </select>
                               </div>
+
+                              {/* Lexile range (English only) */}
+                              {subjects.find(s => s.id === generalData.subjectId)?.name?.toLowerCase().includes('english') && (
+                                <>
+                                  <div>
+                                    <label className="block text-xs font-medium text-gray-700 mb-2">
+                                      Lexile Min
+                                    </label>
+                                    <input
+                                      type="number"
+                                      min={0}
+                                      max={2000}
+                                      value={filterLexileMin}
+                                      onChange={(e) => setFilterLexileMin(e.target.value)}
+                                      placeholder="Min"
+                                      className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                                    />
+                                  </div>
+                                  <div>
+                                    <label className="block text-xs font-medium text-gray-700 mb-2">
+                                      Lexile Max
+                                    </label>
+                                    <input
+                                      type="number"
+                                      min={0}
+                                      max={2000}
+                                      value={filterLexileMax}
+                                      onChange={(e) => setFilterLexileMax(e.target.value)}
+                                      placeholder="Max"
+                                      className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                                    />
+                                  </div>
+                                </>
+                              )}
                             </div>
                           </div>
                         )}
 
                         {/* Clear Filters Button */}
-                        {(searchTerm || filterQuestionType.length > 0 || filterDokLevel !== 'all' || filterDifficulty !== 'all' || filterSelectedCompetencies.length > 0 || filterSelectedFocusAreas.length > 0 || filterExpectedTimeMin !== '' || filterExpectedTimeMax !== '' || filterTimeSource !== 'all') && (
+                        {(searchTerm || filterQuestionType.length > 0 || filterDokLevel !== 'all' || filterDifficulty !== 'all' || filterSelectedCompetencies.length > 0 || filterSelectedFocusAreas.length > 0 || filterExpectedTimeMin !== '' || filterExpectedTimeMax !== '' || filterTimeSource !== 'all' || filterLexileMin !== '' || filterLexileMax !== '') && (
                           <div className="pt-2 border-t border-gray-200">
                             <button
                               type="button"
@@ -3188,6 +3288,8 @@ const CreateAssessmentPage: React.FC = () => {
                                 setFilterExpectedTimeMin('');
                                 setFilterExpectedTimeMax('');
                                 setFilterTimeSource('all');
+                                setFilterLexileMin('');
+                                setFilterLexileMax('');
                               }}
                               className="text-sm text-blue-600 hover:text-blue-800 flex items-center space-x-1"
                             >
@@ -3340,6 +3442,18 @@ const CreateAssessmentPage: React.FC = () => {
                             }
                           }
 
+                          // Lexile range filter (when subject is English)
+                          const subjectNameForFilter = subjects.find(s => s.id === generalData.subjectId)?.name || '';
+                          if (subjectNameForFilter.toLowerCase().includes('english') && (filterLexileMin !== '' || filterLexileMax !== '')) {
+                            const lexile = (question as any).lexile;
+                            if (lexile == null) return false;
+                            const num = Number(lexile);
+                            if (isNaN(num)) return false;
+                            const min = filterLexileMin !== '' ? Number(filterLexileMin) : 0;
+                            const max = filterLexileMax !== '' ? Number(filterLexileMax) : Infinity;
+                            if (num < min || num > max) return false;
+                          }
+
                           return true;
                         });
 
@@ -3444,7 +3558,12 @@ const CreateAssessmentPage: React.FC = () => {
                                         <span className="px-3 py-1 rounded-full text-xs font-medium bg-slate-100 text-slate-700" title="Expected time to answer">
                                           {question.expectedTimeSec ?? 30}s
                                         </span>
-                                        
+                                        {/* Lexile (English) */}
+                                        {subjects.find(s => s.id === generalData.subjectId)?.name?.toLowerCase().includes('english') && (question as any).lexile != null && (
+                                          <span className="px-3 py-1 rounded-full text-xs font-medium bg-amber-100 text-amber-800" title="K12 Lexile">
+                                            {(question as any).lexile}L
+                                          </span>
+                                        )}
                                         {/* AI Badge */}
                                         {question.timeSource === 'AI' && (
                                           <span className="px-3 py-1 rounded-full text-xs font-medium bg-purple-100 text-purple-800 border border-purple-300">

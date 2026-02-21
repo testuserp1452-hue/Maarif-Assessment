@@ -25,6 +25,7 @@ interface CSVRow {
   contentFocus?: string; // Optional: Content Focus description - parameters for DOK level used in AI grading
   description?: string; // Optional: additional instructions/description for ShortAnswer/Essay
   competencyCodes?: string;
+  lexile?: string; // Optional: K12 Lexile measure (single value, 0–1700 typical)
 }
 
 interface ImportResult {
@@ -81,6 +82,21 @@ const QuestionCSVImportModal: React.FC<QuestionCSVImportModalProps> = ({ isOpen,
     total: 0,
     errors: []
   });
+
+  // Alignment check after import
+  const BATCH_SIZE = 50;
+  const [alignmentCheckState, setAlignmentCheckState] = useState<{
+    running: boolean;
+    batchIndex: number;
+    totalBatches: number;
+  } | null>(null);
+  const [alignmentSummary, setAlignmentSummary] = useState<{
+    aligned: number;
+    warning: number;
+    misaligned: number;
+    error: number;
+  } | null>(null);
+  const [alignmentCheckError, setAlignmentCheckError] = useState<string | null>(null);
 
   // Extract image filenames from CSV data
   const extractImageFilenames = (csvData: CSVRow[]): string[] => {
@@ -380,6 +396,7 @@ const QuestionCSVImportModal: React.FC<QuestionCSVImportModalProps> = ({ isOpen,
             const correctPairsIndex = header.indexOf('correctpairs');
             const difficultyLevelIndex = header.indexOf('difficultylevel');
             const dokLevelIndex = header.indexOf('doklevel');
+            const lexileIndex = header.indexOf('lexile');
             const standardIndex = header.indexOf('standard');
             const contentFocusIndex = header.indexOf('contentfocus');
             // Try both 'competencies' and 'competencycodes' for backward compatibility
@@ -438,6 +455,10 @@ const QuestionCSVImportModal: React.FC<QuestionCSVImportModalProps> = ({ isOpen,
             }
             if (dokLevelIndex >= 0) {
               rowData.dokLevel = values[dokLevelIndex] || '';
+            }
+            if (lexileIndex >= 0) {
+              const v = (values[lexileIndex] || '').trim();
+              rowData.lexile = v === '' ? undefined : v;
             }
             if (standardIndex >= 0) {
               rowData.standard = values[standardIndex] || '';
@@ -633,43 +654,43 @@ const QuestionCSVImportModal: React.FC<QuestionCSVImportModalProps> = ({ isOpen,
     let filename = '';
     
     if (type === 'MCQ') {
-      template = `Subject,Grade,QuestionText,Description,questionType,optionA,optionB,optionC,optionD,correctAnswer,difficultyLevel,dokLevel,standard,contentFocus,Competencies
+      template = `Subject,Grade,QuestionText,Description,questionType,optionA,optionB,optionC,optionD,correctAnswer,difficultyLevel,dokLevel,lexile,standard,contentFocus,Competencies
 Computer Science,Grade 6,What does CPU stand for? {mcq1.png},Select the correct full form of CPU,MCQ,Central Processing Unit,Computer Personal Unit,Central Process Unit,Central Processor Unit,A,150,1,CGSA,"Understanding computer hardware components",LOG001, TEC001
 Computer Science,Grade 6,Which of the following is a volatile memory? {mcq2.jpg},Identify the type of memory that loses data when power is off,MCQ,ROM,HDD,RAM,SSD,C,220,1,CGSA,"Memory types and their characteristics",TEC001, PRO001
 Science,Grade 6,Mitochondria is ______ of the cell. {mcq3.png},Choose the correct function of mitochondria,MCQ,Brain,Powerhouse,Nucleus,Factory,B,167,2,NGSS,"Cell structure and function",LOG001, PRO001`;
       filename = 'question_import_template_mcq.csv';
     } else if (type === 'MultipleSelect') {
-      template = `Subject,Grade,QuestionText,Description,questionType,optionA,optionB,optionC,optionD,correctAnswers,difficultyLevel,dokLevel,standard,contentFocus,Competencies
+      template = `Subject,Grade,QuestionText,Description,questionType,optionA,optionB,optionC,optionD,correctAnswers,difficultyLevel,dokLevel,lexile,standard,contentFocus,Competencies
 Maths,Grade 6,Which of the following are prime numbers? {multiselect1.png} (Select all that apply),Select all prime numbers from the given options,MultipleSelect,2,3,4,5,"[A,B]",295,2,CGSA,"Number properties and prime numbers",COMP1, COMP2
 Science,Grade 6,Which of the following are renewable energy sources? {multiselect2.jpg} (Select all that apply),Identify all renewable energy sources from the list,MultipleSelect,Solar Energy,Wind Energy,Coal,Natural Gas,"[A,B]",280,2,NGSS,"Energy sources and sustainability",COMP1, COMP2`;
       filename = 'question_import_template_multiple_select.csv';
     } else if (type === 'ShortAnswer') {
-      template = `Subject,Grade,QuestionText,Description,questionType,difficultyLevel,dokLevel,standard,contentFocus,Competencies
+      template = `Subject,Grade,QuestionText,Description,questionType,difficultyLevel,dokLevel,lexile,standard,contentFocus,Competencies
 Science,Grade 6,Explain the process of photosynthesis in your own words. {shortanswer1.png},Provide a brief explanation (100 words or less),ShortAnswer,200,3,NGSS,"Biological processes and energy conversion",COMP1, COMP2
 Maths,Grade 6,Describe how you would solve the equation 2x + 5 = 15. {shortanswer2.jpg},Show your step-by-step reasoning,ShortAnswer,180,2,CGSA,"Algebraic problem solving",COMP1, COMP2
 Science,Grade 6,What is the difference between RAM and ROM? {shortanswer3.png},Explain in 2-3 sentences,ShortAnswer,220,2,NGSS,"Computer memory types",COMP1, COMP2
 Science,Grade 6,What are the three states of matter? Give an example of each. {shortanswer4.png},Provide examples for each state,ShortAnswer,190,1,NGSS,"States of matter and examples",COMP1, COMP2`;
       filename = 'question_import_template_short_answer.csv';
     } else if (type === 'Essay') {
-      template = `Subject,Grade,QuestionText,Description,questionType,difficultyLevel,dokLevel,standard,contentFocus,Competencies
+      template = `Subject,Grade,QuestionText,Description,questionType,difficultyLevel,dokLevel,lexile,standard,contentFocus,Competencies
 Science,Grade 6,Discuss the impact of climate change on ecosystems. {essay1.png},Provide a comprehensive analysis with examples and evidence,Essay,280,4,NGSS,"Environmental science and ecosystem analysis",COMP1, COMP2
 History,Grade 6,Analyze the causes and effects of World War II. {essay2.jpg},Include multiple perspectives and historical evidence,Essay,300,4,CGSA,"Historical analysis and critical thinking",COMP1, COMP2
 English,Grade 6,Write an essay on the theme of friendship in literature. {essay3.png},Use examples from at least two literary works,Essay,250,3,CGSA,"Literary analysis and theme exploration",COMP1, COMP2
 Science,Grade 6,Evaluate the pros and cons of renewable energy sources. {essay4.png},Consider economic, environmental, and social factors,Essay,270,4,NGSS,"Energy systems and evaluation",COMP1, COMP2`;
       filename = 'question_import_template_essay.csv';
     } else if (type === 'FillInBlank') {
-      template = `Subject,Grade,QuestionText,Description,questionType,blankOptions,blankCorrects,difficultyLevel,dokLevel,standard,contentFocus,Competencies
+      template = `Subject,Grade,QuestionText,Description,questionType,blankOptions,blankCorrects,difficultyLevel,dokLevel,lexile,standard,contentFocus,Competencies
 Science,Grade 6,The capital of France is ___ and the capital of Germany is ___. {fillinblank1.png},Fill in the correct capitals for each country,FillInBlank,"Paris,London;Berlin,Munich","A;A",200,1,NGSS,"Geographic knowledge and capitals",COMP1, COMP2
 Maths,Grade 6,The sum of 5 and 3 is ___ and the product of 2 and 4 is ___. {fillinblank2.jpg},Calculate and fill in the correct answers,FillInBlank,"8,9;8,9","A;A",180,1,CGSA,"Basic arithmetic operations",COMP1, COMP2
 Science,Grade 6,Water freezes at ___ degrees Celsius and boils at ___ degrees Celsius. {fillinblank3.png},Fill in the correct temperature values,FillInBlank,"0,10;100,90","A;A",190,1,NGSS,"Physical properties of water",COMP1, COMP2`;
       filename = 'question_import_template_fill_in_blank.csv';
     } else if (type === 'Matching') {
-      template = `Subject,Grade,QuestionText,Description,questionType,leftItems,rightItems,correctPairs,difficultyLevel,dokLevel,standard,contentFocus,Competencies
+      template = `Subject,Grade,QuestionText,Description,questionType,leftItems,rightItems,correctPairs,difficultyLevel,dokLevel,lexile,standard,contentFocus,Competencies
 Maths,Grade 6,Match the mathematical operations with their symbols. {matching2.jpg},Match each operation with its correct symbol,Matching,"Addition,Subtraction,Multiplication,Division","×,+,÷,-","0-1,1-3,2-0,3-2",180,2,CGSA,"Mathematical operations and symbols",COMP1, COMP2
 English,Grade 6,Match the words with their synonyms. {matching3.png},Match each word with its correct synonym,Matching,"Happy,Big,Smart,Small","Tiny,Large,Intelligent,Joyful","0-3,1-1,2-2,3-0",190,2,CGSA,"Vocabulary and word relationships",COMP1, COMP2`;
       filename = 'question_import_template_matching.csv';
     } else if (type === 'TrueFalse') {
-      template = `Subject,Grade,QuestionText,Description,questionType,correctAnswer,difficultyLevel,dokLevel,standard,contentFocus,Competencies
+      template = `Subject,Grade,QuestionText,Description,questionType,correctAnswer,difficultyLevel,dokLevel,lexile,standard,contentFocus,Competencies
 Science,Grade 6,The Earth revolves around the Sun. {truefalse1.png},Determine if the statement is true or false,TrueFalse,true,200,1,NGSS,"Solar system and planetary motion",COMP1, COMP2
 Maths,Grade 6,2 + 2 equals 5. {truefalse2.jpg},Determine if the statement is true or false,TrueFalse,false,180,1,CGSA,"Basic arithmetic facts",COMP1, COMP2
 Science,Grade 6,Water boils at 100 degrees Celsius at sea level. {truefalse3.png},Determine if the statement is true or false,TrueFalse,true,190,1,NGSS,"Physical properties and temperature",COMP1, COMP2`;
@@ -706,6 +727,42 @@ Science,Grade 6,Water boils at 100 degrees Celsius at sea level. {truefalse3.png
     }
     if (imageInputRef.current) {
       imageInputRef.current.value = '';
+    }
+    setAlignmentCheckState(null);
+    setAlignmentSummary(null);
+    setAlignmentCheckError(null);
+  };
+
+  const runAlignmentCheckForImported = async () => {
+    if (!importResults || importResults.success.length === 0) return;
+    const ids = importResults.success.map((s) => s.questionId);
+    const chunks: number[][] = [];
+    for (let i = 0; i < ids.length; i += BATCH_SIZE) {
+      chunks.push(ids.slice(i, i + BATCH_SIZE));
+    }
+    setAlignmentCheckState({ running: true, batchIndex: 0, totalBatches: chunks.length });
+    setAlignmentSummary(null);
+    setAlignmentCheckError(null);
+    const summary = { aligned: 0, warning: 0, misaligned: 0, error: 0 };
+    try {
+      for (let i = 0; i < chunks.length; i++) {
+        setAlignmentCheckState((prev) => (prev ? { ...prev, batchIndex: i + 1 } : null));
+        const res = await adminAPI.checkQuestionAlignmentBatch(chunks[i]);
+        const results = (res as { results?: { alignmentStatus?: string }[] }).results || [];
+        results.forEach((r: { alignmentStatus?: string }) => {
+          const s = r.alignmentStatus || 'error';
+          if (s === 'aligned') summary.aligned++;
+          else if (s === 'warning') summary.warning++;
+          else if (s === 'misaligned') summary.misaligned++;
+          else summary.error++;
+        });
+      }
+      setAlignmentSummary(summary);
+    } catch (err) {
+      console.error('Alignment check failed:', err);
+      setAlignmentCheckError('Alignment check failed. Please try again.');
+    } finally {
+      setAlignmentCheckState(null);
     }
   };
 
@@ -833,7 +890,7 @@ Science,Grade 6,Water boils at 100 degrees Celsius at sea level. {truefalse3.png
                   <p><strong>Standard:</strong> Optional field. Use NGSS for Science, CGSA for English and Maths.</p>
                   <p><strong>Content Focus:</strong> Optional field. Description of content focus - parameters for DOK level used in AI grading.</p>
                   <p><strong>Note:</strong> Growth Metric Score (difficultyLevel) is required for ALL question types. DOK Level is required for Short Answer and Essay questions, and optional (but recommended) for other question types.</p>
-                  <p><strong>Optional columns:</strong> Description (for all question types), Competencies (comma-separated: "COMP1, COMP2")</p>
+                  <p><strong>Optional columns:</strong> Description (for all question types), Lexile (K12 reading level, single value), Competencies (comma-separated: "COMP1, COMP2")</p>
                   <p><strong>Image placeholders:</strong> Use <code>{'{filename.png}'}</code> in QuestionText to include images. Example: <code>{'Question text {image1.png} more text'}</code>. Images will be converted to <code>&lt;img&gt;</code> tags pointing to <code>/api/uploads/images/filename.png</code></p>
                   {detectedQuestionType && (
                     <p className="mt-2 text-blue-600 font-medium">
@@ -1274,6 +1331,28 @@ Science,Grade 6,Water boils at 100 degrees Celsius at sea level. {truefalse3.png
                     <CheckCircle className="h-5 w-5 text-green-600" />
                     <span>Successfully Imported ({importResults.success.length})</span>
                   </h3>
+                  <div className="mb-4 flex flex-wrap items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={runAlignmentCheckForImported}
+                      disabled={!!alignmentCheckState?.running}
+                      className="px-4 py-2 text-sm font-medium rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+                    >
+                      {alignmentCheckState?.running ? (
+                        <>Checking alignment… batch {alignmentCheckState.batchIndex} of {alignmentCheckState.totalBatches}</>
+                      ) : (
+                        'Check alignment for imported questions'
+                      )}
+                    </button>
+                    {alignmentSummary && !alignmentCheckState?.running && (
+                      <span className="text-sm text-gray-700">
+                        {alignmentSummary.aligned} aligned, {alignmentSummary.warning} warning, {alignmentSummary.misaligned} misaligned, {alignmentSummary.error} error(s).
+                      </span>
+                    )}
+                    {alignmentCheckError && (
+                      <span className="text-sm text-red-600">{alignmentCheckError}</span>
+                    )}
+                  </div>
                   <div className="overflow-x-auto">
                     <table className="min-w-full bg-white border border-gray-200 rounded-lg">
                       <thead className="bg-gray-50">

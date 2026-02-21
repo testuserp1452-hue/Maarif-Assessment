@@ -1,7 +1,7 @@
 import { executeQuery } from '../config/database.js';
 import bcrypt from 'bcryptjs';
 import { convertImagePlaceholders } from '../utils/imagePlaceholder.js';
-import { generateQuestions as generateQuestionsAI } from '../utils/geminiService.js';
+import { generateQuestions as generateQuestionsAI, checkQuestionAlignmentBatch } from '../utils/geminiService.js';
 
 // Seeded random number generator for deterministic shuffling (for option shuffling)
 function seededRandom(seed) {
@@ -1634,7 +1634,7 @@ export const createBulkQuestions = async (req, res) => {
 // Create new question
 export const createQuestion = async (req, res) => {
   try {
-    let { subjectId, gradeId, questionText, options, correctOptionIndex, difficultyLevel, dokLevel, standard, standardFocus, contentFocus, feedbackCorrect, feedbackIncorrect, competencies, questionType, correctAnswer, questionMetadata, expectedTimeSec, maxTimeSec, timeSource, status } = req.body;
+    let { subjectId, gradeId, questionText, options, correctOptionIndex, difficultyLevel, dokLevel, standard, standardFocus, contentFocus, feedbackCorrect, feedbackIncorrect, competencies, questionType, correctAnswer, questionMetadata, expectedTimeSec, maxTimeSec, timeSource, status, lexile } = req.body;
 
     // Debug log for optional fields
     console.log('=== CREATE QUESTION - Optional Fields Received ===');
@@ -1966,9 +1966,10 @@ export const createQuestion = async (req, res) => {
     console.log('feedbackIncorrect:', feedbackIncorrect || null);
     console.log('==========================================');
     
+    const lexileVal = lexile !== undefined && lexile !== null && lexile !== '' ? Math.min(2000, Math.max(0, parseInt(lexile, 10))) : null;
     const result = await executeQuery(
-      'INSERT INTO questions (subject_id, grade_id, question_text, question_type, options, correct_option_index, correct_answer, question_metadata, difficulty_level, dok_level, standard, standard_focus, content_focus, feedback_correct, feedback_incorrect, created_by, expected_time_sec, max_time_sec, time_source, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-      [subjectId, gradeId, questionText, qType, JSON.stringify(optionsArray), finalCorrectOptionIndex, finalCorrectAnswer, finalQuestionMetadata, difficultyLevel, finalDokLevel, standard || null, standardFocus || null, contentFocus || null, feedbackCorrect || null, feedbackIncorrect || null, req.user.id, expectedTime, maxTime, timeSourceVal, questionStatus]
+      'INSERT INTO questions (subject_id, grade_id, question_text, question_type, options, correct_option_index, correct_answer, question_metadata, difficulty_level, dok_level, standard, standard_focus, content_focus, feedback_correct, feedback_incorrect, created_by, expected_time_sec, max_time_sec, time_source, status, lexile) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      [subjectId, gradeId, questionText, qType, JSON.stringify(optionsArray), finalCorrectOptionIndex, finalCorrectAnswer, finalQuestionMetadata, difficultyLevel, finalDokLevel, standard || null, standardFocus || null, contentFocus || null, feedbackCorrect || null, feedbackIncorrect || null, req.user.id, expectedTime, maxTime, timeSourceVal, questionStatus, lexileVal]
     );
     
     console.log('=== INSERT COMPLETED ===');
@@ -2009,7 +2010,7 @@ export const createQuestion = async (req, res) => {
 
     // Get the created question
     const questions = await executeQuery(
-      'SELECT id, subject_id, grade_id, question_text, question_type, options, correct_option_index, correct_answer, question_metadata, difficulty_level, dok_level, standard, standard_focus, content_focus, feedback_correct, feedback_incorrect, created_at, expected_time_sec, max_time_sec, time_source, status FROM questions WHERE id = ?',
+      'SELECT id, subject_id, grade_id, question_text, question_type, options, correct_option_index, correct_answer, question_metadata, difficulty_level, dok_level, standard, standard_focus, content_focus, feedback_correct, feedback_incorrect, created_at, expected_time_sec, max_time_sec, time_source, status, lexile FROM questions WHERE id = ?',
       [result.insertId]
     );
 
@@ -2057,6 +2058,7 @@ export const createQuestion = async (req, res) => {
         createdAt: question.created_at,
         expectedTimeSec: question.expected_time_sec ?? 30,
         maxTimeSec: question.max_time_sec ?? undefined,
+        lexile: question.lexile != null ? question.lexile : undefined,
         timeSource: question.time_source ?? undefined
       }
     });
@@ -2099,11 +2101,21 @@ export const getQuestionById = async (req, res) => {
         q.expected_time_sec,
         q.max_time_sec,
         q.time_source,
+        q.lexile,
+        q.alignment_checked_at,
+        q.alignment_status,
+        q.alignment_reason,
+        q.alignment_suggested_difficulty,
+        q.alignment_suggested_dok,
+        q.alignment_suggested_lexile,
+        q.alignment_suggested_grade_id,
         u.username as created_by_username,
-        g.display_name as grade_name
+        g.display_name as grade_name,
+        g_suggested.display_name as alignment_suggested_grade_name
       FROM questions q
       LEFT JOIN users u ON q.created_by = u.id
       LEFT JOIN grades g ON q.grade_id = g.id
+      LEFT JOIN grades g_suggested ON q.alignment_suggested_grade_id = g_suggested.id
       WHERE q.id = ?
     `, [id]);
 
@@ -2188,7 +2200,16 @@ export const getQuestionById = async (req, res) => {
       gradeName: question.grade_name,
       expectedTimeSec: question.expected_time_sec ?? 30,
       maxTimeSec: question.max_time_sec ?? undefined,
-      timeSource: question.time_source ?? undefined
+      timeSource: question.time_source ?? undefined,
+      lexile: question.lexile != null ? question.lexile : undefined,
+      alignmentCheckedAt: question.alignment_checked_at ?? undefined,
+      alignmentStatus: question.alignment_status ?? undefined,
+      alignmentReason: question.alignment_reason ?? undefined,
+      alignmentSuggestedDifficulty: question.alignment_suggested_difficulty ?? undefined,
+      alignmentSuggestedDok: question.alignment_suggested_dok ?? undefined,
+      alignmentSuggestedLexile: question.alignment_suggested_lexile ?? undefined,
+      alignmentSuggestedGradeId: question.alignment_suggested_grade_id ?? undefined,
+      alignmentSuggestedGradeName: question.alignment_suggested_grade_name ?? undefined
     });
 
   } catch (error) {
@@ -2196,6 +2217,135 @@ export const getQuestionById = async (req, res) => {
     res.status(500).json({
       error: 'Failed to fetch question',
       code: 'FETCH_QUESTION_ERROR'
+    });
+  }
+};
+
+const ALIGNMENT_BATCH_MAX = 50;
+
+// Batch check question alignment (grade/difficulty/DOK and Lexile for English)
+export const checkAlignmentBatch = async (req, res) => {
+  try {
+    const { questionIds } = req.body || {};
+    if (!Array.isArray(questionIds) || questionIds.length === 0) {
+      return res.status(400).json({
+        error: 'questionIds must be a non-empty array',
+        code: 'INVALID_INPUT'
+      });
+    }
+    if (questionIds.length > ALIGNMENT_BATCH_MAX) {
+      return res.status(400).json({
+        error: `Maximum ${ALIGNMENT_BATCH_MAX} questions per request. Please chunk your request.`,
+        code: 'BATCH_LIMIT_EXCEEDED'
+      });
+    }
+
+    const ids = questionIds.map(id => parseInt(id, 10)).filter(id => !isNaN(id) && id > 0);
+    if (ids.length === 0) {
+      return res.status(400).json({
+        error: 'No valid question IDs provided',
+        code: 'INVALID_INPUT'
+      });
+    }
+
+    const placeholders = ids.map(() => '?').join(',');
+    const rows = await executeQuery(`
+      SELECT 
+        q.id,
+        q.question_text,
+        q.question_type,
+        q.options,
+        q.difficulty_level,
+        q.dok_level,
+        s.name as subject_name,
+        g.display_name as grade_name
+      FROM questions q
+      JOIN subjects s ON q.subject_id = s.id
+      JOIN grades g ON q.grade_id = g.id
+      WHERE q.id IN (${placeholders})
+      ORDER BY FIELD(q.id, ${placeholders})
+    `, [...ids, ...ids]);
+
+    if (rows.length === 0) {
+      return res.json({ results: [], updated: 0 });
+    }
+
+    const questionsForAI = rows.map(r => {
+      let options = r.options;
+      if (typeof options === 'string') {
+        try {
+          options = JSON.parse(options);
+        } catch (e) {
+          options = [];
+        }
+      }
+      return {
+        id: r.id,
+        questionText: r.question_text,
+        questionType: r.question_type || 'MCQ',
+        options: Array.isArray(options) ? options : [],
+        gradeName: r.grade_name || 'Unknown',
+        difficultyLevel: r.difficulty_level,
+        dokLevel: r.dok_level,
+        subjectName: r.subject_name || ''
+      };
+    });
+
+    const { results } = await checkQuestionAlignmentBatch(questionsForAI);
+
+    const now = new Date();
+    const statusMap = { aligned: 'aligned', warning: 'warning', misaligned: 'misaligned' };
+    const outputResults = [];
+
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i];
+      const r = results[i] || {};
+      const status = statusMap[r.severity] || (r.aligned ? 'aligned' : 'misaligned');
+      let suggestedGradeId = null;
+      if (r.suggestedGrade && typeof r.suggestedGrade === 'string') {
+        const gradeRows = await executeQuery('SELECT id FROM grades WHERE display_name = ?', [r.suggestedGrade.trim()]);
+        if (gradeRows.length > 0) suggestedGradeId = gradeRows[0].id;
+      }
+      await executeQuery(`
+        UPDATE questions SET
+          alignment_checked_at = ?,
+          alignment_status = ?,
+          alignment_reason = ?,
+          alignment_suggested_difficulty = ?,
+          alignment_suggested_dok = ?,
+          alignment_suggested_lexile = ?,
+          alignment_suggested_grade_id = ?,
+          status = IF(? = 'misaligned', 'Draft', status)
+        WHERE id = ?
+      `, [
+        now,
+        status,
+        r.reason || null,
+        r.suggestedDifficulty ?? null,
+        r.suggestedDok ?? null,
+        r.suggestedLexile ?? null,
+        suggestedGradeId,
+        status,
+        row.id
+      ]);
+      outputResults.push({
+        questionId: row.id,
+        alignmentStatus: status,
+        alignmentReason: r.reason || null,
+        suggestedDifficulty: r.suggestedDifficulty ?? null,
+        suggestedDok: r.suggestedDok ?? null,
+        suggestedLexile: r.suggestedLexile ?? null,
+        suggestedGrade: r.suggestedGrade ?? null,
+        suggestedGradeId
+      });
+    }
+
+    res.json({ results: outputResults, updated: rows.length });
+  } catch (error) {
+    console.error('Error in checkAlignmentBatch:', error);
+    res.status(500).json({
+      error: error.message || 'Alignment check failed',
+      code: 'ALIGNMENT_CHECK_ERROR'
     });
   }
 };
@@ -2291,6 +2441,7 @@ export const getQuestionsBySubject = async (req, res) => {
         q.expected_time_sec,
         q.max_time_sec,
         q.time_source,
+        q.lexile,
         u.username as created_by_username,
         g.display_name as grade_name,
         c.code
@@ -2400,7 +2551,8 @@ export const getQuestionsBySubject = async (req, res) => {
         expectedTimeSec: q.expected_time_sec ?? 30,
         comp_code: q.code || null,
         maxTimeSec: q.max_time_sec ?? undefined,
-        timeSource: q.time_source ?? undefined
+        timeSource: q.time_source ?? undefined,
+        lexile: q.lexile != null ? q.lexile : undefined
       };
     });
 
@@ -2429,7 +2581,7 @@ export const getQuestionsBySubject = async (req, res) => {
 export const updateQuestion = async (req, res) => {
   try {
     const { id } = req.params;
-    let { subjectId, gradeId, questionText, options, correctOptionIndex, difficultyLevel, dokLevel, standard, standardFocus, contentFocus, feedbackCorrect, feedbackIncorrect, competencies, questionType, correctAnswer, questionMetadata, expectedTimeSec, maxTimeSec, timeSource, status } = req.body;
+    let { subjectId, gradeId, questionText, options, correctOptionIndex, difficultyLevel, dokLevel, standard, standardFocus, contentFocus, feedbackCorrect, feedbackIncorrect, competencies, questionType, correctAnswer, questionMetadata, expectedTimeSec, maxTimeSec, timeSource, status, lexile } = req.body;
 
     // Debug log for optional fields
     console.log('=== BACKEND RECEIVED - Optional Fields ===');
@@ -2754,9 +2906,10 @@ export const updateQuestion = async (req, res) => {
     console.log('feedbackIncorrect:', feedbackIncorrect || null);
     console.log('=========================');
 
+    const lexileVal = lexile !== undefined && lexile !== null && lexile !== '' ? Math.min(2000, Math.max(0, parseInt(lexile, 10))) : null;
     await executeQuery(
-      'UPDATE questions SET subject_id = ?, grade_id = ?, question_text = ?, question_type = ?, options = ?, correct_option_index = ?, correct_answer = ?, question_metadata = ?, difficulty_level = ?, dok_level = ?, standard = ?, standard_focus = ?, content_focus = ?, feedback_correct = ?, feedback_incorrect = ?, updated_at = CURRENT_TIMESTAMP, expected_time_sec = COALESCE(?, expected_time_sec), max_time_sec = ?, time_source = ?, status = COALESCE(?, status) WHERE id = ?',
-      [subjectId, gradeId, questionText, qType, JSON.stringify(optionsArray), finalCorrectOptionIndex, finalCorrectAnswer, finalQuestionMetadata, difficultyLevel, finalDokLevel, standard || null, standardFocus || null, contentFocus || null, feedbackCorrect || null, feedbackIncorrect || null, expectedTime, maxTime, timeSourceVal, status || null, id]
+      'UPDATE questions SET subject_id = ?, grade_id = ?, question_text = ?, question_type = ?, options = ?, correct_option_index = ?, correct_answer = ?, question_metadata = ?, difficulty_level = ?, dok_level = ?, standard = ?, standard_focus = ?, content_focus = ?, feedback_correct = ?, feedback_incorrect = ?, updated_at = CURRENT_TIMESTAMP, expected_time_sec = COALESCE(?, expected_time_sec), max_time_sec = ?, time_source = ?, status = COALESCE(?, status), lexile = ? WHERE id = ?',
+      [subjectId, gradeId, questionText, qType, JSON.stringify(optionsArray), finalCorrectOptionIndex, finalCorrectAnswer, finalQuestionMetadata, difficultyLevel, finalDokLevel, standard || null, standardFocus || null, contentFocus || null, feedbackCorrect || null, feedbackIncorrect || null, expectedTime, maxTime, timeSourceVal, status || null, lexileVal, id]
     );
 
     console.log('=== SQL UPDATE COMPLETED ===');
@@ -2814,6 +2967,7 @@ export const updateQuestion = async (req, res) => {
         q.expected_time_sec,
         q.max_time_sec,
         q.time_source,
+        q.lexile,
         u.username as created_by_username,
         g.display_name as grade_name
       FROM questions q
@@ -2867,7 +3021,8 @@ export const updateQuestion = async (req, res) => {
         createdByUsername: question.created_by_username,
         expectedTimeSec: question.expected_time_sec ?? 30,
         maxTimeSec: question.max_time_sec ?? undefined,
-        timeSource: question.time_source ?? undefined
+        timeSource: question.time_source ?? undefined,
+        lexile: question.lexile != null ? question.lexile : undefined
       }
     });
 
@@ -4435,6 +4590,9 @@ export const importQuestionsFromCSV = async (req, res) => {
           contentFocus = typeof row.contentFocus === 'string' ? row.contentFocus.trim() : String(row.contentFocus).trim();
           if (contentFocus === '') contentFocus = null;
         }
+        const lexile = (row.lexile !== undefined && row.lexile !== null && row.lexile !== '')
+          ? Math.min(2000, Math.max(0, parseInt(String(row.lexile).trim(), 10)))
+          : null;
 
         // Extract competency codes - handle both single and multiple codes
         const competencyCodes = [];
@@ -4864,8 +5022,8 @@ export const importQuestionsFromCSV = async (req, res) => {
         const feedbackCorrect = row.feedbackCorrect ? row.feedbackCorrect.trim() : null;
         const feedbackIncorrect = row.feedbackIncorrect ? row.feedbackIncorrect.trim() : null;
         const insertResult = await executeQuery(
-          'INSERT INTO questions (subject_id, grade_id, question_text, question_type, options, correct_option_index, correct_answer, question_metadata, difficulty_level, dok_level, standard, standard_focus, content_focus, feedback_correct, feedback_incorrect, created_by, expected_time_sec) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-          [subjectId, gradeId, questionText, qType, JSON.stringify(options), correctOptionIndex, finalCorrectAnswer, finalQuestionMetadata, difficultyLevel, finalDokLevel, standard, standardFocus, contentFocus, feedbackCorrect, feedbackIncorrect, userId, expectedTime]
+          'INSERT INTO questions (subject_id, grade_id, question_text, question_type, options, correct_option_index, correct_answer, question_metadata, difficulty_level, dok_level, standard, standard_focus, content_focus, feedback_correct, feedback_incorrect, created_by, expected_time_sec, lexile) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+          [subjectId, gradeId, questionText, qType, JSON.stringify(options), correctOptionIndex, finalCorrectAnswer, finalQuestionMetadata, difficultyLevel, finalDokLevel, standard, standardFocus, contentFocus, feedbackCorrect, feedbackIncorrect, userId, expectedTime, lexile]
         );
 
         const newQuestionId = insertResult.insertId;
@@ -5766,7 +5924,9 @@ export const generateQuestions = async (req, res) => {
       totalQuestions,
       difficultyRange,
       imagesAllowed,
-      constraints
+      constraints,
+      lexileMin,
+      lexileMax
     } = req.body;
 
     // Validate required fields
@@ -5815,6 +5975,18 @@ export const generateQuestions = async (req, res) => {
     const subjectName = subjects[0].name;
     const gradeName = grades[0].display_name;
 
+    const isEnglish = subjectName && String(subjectName).toLowerCase() === 'english';
+    if (isEnglish) {
+      const min = lexileMin != null && lexileMin !== '' ? parseInt(lexileMin, 10) : NaN;
+      const max = lexileMax != null && lexileMax !== '' ? parseInt(lexileMax, 10) : NaN;
+      if (isNaN(min) || isNaN(max) || min < 0 || max > 2000 || min > max) {
+        return res.status(400).json({
+          error: 'For English subject, lexileMin and lexileMax are required and must be valid (0–2000, min ≤ max). Use K12 Lexile scale.',
+          code: 'LEXILE_REQUIRED_FOR_ENGLISH'
+        });
+      }
+    }
+
     // Fetch active competencies for the subject/grade context
     const competencies = await executeQuery(
       'SELECT id, code, name, description FROM competencies WHERE is_active = 1 ORDER BY code ASC'
@@ -5835,7 +6007,9 @@ export const generateQuestions = async (req, res) => {
       options: {
         difficultyRange,
         imagesAllowed: imagesAllowed !== false, // Default to true unless explicitly false
-        constraints: constraints || ''
+        constraints: constraints || '',
+        lexileMin: isEnglish && lexileMin != null && lexileMin !== '' ? parseInt(lexileMin, 10) : undefined,
+        lexileMax: isEnglish && lexileMax != null && lexileMax !== '' ? parseInt(lexileMax, 10) : undefined
       }
     });
 

@@ -93,10 +93,12 @@ export const getQuestionForReview = async (req, res) => {
       SELECT 
         q.*,
         s.name as subjectName,
-        g.display_name as gradeName
+        g.display_name as gradeName,
+        g_suggested.display_name as alignment_suggested_grade_name
       FROM questions q
       JOIN subjects s ON q.subject_id = s.id
       JOIN grades g ON q.grade_id = g.id
+      LEFT JOIN grades g_suggested ON q.alignment_suggested_grade_id = g_suggested.id
       WHERE q.id = ?
     `, [id]);
 
@@ -136,7 +138,15 @@ export const getQuestionForReview = async (req, res) => {
       updatedAt: question.updated_at,
       subjectName: question.subjectName,
       gradeName: question.gradeName,
-      competencies: question.competencies ? JSON.parse(question.competencies) : []
+      competencies: question.competencies ? JSON.parse(question.competencies) : [],
+      alignmentCheckedAt: question.alignment_checked_at ?? undefined,
+      alignmentStatus: question.alignment_status ?? undefined,
+      alignmentReason: question.alignment_reason ?? undefined,
+      alignmentSuggestedDifficulty: question.alignment_suggested_difficulty ?? undefined,
+      alignmentSuggestedDok: question.alignment_suggested_dok ?? undefined,
+      alignmentSuggestedLexile: question.alignment_suggested_lexile ?? undefined,
+      alignmentSuggestedGradeId: question.alignment_suggested_grade_id ?? undefined,
+      alignmentSuggestedGradeName: question.alignment_suggested_grade_name ?? undefined
     };
 
     res.json({

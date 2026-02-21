@@ -218,6 +218,136 @@ Now provide your 2-line description:`;
   }
 }
 
+const ALIGNMENT_TEXT_MAX = 1500;
+
+/**
+ * Batch check question alignment: content vs claimed grade, difficulty, DOK (and Lexile for English).
+ * @param {Array<{id: number, questionText: string, questionType: string, options?: string[], gradeName: string, difficultyLevel: number, dokLevel: number|null, subjectName: string}>} questions - Up to 50 questions
+ * @returns {Promise<{results: Array<{aligned: boolean, severity: string, reason: string, suggestedDifficulty: number|null, suggestedDok: number|null, suggestedLexile: number|null}>}>}
+ */
+export async function checkQuestionAlignmentBatch(questions) {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey || !apiKey.trim()) {
+    throw new Error('GEMINI_API_KEY is not configured in environment variables');
+  }
+
+  if (!Array.isArray(questions) || questions.length === 0) {
+    return { results: [] };
+  }
+
+  const genAI = new GoogleGenerativeAI(apiKey);
+
+  const items = questions.map((q, idx) => {
+    const rawText = (q.questionText || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+    const questionText = rawText.length > ALIGNMENT_TEXT_MAX ? rawText.substring(0, ALIGNMENT_TEXT_MAX) + '...' : rawText;
+    const options = Array.isArray(q.options) && q.options.length > 0 ? q.options : null;
+    const subjectName = (q.subjectName || '').trim();
+    const isEnglish = subjectName.toLowerCase().includes('english');
+    return {
+      index: idx,
+      id: q.id,
+      questionText,
+      questionType: q.questionType || 'MCQ',
+      options,
+      gradeName: q.gradeName || 'Unknown',
+      difficultyLevel: q.difficultyLevel,
+      dokLevel: q.dokLevel,
+      subjectName: subjectName || 'Unknown',
+      isEnglish
+    };
+  });
+
+  const questionsBlock = items.map((item) => {
+    let block = `--- Question ${item.index} (id: ${item.id}) ---
+Subject: ${item.subjectName} (${item.isEnglish ? 'English - provide suggestedLexile' : 'not English - suggestedLexile null'})
+Grade: ${item.gradeName}
+Claimed difficulty (Growth Metric 100-350): ${item.difficultyLevel}
+Claimed DOK (1-4): ${item.dokLevel == null ? 'not set' : item.dokLevel}
+Question type: ${item.questionType}
+Question text: ${item.questionText}`;
+    if (item.options && item.options.length > 0) {
+      block += `\nOptions: ${item.options.map((o, i) => `[${i}] ${o}`).join(' | ')}`;
+    }
+    return block;
+  }).join('\n\n');
+
+  const prompt = `You are an expert in educational assessment and alignment. For each question below, evaluate whether the QUESTION CONTENT is appropriate for the claimed grade, difficulty level, and DOK. Consider: grade-appropriateness, cognitive demand (DOK 1=recall, 2=skills/concepts, 3=strategic thinking, 4=extended thinking), and difficulty (100-150 easy, 151-200 medium, 201-250 hard, 251-350 very hard).
+
+If the content does NOT match the claimed metadata (e.g. "2+2=?" tagged as Grade 8, difficulty 347, DOK 4), set aligned=false, severity to "warning" or "misaligned", explain in reason, and provide suggestedDifficulty (100-350), suggestedDok (1-4), and suggestedGrade (string like "Grade 1", "Grade 5", "Grade 12" - the grade level the content is appropriate for). For questions where subject is English, also provide suggestedLexile (K12 scale, 0-1700 typical). For non-English, set suggestedLexile to null.
+
+Respond with ONLY a single JSON object (no markdown, no code fence) with exactly this structure:
+{"results":[{"aligned":true|false,"severity":"aligned"|"warning"|"misaligned","reason":"...","suggestedDifficulty":null|number,"suggestedDok":null|number,"suggestedLexile":null|number,"suggestedGrade":null|"Grade N"}, ...]}
+
+The "results" array must have exactly ${items.length} elements in the same order as the questions below (index 0 = first question, etc.). For each element: aligned (boolean), severity (string), reason (string), suggestedDifficulty (number or null), suggestedDok (1-4 or null), suggestedLexile (number or null; only for English), suggestedGrade (string like "Grade 1" or null).
+
+Questions:
+
+${questionsBlock}`;
+
+  let model;
+  let result;
+  let response;
+  let text;
+  try {
+    model = genAI.getGenerativeModel({ model: 'gemini-2.5-flash-lite' });
+    result = await model.generateContent(prompt);
+    response = await result.response;
+    text = response.text();
+  } catch (flashLiteError) {
+    if (flashLiteError.message?.includes('not found') || flashLiteError.message?.includes('404')) {
+      try {
+        model = genAI.getGenerativeModel({ model: 'gemini-1.5-pro' });
+        result = await model.generateContent(prompt);
+        response = await result.response;
+        text = response.text();
+      } catch (proError) {
+        if (proError.message?.includes('not found') || proError.message?.includes('404')) {
+          model = genAI.getGenerativeModel({ model: 'gemini-1.5-flash' });
+          result = await model.generateContent(prompt);
+          response = await result.response;
+          text = response.text();
+        } else {
+          throw proError;
+        }
+      }
+    } else {
+      throw flashLiteError;
+    }
+  }
+
+  let jsonText = (text || '').trim();
+  jsonText = jsonText.replace(/```json\n?/g, '').replace(/```\n?/g, '');
+  const objMatch = jsonText.match(/\{[\s\S]*\}/);
+  if (objMatch) jsonText = objMatch[0];
+
+  let parsed;
+  try {
+    parsed = JSON.parse(jsonText);
+  } catch (e) {
+    console.error('Alignment batch parse error:', e);
+    console.error('Raw response:', text?.substring(0, 500));
+    throw new Error('AI alignment check returned invalid JSON. Please try again.');
+  }
+
+  const results = Array.isArray(parsed.results) ? parsed.results : [];
+  const normalized = items.map((_, idx) => {
+    const r = results[idx] || {};
+    const suggestedGradeRaw = r.suggestedGrade;
+    const suggestedGrade = typeof suggestedGradeRaw === 'string' && /^Grade\s+\d{1,2}$/i.test(suggestedGradeRaw.trim()) ? suggestedGradeRaw.trim() : null;
+    return {
+      aligned: !!r.aligned,
+      severity: r.severity === 'warning' || r.severity === 'misaligned' ? r.severity : (r.aligned ? 'aligned' : 'misaligned'),
+      reason: typeof r.reason === 'string' ? r.reason : '',
+      suggestedDifficulty: typeof r.suggestedDifficulty === 'number' && r.suggestedDifficulty >= 100 && r.suggestedDifficulty <= 350 ? r.suggestedDifficulty : null,
+      suggestedDok: typeof r.suggestedDok === 'number' && r.suggestedDok >= 1 && r.suggestedDok <= 4 ? r.suggestedDok : null,
+      suggestedLexile: typeof r.suggestedLexile === 'number' && r.suggestedLexile >= 0 && r.suggestedLexile <= 2000 ? r.suggestedLexile : null,
+      suggestedGrade
+    };
+  });
+
+  return { results: normalized };
+}
+
 /**
  * Create a grading prompt for Gemini AI
  * The prompt emphasizes DOK level requirements and grade-appropriate expectations
@@ -1008,6 +1138,7 @@ If you generate ANY question that violates these constraints, the entire generat
 - Standard Framework: ${standard || 'Not specified'}
 - Context/Topic: ${contextTopic || 'General subject content'}
 ${options.difficultyRange ? `- Difficulty Range: ${options.difficultyRange} (Growth Metric Score)` : ''}
+${(options.lexileMin != null && options.lexileMax != null) ? `- Lexile Range: ${options.lexileMin}L–${options.lexileMax}L (K12 Lexile scale; each question MUST include a single "lexile" value within this range)` : ''}
 ${options.imagesAllowed === false ? '- Images: NOT allowed' : '- Images: Allowed (but do not generate image-based questions for now)'}${constraintsSection}${competenciesStr}
 
 **Question Types to Generate:**
@@ -1044,6 +1175,7 @@ ${questionTypes.map(qt => `- ${qt.count}x ${qt.type}`).join('\n')}
    - contentFocus: Content focus description aligned with DOK level
    - difficultyLevel: Growth Metric Score (100-350) Where 100 means easiest questions possible based on the context and 350 means the most difficult questions possible based appropriate for grade and DOK level
    - competencyIds: Array of 1-3 competency IDs (from the available competencies list) that are most relevant to this question. Use the competency IDs provided in the list above.
+${(options.lexileMin != null && options.lexileMax != null) ? `   - lexile: A single number (integer) between ${options.lexileMin} and ${options.lexileMax} (K12 Lexile measure for this question's text complexity). REQUIRED when Lexile range is specified.` : ''}
 
 **Question Type Specifications:**
 
@@ -1076,7 +1208,7 @@ You MUST respond with ONLY a valid JSON array. Each question must be a complete 
     "expectedTimeSec": 30,
     "feedbackCorrect": "Excellent! You correctly identified...",
     "feedbackIncorrect": "Not quite. The correct answer is... because...",
-    "competencyIds": [1, 3]
+    "competencyIds": [1, 3]${(options.lexileMin != null && options.lexileMax != null) ? ',\n    "lexile": 500' : ''}
   },
   ...
 ]
@@ -1262,7 +1394,10 @@ Now generate the questions:`;
         feedbackCorrect: q.feedbackCorrect || 'Correct!',
         feedbackIncorrect: q.feedbackIncorrect || 'Incorrect. Review the concept to improve your understanding.',
         competencyIds: Array.isArray(q.competencyIds) ? q.competencyIds : [],
-        timeSource: 'AI' // Mark as AI-generated
+        timeSource: 'AI', // Mark as AI-generated
+        lexile: (q.lexile != null && !isNaN(parseInt(q.lexile, 10)) && options.lexileMin != null && options.lexileMax != null)
+          ? Math.min(options.lexileMax, Math.max(options.lexileMin, parseInt(q.lexile, 10)))
+          : (options.lexileMin != null && options.lexileMax != null ? options.lexileMin : null)
       };
     });
     

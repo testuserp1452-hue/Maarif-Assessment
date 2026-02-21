@@ -123,6 +123,23 @@ export interface Question {
   timeSource?: TimeSource;
   /** Question lifecycle status: Draft, Operational, Rejected, Retired */
   status?: 'Draft' | 'Operational' | 'Rejected' | 'Retired';
+  /** Lexile measure (K12: ~0–1700L). Single value per question; used for English/Reading. */
+  lexile?: number | null;
+  /** AI alignment check: when last run */
+  alignmentCheckedAt?: string | null;
+  /** aligned | warning | misaligned | error */
+  alignmentStatus?: string | null;
+  /** AI explanation: what is wrong / why (not) appropriate */
+  alignmentReason?: string | null;
+  /** AI-recommended difficulty (100–350) */
+  alignmentSuggestedDifficulty?: number | null;
+  /** AI-recommended DOK (1–4) */
+  alignmentSuggestedDok?: number | null;
+  /** AI-suggested Lexile (English only) */
+  alignmentSuggestedLexile?: number | null;
+  /** AI-suggested grade (content-appropriate grade level) */
+  alignmentSuggestedGradeId?: number | null;
+  alignmentSuggestedGradeName?: string | null;
   createdBy?: number;
   createdAt?: string;
   createdByUsername?: string;

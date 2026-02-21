@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { Subject, Question, Grade, Competency, QuestionType } from '../types';
 import { adminAPI, gradesAPI, competenciesAPI } from '../services/api';
-import { AlertCircle, Save, X, Plus, Trash2, List, CheckCircle2, Type, FileText, ArrowLeftRight, Droplets, Minus, Sparkles, CheckCircle, XCircle, Loader2, Edit, Search } from 'lucide-react';
+import { getGradeNumber, getLexileRangeForGrade } from '../utils/lexileK12';
+import { AlertCircle, Save, X, Plus, Trash2, List, CheckCircle2, Type, FileText, ArrowLeftRight, Droplets, Minus, Sparkles, CheckCircle, XCircle, Loader2, Edit, Search, Target } from 'lucide-react';
 import RichTextEditor from './RichTextEditor';
 
 interface QuestionFormProps {
@@ -43,12 +44,42 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
     competencies: [] as Array<{ id: number; code: string; name: string }>,
     expectedTimeSec: 30, // Per-question expected time (seconds) - mandatory for duration intelligence
     maxTimeSec: undefined as number | undefined, // Optional cap (future)
-    timeSource: undefined as 'author' | 'AI' | 'empirical' | undefined
+    timeSource: undefined as 'author' | 'AI' | 'empirical' | undefined,
+    lexile: undefined as number | null | undefined // K12 Lexile (single value); used for English/Reading
   });
   const [grades, setGrades] = useState<Grade[]>([]);
   const [competencies, setCompetencies] = useState<Competency[]>([]);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+
+  // After manual create: run alignment check and show result in modal
+  const [showAlignmentModal, setShowAlignmentModal] = useState(false);
+  const [alignmentChecking, setAlignmentChecking] = useState(false);
+  const [alignmentResult, setAlignmentResult] = useState<{
+    questionId: number;
+    alignmentStatus: string;
+    alignmentReason: string | null;
+    suggestedDifficulty: number | null;
+    suggestedDok: number | null;
+    suggestedLexile: number | null;
+    suggestedGrade: string | null;
+    suggestedGradeId: number | null;
+  } | null>(null);
+  const [applySuggestions, setApplySuggestions] = useState<{ grade: boolean; difficulty: boolean; dok: boolean; lexile: boolean }>({ grade: true, difficulty: true, dok: true, lexile: true });
+  const [applyingSuggestions, setApplyingSuggestions] = useState(false);
+  const [alignmentModalQuestionText, setAlignmentModalQuestionText] = useState<string>('');
+
+  // Alignment check for AI-generated question (in the generated list)
+  const [alignmentCheckingGeneratedId, setAlignmentCheckingGeneratedId] = useState<number | null>(null);
+  const [alignmentResultGeneratedModal, setAlignmentResultGeneratedModal] = useState<{
+    questionId: number;
+    alignmentStatus: string;
+    alignmentReason: string | null;
+    suggestedDifficulty: number | null;
+    suggestedDok: number | null;
+    suggestedLexile: number | null;
+    suggestedGrade: string | null;
+  } | null>(null);
   
   // AI Generation state
   const [mode, setMode] = useState<'manual' | 'ai' | 'dok-wise'>('manual');
@@ -66,6 +97,8 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
     difficultyRange: string;
     imagesAllowed: boolean;
     constraints: string;
+    lexileMin: string;
+    lexileMax: string;
   }>({
     subjectId: selectedSubject.id,
     gradeId: 0,
@@ -76,7 +109,9 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
     totalQuestions: 5,
     difficultyRange: '',
     imagesAllowed: true,
-    constraints: ''
+    constraints: '',
+    lexileMin: '',
+    lexileMax: ''
   });
 
   // Question search state for DOK-wise generation
@@ -123,7 +158,8 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
         contentFocus: editingQuestion.contentFocus,
         feedbackCorrect: editingQuestion.feedbackCorrect,
         feedbackIncorrect: editingQuestion.feedbackIncorrect,
-        expectedTimeSec: editingQuestion.expectedTimeSec
+        expectedTimeSec: editingQuestion.expectedTimeSec,
+        lexile: (editingQuestion as any).lexile ?? undefined
       });
       setQuestionType(editingQuestion.questionType || 'MCQ');
       
@@ -219,7 +255,8 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
         competencies: editingQuestion.competencies || [],
         expectedTimeSec: editingQuestion.expectedTimeSec ?? 30,
         maxTimeSec: (editingQuestion as any).maxTimeSec,
-        timeSource: (editingQuestion as any).timeSource
+        timeSource: (editingQuestion as any).timeSource,
+        lexile: (editingQuestion as any).lexile ?? undefined
       });
       
       // Debug log for optional fields
@@ -276,7 +313,8 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
         competencies: [],
         expectedTimeSec: 30,
         maxTimeSec: undefined,
-        timeSource: undefined
+        timeSource: undefined,
+        lexile: undefined
       });
     }
   }, [editingQuestion, selectedSubject]);
@@ -287,6 +325,23 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
       setAiFormData(prev => ({ ...prev, subjectId: selectedSubject.id }));
     }
   }, [selectedSubject]);
+
+  // Autofill Lexile Min/Max from K12 chart when subject is English and grade is selected
+  useEffect(() => {
+    const subject = subjects.find(s => s.id === (aiFormData.subjectId || selectedSubject.id));
+    const isEnglish = (subject?.name || '').toLowerCase().includes('english');
+    if (!isEnglish || !aiFormData.gradeId) return;
+    const grade = grades.find(g => g.id === aiFormData.gradeId);
+    const gradeNum = getGradeNumber(grade);
+    const range = getLexileRangeForGrade(gradeNum ?? null);
+    if (range) {
+      setAiFormData(prev => ({
+        ...prev,
+        lexileMin: String(range.min),
+        lexileMax: String(range.max)
+      }));
+    }
+  }, [aiFormData.subjectId, aiFormData.gradeId, subjects, grades, selectedSubject.id]);
 
   // Search questions from pool
   const handleSearchQuestions = async (searchTerm: string) => {
@@ -513,7 +568,8 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
         competencies: formData.competencies.length > 0 ? formData.competencies.map(c => ({ id: c.id })) : undefined,
         expectedTimeSec: formData.expectedTimeSec >= 1 ? formData.expectedTimeSec : 30,
         maxTimeSec: formData.maxTimeSec != null && formData.maxTimeSec >= 1 ? formData.maxTimeSec : undefined,
-        timeSource: formData.timeSource || undefined
+        timeSource: formData.timeSource || undefined,
+        lexile: formData.lexile != null && formData.lexile >= 0 && formData.lexile <= 2000 ? formData.lexile : undefined
       };
       
       // Debug log for optional fields
@@ -596,8 +652,42 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
         await adminAPI.updateQuestion(editingQuestion.id, questionData);
         onQuestionUpdated();
       } else {
-        await adminAPI.createQuestion(questionData);
-        onQuestionCreated();
+        const createResponse = await adminAPI.createQuestion(questionData);
+        const createdId = (createResponse as { question?: { id: number } })?.question?.id;
+        if (createdId) {
+          setAlignmentResult(null);
+          setShowAlignmentModal(true);
+          setAlignmentChecking(true);
+          try {
+            const batchResponse = await adminAPI.checkQuestionAlignmentBatch([createdId]);
+            const results = (batchResponse as { results?: typeof alignmentResult[] })?.results;
+            const first = results?.[0] ?? null;
+            setAlignmentResult(first);
+            setAlignmentModalQuestionText((formData.questionText || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim());
+            setApplySuggestions({
+              grade: !!(first as any)?.suggestedGradeId,
+              difficulty: (first as any)?.suggestedDifficulty != null,
+              dok: (first as any)?.suggestedDok != null,
+              lexile: (first as any)?.suggestedLexile != null
+            });
+          } catch (alignErr) {
+            setAlignmentResult({
+              questionId: createdId,
+              alignmentStatus: 'error',
+              alignmentReason: 'Alignment check failed. You can run it later from the review screen.',
+              suggestedDifficulty: null,
+              suggestedDok: null,
+              suggestedLexile: null,
+              suggestedGrade: null,
+              suggestedGradeId: null
+            });
+          } finally {
+            setAlignmentChecking(false);
+          }
+          // onQuestionCreated() is called when user closes the alignment modal (Done)
+        } else {
+          onQuestionCreated();
+        }
       }
     } catch (error: any) {
       setError(error.response?.data?.error || error.message || 'Failed to save question');
@@ -622,6 +712,17 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
         setError('Please fill in all required fields: Grade, Question Types, DOK Levels, and Base Question');
         return;
       }
+      // For English, Lexile Min/Max required
+      const subjectDok = subjects.find(s => s.id === (aiFormData.subjectId || selectedSubject.id));
+      const isEnglishDok = (subjectDok?.name || '').toLowerCase().includes('english');
+      if (isEnglishDok) {
+        const min = aiFormData.lexileMin ? parseInt(aiFormData.lexileMin, 10) : NaN;
+        const max = aiFormData.lexileMax ? parseInt(aiFormData.lexileMax, 10) : NaN;
+        if (isNaN(min) || isNaN(max) || min < 0 || max > 2000 || min > max) {
+          setError('For English, please set both Lexile Min and Lexile Max (0–2000, Min ≤ Max). Use K12 Lexile scale.');
+          return;
+        }
+      }
     } else {
       // Regular AI generation validation
       if (!aiFormData.gradeId || aiFormData.questionTypes.length === 0 || aiFormData.dokLevels.length === 0) {
@@ -638,6 +739,19 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
       if (totalFromTypes !== aiFormData.totalQuestions) {
         setError(`Total questions (${aiFormData.totalQuestions}) must match sum of question type counts (${totalFromTypes})`);
         return;
+      }
+
+      // For English subject, Lexile Min/Max are required (K12 scale 0–2000)
+      const subjectForAi = subjects.find(s => s.id === (aiFormData.subjectId || selectedSubject.id));
+      const subjectName = subjectForAi?.name || '';
+      const isEnglish = subjectName.toLowerCase().includes('english');
+      if (isEnglish) {
+        const min = aiFormData.lexileMin ? parseInt(aiFormData.lexileMin, 10) : NaN;
+        const max = aiFormData.lexileMax ? parseInt(aiFormData.lexileMax, 10) : NaN;
+        if (isNaN(min) || isNaN(max) || min < 0 || max > 2000 || min > max) {
+          setError('For English, please set both Lexile Min and Lexile Max (0–2000, Min ≤ Max). Use K12 Lexile scale.');
+          return;
+        }
       }
     }
 
@@ -668,6 +782,9 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
         }));
       }
 
+      const subjectForAi = subjects.find(s => s.id === (aiFormData.subjectId || selectedSubject.id));
+      const subjectNameForApi = subjectForAi?.name || '';
+      const isEnglishForApi = subjectNameForApi.toLowerCase().includes('english');
       const result = await adminAPI.generateQuestions({
         subjectId: aiFormData.subjectId,
         gradeId: aiFormData.gradeId,
@@ -678,7 +795,9 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
         totalQuestions: totalQuestions,
         difficultyRange: aiFormData.difficultyRange || undefined,
         imagesAllowed: aiFormData.imagesAllowed,
-        constraints: aiFormData.constraints || undefined
+        constraints: aiFormData.constraints || undefined,
+        lexileMin: isEnglishForApi && aiFormData.lexileMin ? parseInt(aiFormData.lexileMin, 10) : undefined,
+        lexileMax: isEnglishForApi && aiFormData.lexileMax ? parseInt(aiFormData.lexileMax, 10) : undefined
       });
 
       // Save generated questions immediately as Draft
@@ -756,6 +875,7 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
       expectedTimeSec: question.expectedTimeSec || 30,
       maxTimeSec: question.maxTimeSec,
       timeSource: question.timeSource || 'AI',
+      lexile: question.lexile != null && !isNaN(Number(question.lexile)) ? Number(question.lexile) : undefined,
       competencies: question.competencyIds && Array.isArray(question.competencyIds) && question.competencyIds.length > 0
         ? question.competencyIds
             .filter((id: number) => id && Number(id) > 0) // Filter out invalid IDs (0, null, undefined)
@@ -1095,6 +1215,30 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
       setError(err.response?.data?.error || err.message || 'Failed to reject question');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleCheckAlignmentGenerated = async (question: any) => {
+    if (!question?.id) return;
+    setAlignmentCheckingGeneratedId(question.id);
+    setAlignmentResultGeneratedModal(null);
+    try {
+      const res = await adminAPI.checkQuestionAlignmentBatch([question.id]);
+      const results = (res as { results?: typeof alignmentResultGeneratedModal[] })?.results ?? [];
+      const first = results[0] ?? null;
+      setAlignmentResultGeneratedModal(first);
+    } catch (err: any) {
+      setAlignmentResultGeneratedModal({
+        questionId: question.id,
+        alignmentStatus: 'error',
+        alignmentReason: err.response?.data?.error || err.message || 'Alignment check failed.',
+        suggestedDifficulty: null,
+        suggestedDok: null,
+        suggestedLexile: null,
+        suggestedGrade: null
+      });
+    } finally {
+      setAlignmentCheckingGeneratedId(null);
     }
   };
 
@@ -1574,6 +1718,37 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
               </div>
             </div>
 
+            {/* Lexile range (required for English) - K12 scale 0–1700L typical */}
+            {subjects.find(s => s.id === (aiFormData.subjectId || selectedSubject.id))?.name?.toLowerCase().includes('english') && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 border-t border-gray-200 pt-4 mt-4">
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-2">Lexile Min (required for English) *</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={2000}
+                    value={aiFormData.lexileMin}
+                    onChange={(e) => setAiFormData({ ...aiFormData, lexileMin: e.target.value })}
+                    placeholder="e.g., 400"
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+                  />
+                  <p className="mt-1 text-xs text-gray-500">K12 At Benchmark for selected grade; edit if needed. Each question gets one Lexile value in this range.</p>
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-2">Lexile Max (required for English) *</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={2000}
+                    value={aiFormData.lexileMax}
+                    onChange={(e) => setAiFormData({ ...aiFormData, lexileMax: e.target.value })}
+                    placeholder="e.g., 600"
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+              </div>
+            )}
+
             <button
               type="button"
               onClick={handleGenerateQuestions}
@@ -1680,6 +1855,21 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
                       >
                         <XCircle className="h-5 w-5" />
                       </button>
+                      {question.id && (
+                        <button
+                          type="button"
+                          onClick={() => handleCheckAlignmentGenerated(question)}
+                          disabled={alignmentCheckingGeneratedId === question.id}
+                          className="p-2 text-amber-600 hover:bg-amber-50 rounded-lg transition-colors disabled:opacity-50"
+                          title="Check alignment"
+                        >
+                          {alignmentCheckingGeneratedId === question.id ? (
+                            <Loader2 className="h-5 w-5 animate-spin" />
+                          ) : (
+                            <Target className="h-5 w-5" />
+                          )}
+                        </button>
+                      )}
                     </div>
                   </div>
                   <div className="prose prose-sm max-w-none mb-3" dangerouslySetInnerHTML={{ __html: question.questionText }} />
@@ -2210,6 +2400,36 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
                   Topics to avoid (comma-separated). AI will exclude these from generated questions.
                 </p>
               </div>
+
+              {/* Lexile range (required for English) - K12 scale */}
+              {subjects.find(s => s.id === (aiFormData.subjectId || selectedSubject.id))?.name?.toLowerCase().includes('english') && (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-2">Lexile Min (required for English) *</label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={2000}
+                      value={aiFormData.lexileMin}
+                      onChange={(e) => setAiFormData({ ...aiFormData, lexileMin: e.target.value })}
+                      placeholder="e.g., 400"
+                      className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-2">Lexile Max (required for English) *</label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={2000}
+                      value={aiFormData.lexileMax}
+                      onChange={(e) => setAiFormData({ ...aiFormData, lexileMax: e.target.value })}
+                      placeholder="e.g., 600"
+                      className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+                    />
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Generate Button */}
@@ -2364,6 +2584,21 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
                       >
                         <XCircle className="h-5 w-5" />
                       </button>
+                      {question.id && (
+                        <button
+                          type="button"
+                          onClick={() => handleCheckAlignmentGenerated(question)}
+                          disabled={alignmentCheckingGeneratedId === question.id}
+                          className="p-2 text-amber-600 hover:bg-amber-50 rounded-lg transition-colors disabled:opacity-50"
+                          title="Check alignment"
+                        >
+                          {alignmentCheckingGeneratedId === question.id ? (
+                            <Loader2 className="h-5 w-5 animate-spin" />
+                          ) : (
+                            <Target className="h-5 w-5" />
+                          )}
+                        </button>
+                      )}
                     </div>
                   </div>
                   <div className="prose prose-sm max-w-none mb-3" dangerouslySetInnerHTML={{ __html: question.questionText }} />
@@ -2448,8 +2683,235 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
                   )}
                 </div>
               ))}
+        </div>
+      )}
+      </div>
+      )}
+
+      {/* Alignment check result modal (after manual create) */}
+      {showAlignmentModal && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-xl shadow-xl max-w-lg w-full overflow-hidden">
+            <div className="px-6 py-4 border-b border-gray-200 flex items-center justify-between bg-gray-50">
+              <h2 className="text-lg font-semibold text-gray-900">Question reviewed by AI</h2>
+              <button
+                type="button"
+                onClick={() => { setShowAlignmentModal(false); onQuestionCreated(); }}
+                className="p-1 text-gray-500 hover:text-gray-700 rounded"
+              >
+                <X className="h-5 w-5" />
+              </button>
             </div>
-          )}
+            <div className="p-6 space-y-4">
+              {alignmentChecking ? (
+                <div className="flex items-center justify-center py-8">
+                  <Loader2 className="h-8 w-8 animate-spin text-blue-600" />
+                  <span className="ml-2 text-gray-600">Analyzing question...</span>
+                </div>
+              ) : alignmentResult ? (
+                <>
+                  <div className="pb-3 border-b border-gray-200 space-y-2">
+                    <p className="text-sm text-gray-600">
+                      <span className="font-medium text-gray-700">Question ID:</span> {alignmentResult.questionId}
+                    </p>
+                    {alignmentModalQuestionText && (
+                      <p className="text-sm text-gray-700">
+                        <span className="font-medium text-gray-700">Question:</span>{' '}
+                        <span className="text-gray-600">{alignmentModalQuestionText.length > 300 ? alignmentModalQuestionText.slice(0, 300) + '…' : alignmentModalQuestionText}</span>
+                      </p>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className={`text-sm font-medium px-2 py-1 rounded ${
+                      alignmentResult.alignmentStatus === 'aligned' ? 'bg-green-100 text-green-800' :
+                      alignmentResult.alignmentStatus === 'warning' ? 'bg-amber-100 text-amber-800' :
+                      alignmentResult.alignmentStatus === 'misaligned' ? 'bg-red-100 text-red-800' :
+                      'bg-gray-100 text-gray-800'
+                    }`}>
+                      {alignmentResult.alignmentStatus === 'aligned' ? 'Aligned' :
+                       alignmentResult.alignmentStatus === 'warning' ? 'Warning' :
+                       alignmentResult.alignmentStatus === 'misaligned' ? 'Misaligned' : alignmentResult.alignmentStatus}
+                    </span>
+                  </div>
+                  {alignmentResult.alignmentReason && (
+                    <p className="text-sm text-gray-700">{alignmentResult.alignmentReason}</p>
+                  )}
+                  {(alignmentResult.suggestedDifficulty != null || alignmentResult.suggestedDok != null || alignmentResult.suggestedLexile != null || alignmentResult.suggestedGrade != null) && (
+                    <div className="space-y-2 text-sm">
+                      <p className="font-medium text-gray-700 mb-2">Choose which suggestions to apply:</p>
+                      {alignmentResult.suggestedGrade != null && alignmentResult.suggestedGradeId != null && (
+                        <label className="flex items-center gap-2 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={applySuggestions.grade}
+                            onChange={(e) => setApplySuggestions(s => ({ ...s, grade: e.target.checked }))}
+                            className="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                          />
+                          <span className="text-gray-600">Suggested grade: <strong>{alignmentResult.suggestedGrade}</strong></span>
+                        </label>
+                      )}
+                      {alignmentResult.suggestedDifficulty != null && (
+                        <label className="flex items-center gap-2 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={applySuggestions.difficulty}
+                            onChange={(e) => setApplySuggestions(s => ({ ...s, difficulty: e.target.checked }))}
+                            className="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                          />
+                          <span className="text-gray-600">Suggested difficulty: <strong>{alignmentResult.suggestedDifficulty}</strong></span>
+                        </label>
+                      )}
+                      {alignmentResult.suggestedDok != null && (
+                        <label className="flex items-center gap-2 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={applySuggestions.dok}
+                            onChange={(e) => setApplySuggestions(s => ({ ...s, dok: e.target.checked }))}
+                            className="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                          />
+                          <span className="text-gray-600">Suggested DOK: <strong>{alignmentResult.suggestedDok}</strong></span>
+                        </label>
+                      )}
+                      {alignmentResult.suggestedLexile != null && (
+                        <label className="flex items-center gap-2 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={applySuggestions.lexile}
+                            onChange={(e) => setApplySuggestions(s => ({ ...s, lexile: e.target.checked }))}
+                            className="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                          />
+                          <span className="text-gray-600">Suggested Lexile: <strong>{alignmentResult.suggestedLexile}L</strong></span>
+                        </label>
+                      )}
+                    </div>
+                  )}
+                </>
+              ) : null}
+            </div>
+            <div className="px-6 py-4 border-t border-gray-200 bg-gray-50 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => { setShowAlignmentModal(false); onQuestionCreated(); }}
+                className="px-4 py-2 text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50"
+              >
+                Done
+              </button>
+              {alignmentResult && !alignmentChecking && (applySuggestions.grade || applySuggestions.difficulty || applySuggestions.dok || applySuggestions.lexile) && (
+                <button
+                  type="button"
+                  disabled={applyingSuggestions}
+                  onClick={async () => {
+                    if (!alignmentResult?.questionId) return;
+                    setApplyingSuggestions(true);
+                    try {
+                      const q = await adminAPI.getQuestion(alignmentResult.questionId);
+                      const payload: any = {
+                        subjectId: q.subjectId,
+                        gradeId: applySuggestions.grade && alignmentResult.suggestedGradeId != null ? alignmentResult.suggestedGradeId : q.gradeId,
+                        questionText: q.questionText,
+                        questionType: q.questionType,
+                        options: q.options,
+                        correctOptionIndex: q.correctOptionIndex,
+                        correctAnswer: q.correctAnswer,
+                        questionMetadata: q.questionMetadata,
+                        difficultyLevel: applySuggestions.difficulty && alignmentResult.suggestedDifficulty != null ? alignmentResult.suggestedDifficulty : q.difficultyLevel,
+                        dokLevel: applySuggestions.dok && alignmentResult.suggestedDok != null ? alignmentResult.suggestedDok : q.dokLevel,
+                        competencies: (q.competencies || []).map((c: any) => ({ id: c.id })),
+                        expectedTimeSec: q.expectedTimeSec ?? 30,
+                        lexile: applySuggestions.lexile && alignmentResult.suggestedLexile != null ? alignmentResult.suggestedLexile : (q as any).lexile ?? null
+                      };
+                      if (q.standard != null) payload.standard = q.standard;
+                      if (q.standardFocus != null) payload.standardFocus = q.standardFocus;
+                      if (q.contentFocus != null) payload.contentFocus = q.contentFocus;
+                      if (q.feedbackCorrect != null) payload.feedbackCorrect = q.feedbackCorrect;
+                      if (q.feedbackIncorrect != null) payload.feedbackIncorrect = q.feedbackIncorrect;
+                      if ((q as any).maxTimeSec != null) payload.maxTimeSec = (q as any).maxTimeSec;
+                      if ((q as any).timeSource != null) payload.timeSource = (q as any).timeSource;
+                      await adminAPI.updateQuestion(alignmentResult.questionId, payload);
+                      setShowAlignmentModal(false);
+                      onQuestionCreated();
+                    } catch (err: any) {
+                      alert(err.response?.data?.error || err.message || 'Failed to apply suggestions');
+                    } finally {
+                      setApplyingSuggestions(false);
+                    }
+                  }}
+                  className="px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+                >
+                  {applyingSuggestions ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                  Apply selected
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Alignment check result modal for generated (draft) question */}
+      {alignmentResultGeneratedModal !== null && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-xl shadow-xl max-w-lg w-full overflow-hidden">
+            <div className="px-6 py-4 border-b border-gray-200 flex items-center justify-between bg-gray-50">
+              <h2 className="text-lg font-semibold text-gray-900">Question reviewed by AI</h2>
+              <button
+                type="button"
+                onClick={() => setAlignmentResultGeneratedModal(null)}
+                className="p-1 text-gray-500 hover:text-gray-700 rounded"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="p-6 space-y-4">
+              <div className="pb-3 border-b border-gray-200 space-y-2">
+                <p className="text-sm text-gray-600">
+                  <span className="font-medium text-gray-700">Question ID:</span> {alignmentResultGeneratedModal.questionId}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className={`text-sm font-medium px-2 py-1 rounded ${
+                  alignmentResultGeneratedModal.alignmentStatus === 'aligned' ? 'bg-green-100 text-green-800' :
+                  alignmentResultGeneratedModal.alignmentStatus === 'warning' ? 'bg-amber-100 text-amber-800' :
+                  alignmentResultGeneratedModal.alignmentStatus === 'misaligned' ? 'bg-red-100 text-red-800' :
+                  alignmentResultGeneratedModal.alignmentStatus === 'error' ? 'bg-red-100 text-red-800' :
+                  'bg-gray-100 text-gray-800'
+                }`}>
+                  {alignmentResultGeneratedModal.alignmentStatus === 'aligned' ? 'Aligned' :
+                   alignmentResultGeneratedModal.alignmentStatus === 'warning' ? 'Warning' :
+                   alignmentResultGeneratedModal.alignmentStatus === 'misaligned' ? 'Misaligned' :
+                   alignmentResultGeneratedModal.alignmentStatus === 'error' ? 'Error' : alignmentResultGeneratedModal.alignmentStatus}
+                </span>
+              </div>
+              {alignmentResultGeneratedModal.alignmentReason && (
+                <p className="text-sm text-gray-700">{alignmentResultGeneratedModal.alignmentReason}</p>
+              )}
+              {(alignmentResultGeneratedModal.suggestedDifficulty != null || alignmentResultGeneratedModal.suggestedDok != null || alignmentResultGeneratedModal.suggestedLexile != null || alignmentResultGeneratedModal.suggestedGrade != null) && (
+                <div className="space-y-2 text-sm">
+                  <p className="font-medium text-gray-700">Suggestions:</p>
+                  {alignmentResultGeneratedModal.suggestedGrade != null && (
+                    <p className="text-gray-600">Suggested grade: <strong>{alignmentResultGeneratedModal.suggestedGrade}</strong></p>
+                  )}
+                  {alignmentResultGeneratedModal.suggestedDifficulty != null && (
+                    <p className="text-gray-600">Suggested difficulty: <strong>{alignmentResultGeneratedModal.suggestedDifficulty}</strong></p>
+                  )}
+                  {alignmentResultGeneratedModal.suggestedDok != null && (
+                    <p className="text-gray-600">Suggested DOK: <strong>{alignmentResultGeneratedModal.suggestedDok}</strong></p>
+                  )}
+                  {alignmentResultGeneratedModal.suggestedLexile != null && (
+                    <p className="text-gray-600">Suggested Lexile: <strong>{alignmentResultGeneratedModal.suggestedLexile}L</strong></p>
+                  )}
+                </div>
+              )}
+            </div>
+            <div className="px-6 py-4 border-t border-gray-200 bg-gray-50 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setAlignmentResultGeneratedModal(null)}
+                className="px-4 py-2 text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50"
+              >
+                Done
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
@@ -3133,6 +3595,31 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
           </div>
         )}
 
+        {/* Lexile (K12 reading level) - optional; recommended for English */}
+        {questionType && (
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-2">
+              Lexile (optional){selectedSubject?.name?.toLowerCase() === 'english' ? ' — recommended for English' : ''}
+            </label>
+            <input
+              type="number"
+              min={0}
+              max={2000}
+              value={formData.lexile ?? ''}
+              onChange={(e) => {
+                const v = e.target.value;
+                setFormData({ ...formData, lexile: v === '' ? undefined : Math.min(2000, Math.max(0, Number(v) || 0)) });
+              }}
+              placeholder="e.g. 500 (K12 scale 0–1700L)"
+              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent disabled:opacity-50 disabled:cursor-not-allowed"
+              disabled={!questionType}
+            />
+            <p className="mt-2 text-sm text-gray-500">
+              Single Lexile measure for this question (K12 scale). Used for filtering and readability; optional for manual entry.
+            </p>
+          </div>
+        )}
+
         {/* DOK Level - Available for all question types */}
         {questionType && (
           <div>
@@ -3778,6 +4265,23 @@ const EditGeneratedQuestionForm = ({ question, onSave, onCancel }: { question: a
           min={editedQuestion.expectedTimeSec || 30}
           className="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-transparent"
           placeholder="Optional"
+        />
+      </div>
+
+      {/* Lexile (Optional) - K12 reading level */}
+      <div>
+        <label className="block text-sm font-medium text-gray-700 mb-1">Lexile (optional)</label>
+        <input
+          type="number"
+          min={0}
+          max={2000}
+          value={editedQuestion.lexile ?? ''}
+          onChange={(e) => {
+            const v = e.target.value;
+            handleChange('lexile', v === '' ? undefined : Math.min(2000, Math.max(0, Number(v) || 0)));
+          }}
+          className="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+          placeholder="e.g. 500 (K12 0–1700L)"
         />
       </div>
 

@@ -1,0 +1,218 @@
+MAARIF ASSESSMENT PORTAL — PLATFORM FEATURES
+
+Overview:
+The Maarif Assessment Portal lets organisations run tests, see how students and schools are performing, and track growth over time.
+
+
+ADMIN DASHBOARD: ANALYTICS AND GRAPHS:
+The admin dashboard is the first screen after login. It gives a quick snapshot
+with four summary cards: total schools, students, assessments taken, and
+questions in the bank.
+
+SUPER ADMIN: FEATURES AND WORKFLOW:
+The super admin (administrator) has full access to set up and run everything.
+A typical workflow looks like this.
+
+1) Config  Option :
+
+SCHOOLS — Add and edit schools with name, address, contact email and phone,
+and school type (National, International, or National & International). The
+list is used when creating students and when building assignments and reports.
+
+STUDENTS — Create and manage student accounts: username, password, first and last name, and assign each student to a school and a grade. Students can be
+added individually or in bulk via CSV import. This list drives who can log in
+and who appears in assignment targeting and grading views.
+
+GRADES — Define grade levels (e.g. Grade 1, Grade 2) with a display name and
+optional description.
+
+SUBJECTS — Create the subjects that assessments are built around (e.g. English,
+Science, Mathematics). 
+COMPETENCIES — Define the skills or standards you want to measure. Competencies are linked to questions: when you add or edit a question, you can attach one or more competencies so that student performance on those questions feeds into competency scores and the competency reports (e.g. strong / neutral / growth).
+Competencies can be hierarchical: you can set a parent competency (e.g. “Reading
+comprehension”) and add child competencies under it (e.g. “Main idea”, “Inference”), so the list and reports can show both top-level and sub-skills. Each competency has a code, name, description, and thresholds that determine how a student’s score is labelled in the competency analytics and student-facing feedback.
+
+QUESTIONS: CREATION METHODS AND CONNECTED FIELDS
+
+The question bank is the core of the portal: every assessment pulls from it,
+and the way questions are built and tagged drives scoring, reports, and
+feedback.
+
+We can create questions in three ways. 
+1.Manually
+2.CSV Import
+3.AI generated Questions 
+
+
+1.Manually: 
+-Pick a subject and grade, choose the question type (multiple choice, true/false, matching, fill-in-the-blank, short answer, essay, or multiple select), enter the question text and—for types that need them—options and the correct answer(s)
+
+-Then set a Growth Metric Score (difficulty level between 100 and 350, from easy to hard), which the system uses in adaptive assessments to choose the next
+question and when calculating the student’s Growth Metric score.
+
+-We can also set theexpected time in seconds for the question, so assessment duration can be computed when building tests.
+
+-Depth of Knowledge (DOK) level (1–4: recall, skill/concept, strategic thinking,
+extended thinking), which helps categorise the question and is required for
+short answer and essay because the AI grader uses it to judge responses.
+
+-We can add a standard code (e.g. NGSS, CGSA) and a standard focus (e.g. evidence,inference, modeling) for reporting and blueprints; a content focus description that gives the AI grader extra context for short answer and essay; and
+feedback messages for correct and incorrect answers, which students see after
+they submit.
+
+-Finally link one or more competencies so that performance on
+this question feeds into competency scores and the competency reports (strong /
+neutral / growth).
+
+-Each question has a status: Draft (not yet used in live
+tests), Operational (approved for use), Rejected, or Retired.
+
+
+
+
+
+
+
+2. Through CSV import:
+
+- Upload a spreadsheet with columns for subject, grade,
+question text, question type, options, correct answer(s), difficulty level, and
+optionally DOK, standard, content focus, and competency codes; you can
+preview the rows, fix errors, and optionally attach images in a zip.
+
+3. AI-generated questions:
+- Choose subject, grade, question
+types and how many per type, DOK level(s), an optional standard, a context or
+topic, total number of questions, and optional difficulty range and
+constraints; the system generates a set of questions that you can review, edit
+(including adding competencies and other fields), and then save to the question bank as draft or make it operational.
+
+Review Questions
+AI generated questions are saved as drafts and can be reviewed by a reviewer or admin, only after the questions are approved for the quality and correctness they will be stored in the questions pool for the actual usage in the assessments
+
+DOK Wise question creation
+
+We can generate similar questions for different DOK levels – we will enter a question text / context and AI will generate Questions for the same topic with increased difficulty level.
+
+ASSESSMENTS AND TYPES: CREATION, AND FEATURES
+
+Maarif Assessment Portal contains 2 types of assessments – Standard and Adaptive, In Standard the admin Selects the Grade and Subject and system shows all the available questions, admin then selects the questions they like, time limit(optional; for Standard it can be auto-computed from the sum of each question’s expected time plus an optional duration buffer), Number of Questions, Assessment Period (Beginning of Year, End of Year, Other), Year of the Assessment, Behavior of questions like Fixed Sequence or Random sequence for all students and fixed or random option sequence. You can save a Standard assessment as a draft (no one assigned yet) and come back later to assign it, or complete all steps and create the assignment in one go.
+In Standard mode, there is a Questions Step while creating the assessment
+• You can select exactly “number of questions” from the question bank (filtered by
+  subject and grade). Questions can be filtered and searched.
+• Blueprint: You can define a blueprint with one or more requirements. Each
+  requirement specifies how many questions are needed and can narrow by
+  standard (competency codes), DOK level(s), question type(s), difficulty
+  range (min–max), and/or standard focus. The system then suggests questions
+  that match each requirement so you can quickly fill the assessment to the
+  blueprint. You can add or remove requirements and adjust counts; the
+  blueprint total can match or guide your selection. You still confirm which
+  questions to use (suggestions are not auto-applied).
+• AI-generated questions: In this step you can generate new questions by AI
+  (subject, grade, types, DOK, topic, count), approve or reject them, then
+  add them to the bank and select them for this assessment.
+• Export to PDF: You can export the current set of selected questions (and
+  metadata like title, subject, grade, time limit) to a PDF.
+• Warnings and swap suggestions: The system can show warnings (e.g. balance of
+  DOK or difficulty) and suggest alternative questions to swap in for better
+  coverage.
+• Create as draft: You can save the assignment with the selected questions
+  and zero assigned students (is_active = 0), then later open it, go to Assign
+  (or update via the assignment list), set schools/grades/students and dates,
+  and activate it.
+
+To assign the Assessment, You must target at least one of: selected schools, selected grades, or selected students. If you pick schools and/or grades, every student in those schools/grades gets the assignment; if you pick specific students, only those students get it.
+Start date and end date: When the assignment is available. End date is optional. if omitted, the assignment has no end (unlimited until you deactivate or reassign).
+
+Standard mode – feature summary
+-------------------------------
+• Fixed set of questions stored with the assignment in a defined order; each student gets that set (or a shuffled order if question sequence is random).
+• Option sequence: fixed or random per student (shuffle of A/B/C/D etc.).
+• Time limit can be auto-computed from question expected times + buffer, or
+  set manually.
+• Assessment period (BOY/EOY/Other) and year stored for reporting and
+  filtering.
+• Growth Metric score at the end is based on accuracy and the average difficulty of questions the student got right.
+• Blueprint helps you build the set by standard, DOK, type, difficulty range,
+  and standard focus; suggestions are provided, selection is manual.
+ 
+Adaptive mode – feature summary
+-------------------------------
+• No question selection step; the system picks the next question from the
+  bank at runtime based on the student’s performance (harder after correct,
+  easier after incorrect).
+• Number of questions and time limit are set in General; starting difficulty
+  (Growth Metric Score) will be based on the current .
+• RIT score is based on the average difficulty of all questions the student
+  attempted (not on accuracy in the same way as Standard).
+• Each student gets a different path through the bank, suited to their level.
+
+GROWTH AND REPORTS
+
+In the admin side for the Reports, in Growth section we have Standard and comparative reports based on the Filters; we select one or more School and we can see their average score in BOY / EOY of a particular year in graphical format, we can compare that school with the district average, or we can compare a school with another school, showing the progress and performance across multiple years and semesters. We can select Grades and Subjects to narrow down the reports, we can compare the Growth percentage based on BOY to EOY and subject wise Year over Trends and statistics like Average, Range, standard deviation.
+We can also select a specific Student and compare that students’ performance with the rest of the class, school, district’s average and can also be compared directly with other specific students and analyze their performance over the years
+
+COMPETENCIES REPORT
+
+In Admin side we can see the reports based on the competencies, we can see the performance in each competency like CCSS, NGSS etc. based on the schools, Grades, Grades and Years, in this report we shows how many students are proficient in a certain competency like Reading, Analytical Skills etc, based on this we will know what are the major areas students are not performing up to the mark and which areas needs most focus, we show the number of proficient, developing and struggling students for each competency, school wise and grade wise comparision within same school
+
+SSO INTEGRATION
+
+Our system will be integrated with the PowerSchool Platform for the Rostering purpose and sharing the reporting
+It already supports the SSO integration with the Kodeit ICT LMS, where we can login with the same user id and passwords as we are using in the LMS using a single click of a button, students see and perform the tests normally and see their reports
+
+STUDENTS: FEATURES AND WORKFLOW
+
+Student Dashboard
+-----------------
+The student dashboard is the home screen after login. It shows the student’s
+profile (name, username, school, grade), short stats (e.g. joined date, number
+of active subjects, status), and cards for available subjects and assignments.
+Active assignments are listed with subject, mode (Standard or Adaptive), and a
+“Start” button; completed assignments appear separately with score and date.
+Students can open detailed results for any completed assessment from here.
+Recent competency feedback (e.g. strong / neutral / growth by competency) may
+be shown, and quick links lead to Reports and Growth by subject.
+
+Attempting an assessment
+-------------------------
+When a student starts an assignment from the dashboard, they are taken to the
+assessment page. The test runs one question at a time: the student sees the
+question text (and for MCQ, True/False, Matching, Fill-in-the-blank, or
+Multiple select, the options), enters their answer (or for Short Answer and
+Essay, types in a text response), and submits. A countdown timer shows the
+remaining time for the whole assessment. Optional “question description” or
+tips can be shown to help them understand what the question is measuring. In
+Standard mode, they work through a fixed set of questions in order (or
+shuffled order) and see progress (e.g. question 3 of 10). In Adaptive mode,
+the next question is chosen by the system based on whether they got the
+previous one right or wrong (harder or easier). After each answer they may see
+immediate feedback (correct/incorrect) where configured. When they finish or
+time runs out, they are taken to the assessment report (detailed results).
+
+Assessment report
+-----------------
+The assessment report (detailed results) shows everything from a single
+attempt. It includes assessment metadata (subject, period, year, duration,
+mode—Standard or Adaptive) and summary statistics: correct and incorrect
+counts, total questions, accuracy, current Growth Metric (RIT) score, and
+previous RIT when available. The report also shows an archetype: an AI-generated
+learning profile (a short name and description) that summarises the student’s
+performance pattern (e.g. “The Analytical Navigator”) and, where available, an
+AI improvement message. Question-by-question review lists each item with the
+student’s answer and the correct answer; for Short Answer and Essay, each
+response is assessed by AI (Gemini) using the question’s DOK level, content
+focus, and grade level. The AI returns correct/incorrect and a brief reason,
+so the report shows both the outcome and the explanation for every
+constructed-response item. Other elements in the report: a competency summary
+(per-competency scores and feedback type—strong, neutral, or growth—with short
+feedback text); a difficulty progression chart (how question difficulty changed
+during the test, especially in Adaptive mode); and, when applicable, a
+comparison with the previous assessment (e.g. prior RIT and date). The report
+is organised in tabs: Assessment Report (the question-by-question and stats
+above), Overall Report (AI-generated performance analysis: strengths, areas of
+improvement, study tips), and Competency Analysis (detailed competency
+breakdown and growth). So the student gets the archetype, full question-level
+detail including AI grading for short and long answers, competency feedback,
+difficulty progression, and overall insights in one place.
+

@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Question, Grade } from '../types';
 import { adminAPI, gradesAPI } from '../services/api';
-import { Edit, Trash2, AlertTriangle, Filter, ChevronLeft, ChevronRight, List, CheckCircle2, Type, FileText, ArrowLeftRight, Droplets, Search, X, CheckCircle, XCircle, Clock, Tag, BookOpen, RefreshCw } from 'lucide-react';
+import { Edit, Trash2, AlertTriangle, Filter, ChevronLeft, ChevronRight, List, CheckCircle2, Type, FileText, ArrowLeftRight, Droplets, Search, X, CheckCircle, XCircle, Clock, Tag, BookOpen, RefreshCw, Loader2 } from 'lucide-react';
 
 interface QuestionListProps {
   questions: Question[];
@@ -14,6 +14,7 @@ interface QuestionListProps {
   selectedGrade: number | null;
   onGradeChange: (gradeId: number | null) => void;
   subjectId?: number; // Add subjectId to fetch all questions when filters are active
+  subjectName?: string; // Used to show Lexile filter/column for English
 }
 
 const QuestionList: React.FC<QuestionListProps> = ({ 
@@ -26,7 +27,8 @@ const QuestionList: React.FC<QuestionListProps> = ({
   onPageChange,
   selectedGrade,
   onGradeChange,
-  subjectId
+  subjectId,
+  subjectName
 }) => {
   const [deleteConfirm, setDeleteConfirm] = useState<number | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -52,8 +54,34 @@ const QuestionList: React.FC<QuestionListProps> = ({
   const [filterExpectedTimeMin, setFilterExpectedTimeMin] = useState<string>(''); // Min expected time (seconds)
   const [filterExpectedTimeMax, setFilterExpectedTimeMax] = useState<string>(''); // Max expected time (seconds)
   const [filterTimeSource, setFilterTimeSource] = useState<string | 'all'>('all'); // 'all', 'author', 'AI', 'empirical'
+  const [filterLexileMin, setFilterLexileMin] = useState<string>(''); // Lexile min (for English)
+  const [filterLexileMax, setFilterLexileMax] = useState<string>(''); // Lexile max (for English)
+  const isEnglishSubject = (subjectName || '').toLowerCase().includes('english');
+  const [selectedForAlignment, setSelectedForAlignment] = useState<Set<number>>(new Set());
+  const [alignmentChecking, setAlignmentChecking] = useState(false);
+  const [alignmentBatchResults, setAlignmentBatchResults] = useState<Array<{
+    questionId: number;
+    alignmentStatus: string;
+    alignmentReason: string | null;
+    suggestedDifficulty: number | null;
+    suggestedDok: number | null;
+    suggestedLexile: number | null;
+    suggestedGrade: string | null;
+    suggestedGradeId: number | null;
+  }> | null>(null);
+  const [alignmentApplySelections, setAlignmentApplySelections] = useState<Record<number, { grade: boolean; difficulty: boolean; dok: boolean; lexile: boolean }>>({});
+  const [alignmentApplyingId, setAlignmentApplyingId] = useState<number | null>(null);
+  const [alignmentAppliedIds, setAlignmentAppliedIds] = useState<Set<number>>(new Set());
+  const ALIGNMENT_BATCH_MAX = 50;
+
+  const questionsForAlignmentLookup = useMemo(() => {
+    const map = new Map<number, Question>();
+    questions.forEach(q => { if (q.id) map.set(q.id, q); });
+    allQuestions.forEach(q => { if (q.id) map.set(q.id, q); });
+    return map;
+  }, [questions, allQuestions]);
   // Check if filters are active
-  const hasActiveFilters = searchTerm || filterQuestionType.length > 0 || filterDokLevel !== 'all' || filterDifficulty !== 'all' || filterStatus !== '' || filterStandard !== '' || filterStandardFocus !== '' || filterExpectedTimeMin !== '' || filterExpectedTimeMax !== '' || filterTimeSource !== 'all';
+  const hasActiveFilters = searchTerm || filterQuestionType.length > 0 || filterDokLevel !== 'all' || filterDifficulty !== 'all' || filterStatus !== '' || filterStandard !== '' || filterStandardFocus !== '' || filterExpectedTimeMin !== '' || filterExpectedTimeMax !== '' || filterTimeSource !== 'all' || filterLexileMin !== '' || filterLexileMax !== '';
 
   const handleDelete = async (questionId: number) => {
     setDeleting(true);
@@ -65,6 +93,92 @@ const QuestionList: React.FC<QuestionListProps> = ({
       console.error('Failed to delete question:', error);
     } finally {
       setDeleting(false);
+    }
+  };
+
+  const toggleSelectedForAlignment = (questionId: number) => {
+    setSelectedForAlignment(prev => {
+      const next = new Set(prev);
+      if (next.has(questionId)) next.delete(questionId);
+      else if (next.size < ALIGNMENT_BATCH_MAX) next.add(questionId);
+      return next;
+    });
+  };
+
+  const handleCheckAlignmentForSelected = async () => {
+    const ids = Array.from(selectedForAlignment);
+    if (ids.length === 0) return;
+    setAlignmentChecking(true);
+    setAlignmentBatchResults(null);
+    try {
+      const res = await adminAPI.checkQuestionAlignmentBatch(ids.slice(0, ALIGNMENT_BATCH_MAX));
+      const results = (res as { results?: typeof alignmentBatchResults })?.results ?? [];
+      setAlignmentBatchResults(results);
+      setAlignmentAppliedIds(new Set());
+      const initial: Record<number, { grade: boolean; difficulty: boolean; dok: boolean; lexile: boolean }> = {};
+      results.forEach((r: typeof results[0]) => {
+        initial[r.questionId] = {
+          grade: !!r.suggestedGradeId,
+          difficulty: r.suggestedDifficulty != null,
+          dok: r.suggestedDok != null,
+          lexile: r.suggestedLexile != null
+        };
+      });
+      setAlignmentApplySelections(initial);
+      setSelectedForAlignment(new Set());
+    } catch (err: any) {
+      console.error('Alignment check failed:', err);
+      alert(err.response?.data?.error || 'Alignment check failed. Try again.');
+    } finally {
+      setAlignmentChecking(false);
+    }
+  };
+
+  const closeAlignmentResultsModal = async () => {
+    setAlignmentBatchResults(null);
+    setAlignmentApplySelections({});
+    setAlignmentAppliedIds(new Set());
+    onDelete(); // refresh list so alignment badges / status update
+    if (hasActiveFilters && subjectId) await fetchAllQuestions();
+  };
+
+  const handleApplyAlignmentForQuestion = async (r: NonNullable<typeof alignmentBatchResults>[0]) => {
+    const sel = alignmentApplySelections[r.questionId];
+    if (!sel || (!sel.grade && !sel.difficulty && !sel.dok && !sel.lexile)) return;
+    setAlignmentApplyingId(r.questionId);
+    try {
+      const q = await adminAPI.getQuestion(r.questionId);
+      const payload: any = {
+        subjectId: q.subjectId,
+        gradeId: sel.grade && r.suggestedGradeId != null ? r.suggestedGradeId : q.gradeId,
+        questionText: q.questionText,
+        questionType: q.questionType,
+        options: q.options,
+        correctOptionIndex: q.correctOptionIndex,
+        correctAnswer: q.correctAnswer,
+        questionMetadata: q.questionMetadata,
+        difficultyLevel: sel.difficulty && r.suggestedDifficulty != null ? r.suggestedDifficulty : q.difficultyLevel,
+        dokLevel: sel.dok && r.suggestedDok != null ? r.suggestedDok : q.dokLevel,
+        competencies: (q.competencies || []).map((c: any) => ({ id: c.id })),
+        expectedTimeSec: q.expectedTimeSec ?? 30,
+        lexile: sel.lexile && r.suggestedLexile != null ? r.suggestedLexile : (q as any).lexile ?? null,
+        status: 'Operational' as const
+      };
+      if (q.standard != null) payload.standard = q.standard;
+      if (q.standardFocus != null) payload.standardFocus = q.standardFocus;
+      if (q.contentFocus != null) payload.contentFocus = q.contentFocus;
+      if (q.feedbackCorrect != null) payload.feedbackCorrect = q.feedbackCorrect;
+      if (q.feedbackIncorrect != null) payload.feedbackIncorrect = q.feedbackIncorrect;
+      if ((q as any).maxTimeSec != null) payload.maxTimeSec = (q as any).maxTimeSec;
+      if ((q as any).timeSource != null) payload.timeSource = (q as any).timeSource;
+      await adminAPI.updateQuestion(r.questionId, payload);
+      setAlignmentAppliedIds(prev => new Set(prev).add(r.questionId));
+      onDelete();
+      if (hasActiveFilters && subjectId) await fetchAllQuestions();
+    } catch (err: any) {
+      alert(err.response?.data?.error || err.message || 'Failed to apply suggestions');
+    } finally {
+      setAlignmentApplyingId(null);
     }
   };
 
@@ -86,6 +200,7 @@ const QuestionList: React.FC<QuestionListProps> = ({
         competencies: question.competencies?.map(c => ({ id: c.id })),
         status: 'Operational' as const
       };
+      if ((question as any).lexile != null) updateData.lexile = (question as any).lexile;
       
       // Handle correctOptionIndex and correctAnswer based on question type
       if (question.questionType === 'MultipleSelect') {
@@ -146,8 +261,9 @@ const QuestionList: React.FC<QuestionListProps> = ({
       
       await adminAPI.updateQuestion(question.id, updateData);
       
-      // Refresh the list
-      onDelete(); // This will trigger a refresh
+      // Refresh the list so the question shows as Operational immediately
+      onDelete();
+      if (hasActiveFilters && subjectId) await fetchAllQuestions();
     } catch (error: any) {
       console.error('Failed to approve question:', error);
       alert(error.response?.data?.error || error.message || 'Failed to approve question');
@@ -178,6 +294,7 @@ const QuestionList: React.FC<QuestionListProps> = ({
         competencies: question.competencies?.map(c => ({ id: c.id })),
         status: 'Rejected' as const
       };
+      if ((question as any).lexile != null) updateData.lexile = (question as any).lexile;
       
       // Handle correctOptionIndex and correctAnswer based on question type
       if (question.questionType === 'MultipleSelect') {
@@ -238,8 +355,9 @@ const QuestionList: React.FC<QuestionListProps> = ({
       
       await adminAPI.updateQuestion(question.id, updateData);
       
-      // Refresh the list
-      onDelete(); // This will trigger a refresh
+      // Refresh the list so the question disappears (Rejected) immediately
+      onDelete();
+      if (hasActiveFilters && subjectId) await fetchAllQuestions();
     } catch (error: any) {
       console.error('Failed to reject question:', error);
       alert(error.response?.data?.error || error.message || 'Failed to reject question');
@@ -350,7 +468,7 @@ const QuestionList: React.FC<QuestionListProps> = ({
       setAllQuestions([]);
       setClientSidePage(1);
     }
-  }, [hasActiveFilters, subjectId, selectedGrade, searchTerm, filterQuestionType, filterDokLevel, filterDifficulty, filterStatus, filterStandard, filterStandardFocus, filterExpectedTimeMin, filterExpectedTimeMax, filterTimeSource]);
+  }, [hasActiveFilters, subjectId, selectedGrade, searchTerm, filterQuestionType, filterDokLevel, filterDifficulty, filterStatus, filterStandard, filterStandardFocus, filterExpectedTimeMin, filterExpectedTimeMax, filterTimeSource, filterLexileMin, filterLexileMax]);
 
   // Filter questions based on selected filters
   // Use allQuestions when filters are active, otherwise use questions (current page)
@@ -507,6 +625,17 @@ const QuestionList: React.FC<QuestionListProps> = ({
       if (filterTimeSource !== 'none' && questionTimeSource?.toLowerCase() !== filterTimeSource.toLowerCase()) {
         return false;
       }
+    }
+
+    // Lexile range filter (for English)
+    if (filterLexileMin !== '' || filterLexileMax !== '') {
+      const lexile = (question as any).lexile;
+      if (lexile == null) return false;
+      const num = Number(lexile);
+      if (isNaN(num)) return false;
+      const min = filterLexileMin !== '' ? Number(filterLexileMin) : 0;
+      const max = filterLexileMax !== '' ? Number(filterLexileMax) : Infinity;
+      if (num < min || num > max) return false;
     }
 
     return true;
@@ -820,11 +949,45 @@ const QuestionList: React.FC<QuestionListProps> = ({
                 </select>
               </div>
 
+              {/* Lexile range (English only) */}
+              {isEnglishSubject && (
+                <>
+                  <div>
+                    <label className="block text-xs font-medium text-gray-700 mb-2">
+                      Lexile Min
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={2000}
+                      value={filterLexileMin}
+                      onChange={(e) => setFilterLexileMin(e.target.value)}
+                      placeholder="Min"
+                      className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-gray-700 mb-2">
+                      Lexile Max
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={2000}
+                      value={filterLexileMax}
+                      onChange={(e) => setFilterLexileMax(e.target.value)}
+                      placeholder="Max"
+                      className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                    />
+                  </div>
+                </>
+              )}
+
             </div>
           </div>
 
           {/* Clear Filters Button */}
-          {(searchTerm || filterQuestionType.length > 0 || filterDokLevel !== 'all' || filterDifficulty !== 'all' || filterStatus !== '') && (
+          {(searchTerm || filterQuestionType.length > 0 || filterDokLevel !== 'all' || filterDifficulty !== 'all' || filterStatus !== '' || filterLexileMin !== '' || filterLexileMax !== '') && (
             <div className="pt-2 border-t border-gray-200">
               <button
                 type="button"
@@ -839,6 +1002,8 @@ const QuestionList: React.FC<QuestionListProps> = ({
                   setFilterExpectedTimeMin('');
                   setFilterExpectedTimeMax('');
                   setFilterTimeSource('all');
+                  setFilterLexileMin('');
+                  setFilterLexileMax('');
                 }}
                 className="text-xs text-blue-600 hover:text-blue-700 font-medium"
               >
@@ -889,15 +1054,62 @@ const QuestionList: React.FC<QuestionListProps> = ({
               )}
             </div>
           ) : (
-            displayQuestions.map((question: Question) => {
-              // Find the original index in the unfiltered questions array
-              const originalIndex = questions.findIndex(q => q.id === question.id);
+            <>
+              {displayQuestions.some((q: Question) => q.status === 'Draft') && (
+                <div className="mb-4 flex flex-wrap items-center gap-3 p-3 bg-gray-50 border border-gray-200 rounded-lg">
+                  {selectedForAlignment.size > 0 ? (
+                    <>
+                      <span className="text-sm text-gray-700">
+                        {selectedForAlignment.size} selected (max {ALIGNMENT_BATCH_MAX})
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleCheckAlignmentForSelected}
+                        disabled={alignmentChecking}
+                        className="px-4 py-2 text-sm font-medium rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+                      >
+                        {alignmentChecking ? (
+                          <>
+                            <RefreshCw className="h-4 w-4 animate-spin" />
+                            Checking...
+                          </>
+                        ) : (
+                          'Check alignment for selected'
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedForAlignment(new Set())}
+                        className="px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-200 rounded-lg"
+                      >
+                        Clear selection
+                      </button>
+                    </>
+                  ) : (
+                    <span className="text-sm text-gray-600">Select Draft questions above, then run alignment check (max 50).</span>
+                  )}
+                </div>
+              )}
+            {displayQuestions.map((question: Question) => {
+              const isDraft = question.status === 'Draft';
               return (
                 <div
                   key={question.id}
                   className="border border-gray-200 rounded-lg p-4 hover:shadow-sm transition-shadow"
                 >
               <div className="flex items-start justify-between mb-3">
+                {isDraft && (
+                  <div className="flex items-center mr-2">
+                    <input
+                      type="checkbox"
+                      checked={selectedForAlignment.has(question.id!)}
+                      onChange={() => toggleSelectedForAlignment(question.id!)}
+                      disabled={selectedForAlignment.size >= ALIGNMENT_BATCH_MAX && !selectedForAlignment.has(question.id!)}
+                      className="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                      title={selectedForAlignment.size >= ALIGNMENT_BATCH_MAX && !selectedForAlignment.has(question.id!) ? 'Max 50 selected' : 'Select for alignment check'}
+                    />
+                  </div>
+                )}
                 <div className="flex-1">
                   <div className="flex items-center space-x-3 mb-2 flex-wrap gap-2">
                     <span className={`px-3 py-1 rounded-full text-xs font-medium ${getDifficultyColor(question.difficultyLevel)}`}>
@@ -939,10 +1151,21 @@ const QuestionList: React.FC<QuestionListProps> = ({
                         Empirical
                       </span>
                     )}
+                    {/* Show Lexile for English subject */}
+                    {isEnglishSubject && (question as any).lexile != null && (
+                      <span className="px-3 py-1 rounded-full text-xs font-medium bg-amber-100 text-amber-800" title="K12 Lexile reading level">
+                        {(question as any).lexile}L
+                      </span>
+                    )}
                     {/* Show Status Badge for Draft questions */}
                     {question.status === 'Draft' && (
                       <span className="px-3 py-1 rounded-full text-xs font-medium bg-yellow-100 text-yellow-800" title="Draft question - pending approval">
                         Draft
+                      </span>
+                    )}
+                    {question.status === 'Draft' && question.alignmentStatus === 'misaligned' && (
+                      <span className="px-3 py-1 rounded-full text-xs font-medium bg-red-100 text-red-800" title="Alignment check: content does not match grade/difficulty/DOK">
+                        Misaligned
                       </span>
                     )}
                     {question.status === 'Operational' && (
@@ -1197,9 +1420,10 @@ const QuestionList: React.FC<QuestionListProps> = ({
                   )}
                 </div>
               </div>
-                </div>
+              </div>
               );
-            })
+            })}
+            </>
           )}
         </div>
 
@@ -1260,7 +1484,151 @@ const QuestionList: React.FC<QuestionListProps> = ({
         )}
       </div>
 
-      {/* Delete Confirmation Modal */}
+      {/* Alignment batch results modal */}
+      {alignmentBatchResults && alignmentBatchResults.length > 0 && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
+          <div className="bg-white rounded-xl shadow-xl max-w-2xl w-full max-h-[85vh] overflow-hidden flex flex-col">
+            <div className="px-6 py-4 border-b border-gray-200 flex items-center justify-between bg-gray-50">
+              <h2 className="text-lg font-semibold text-gray-900">Alignment check results</h2>
+              <button
+                type="button"
+                onClick={closeAlignmentResultsModal}
+                className="p-1 text-gray-500 hover:text-gray-700 rounded"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="p-4 overflow-y-auto flex-1 space-y-4">
+              {alignmentBatchResults.map((r) => {
+                const questionText = (() => {
+                  const q = questionsForAlignmentLookup.get(r.questionId);
+                  const raw = (q?.questionText || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+                  return raw.length > 200 ? raw.slice(0, 200) + '…' : raw;
+                })();
+                const sel = alignmentApplySelections[r.questionId] ?? {
+                  grade: !!r.suggestedGradeId,
+                  difficulty: r.suggestedDifficulty != null,
+                  dok: r.suggestedDok != null,
+                  lexile: r.suggestedLexile != null
+                };
+                const hasSuggestions = r.suggestedGradeId != null || r.suggestedDifficulty != null || r.suggestedDok != null || r.suggestedLexile != null;
+                const hasAnyChecked = sel.grade || sel.difficulty || sel.dok || sel.lexile;
+                const applied = alignmentAppliedIds.has(r.questionId);
+                const applying = alignmentApplyingId === r.questionId;
+                return (
+                  <div key={r.questionId} className="border border-gray-200 rounded-lg p-4 bg-gray-50/50">
+                    <div className="flex items-center justify-between gap-2 mb-2">
+                      <span className="text-sm font-medium text-gray-700">Question ID: {r.questionId}</span>
+                      <span className={`text-xs font-medium px-2 py-1 rounded ${
+                        r.alignmentStatus === 'aligned' ? 'bg-green-100 text-green-800' :
+                        r.alignmentStatus === 'warning' ? 'bg-amber-100 text-amber-800' :
+                        r.alignmentStatus === 'misaligned' ? 'bg-red-100 text-red-800' :
+                        'bg-gray-100 text-gray-800'
+                      }`}>
+                        {r.alignmentStatus}
+                      </span>
+                    </div>
+                    {questionText && (
+                      <p className="text-sm text-gray-700 mb-2">
+                        <b>Question: </b>
+                        <b>{questionText}</b>
+                      </p>
+                    )}
+                    {r.alignmentReason && (
+                      <p className="text-sm text-gray-600 mb-2">{r.alignmentReason}</p>
+                    )}
+                    {hasSuggestions && (
+                      <div className="space-y-2 mb-3">
+                        <p className="text-xs font-medium text-gray-700">Apply suggestions:</p>
+                        <div className="flex flex-wrap gap-3">
+                          {r.suggestedGrade != null && r.suggestedGradeId != null && (
+                            <label className="flex items-center gap-1.5 cursor-pointer text-sm text-gray-600">
+                              <input
+                                type="checkbox"
+                                checked={sel.grade}
+                                onChange={(e) => setAlignmentApplySelections(prev => ({
+                                  ...prev,
+                                  [r.questionId]: { ...(prev[r.questionId] || sel), grade: e.target.checked }
+                                }))}
+                                className="h-3.5 w-3.5 rounded border-gray-300 text-blue-600"
+                              />
+                              Grade: <strong>{r.suggestedGrade}</strong>
+                            </label>
+                          )}
+                          {r.suggestedDifficulty != null && (
+                            <label className="flex items-center gap-1.5 cursor-pointer text-sm text-gray-600">
+                              <input
+                                type="checkbox"
+                                checked={sel.difficulty}
+                                onChange={(e) => setAlignmentApplySelections(prev => ({
+                                  ...prev,
+                                  [r.questionId]: { ...(prev[r.questionId] || sel), difficulty: e.target.checked }
+                                }))}
+                                className="h-3.5 w-3.5 rounded border-gray-300 text-blue-600"
+                              />
+                              Difficulty: <strong>{r.suggestedDifficulty}</strong>
+                            </label>
+                          )}
+                          {r.suggestedDok != null && (
+                            <label className="flex items-center gap-1.5 cursor-pointer text-sm text-gray-600">
+                              <input
+                                type="checkbox"
+                                checked={sel.dok}
+                                onChange={(e) => setAlignmentApplySelections(prev => ({
+                                  ...prev,
+                                  [r.questionId]: { ...(prev[r.questionId] || sel), dok: e.target.checked }
+                                }))}
+                                className="h-3.5 w-3.5 rounded border-gray-300 text-blue-600"
+                              />
+                              DOK: <strong>{r.suggestedDok}</strong>
+                            </label>
+                          )}
+                          {r.suggestedLexile != null && (
+                            <label className="flex items-center gap-1.5 cursor-pointer text-sm text-gray-600">
+                              <input
+                                type="checkbox"
+                                checked={sel.lexile}
+                                onChange={(e) => setAlignmentApplySelections(prev => ({
+                                  ...prev,
+                                  [r.questionId]: { ...(prev[r.questionId] || sel), lexile: e.target.checked }
+                                }))}
+                                className="h-3.5 w-3.5 rounded border-gray-300 text-blue-600"
+                              />
+                              Lexile: <strong>{r.suggestedLexile}L</strong>
+                            </label>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-2 mt-2">
+                          <button
+                            type="button"
+                            disabled={applying || applied || !hasAnyChecked}
+                            onClick={() => handleApplyAlignmentForQuestion(r)}
+                            className="px-3 py-1.5 text-sm font-medium rounded-lg bg-green-600 text-white hover:bg-green-700 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5"
+                          >
+                            {applying ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+                            {applied ? 'Applied' : applying ? 'Applying…' : 'Apply'}
+                          </button>
+                          {applied && <span className="text-xs text-green-600 font-medium">Saved as Operational</span>}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+            <div className="px-6 py-4 border-t border-gray-200 bg-gray-50 flex justify-end">
+              <button
+                type="button"
+                onClick={closeAlignmentResultsModal}
+                className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700"
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {deleteConfirm && (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
           <div className="bg-white rounded-xl p-6 max-w-md w-full">

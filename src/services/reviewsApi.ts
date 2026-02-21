@@ -49,5 +49,11 @@ export const reviewsAPI = {
   bulkApproveQuestions: async (questionIds: number[]) => {
     const response = await api.post('/reviews/questions/bulk-approve', { questionIds });
     return response.data;
+  },
+
+  // Batch check question alignment (grade/difficulty/DOK; Lexile for English). Max 50 per request.
+  checkQuestionAlignmentBatch: async (questionIds: number[]) => {
+    const response = await api.post('/reviews/questions/check-alignment-batch', { questionIds });
+    return response.data;
   }
 };

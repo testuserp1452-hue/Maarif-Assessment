@@ -93,6 +93,7 @@ export const adminAPI = {
     difficultyLevel: number;
     dokLevel?: number; // Depth of Knowledge level (1-4)
     competencies?: Array<{ id: number }>;
+    lexile?: number | null; // K12 Lexile measure (0–1700L); used for English
   }) => {
     const response = await api.post('/admin/questions', questionData);
     return response.data;
@@ -117,6 +118,12 @@ export const adminAPI = {
     return response.data;
   },
 
+  /** Batch check question alignment (grade/difficulty/DOK; Lexile for English). Max 50 per request. */
+  checkQuestionAlignmentBatch: async (questionIds: number[]): Promise<{ results: Array<{ questionId: number; alignmentStatus: string; alignmentReason: string | null; suggestedDifficulty: number | null; suggestedDok: number | null; suggestedLexile: number | null; suggestedGrade: string | null; suggestedGradeId: number | null }>; updated: number }> => {
+    const response = await api.post('/admin/questions/check-alignment-batch', { questionIds });
+    return response.data;
+  },
+
   updateQuestion: async (questionId: number, questionData: {
     subjectId: number;
     gradeId: number;
@@ -138,6 +145,7 @@ export const adminAPI = {
     expectedTimeSec?: number;
     maxTimeSec?: number;
     timeSource?: 'author' | 'AI' | 'empirical';
+    lexile?: number | null; // K12 Lexile measure (0–1700L); used for English
   }) => {
     const response = await api.put(`/admin/questions/${questionId}`, questionData);
     return response.data;
@@ -164,6 +172,9 @@ export const adminAPI = {
     difficultyRange?: string;
     imagesAllowed?: boolean;
     constraints?: string;
+    /** K12 Lexile range for English: min and max (e.g. 400, 600). Required when subject is English. */
+    lexileMin?: number;
+    lexileMax?: number;
   }) => {
     const response = await api.post('/admin/questions/generate-ai', params);
     return response.data;

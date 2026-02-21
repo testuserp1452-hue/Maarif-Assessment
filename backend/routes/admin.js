@@ -34,6 +34,7 @@ import {
   getStudentDistributionByGrade,
   getStudentAssessmentResponses,
   generateQuestions,
+  checkAlignmentBatch,
   overrideAIGrade,
   getAllSubmissions,
   getSubjectWiseAssignmentReport
@@ -99,6 +100,7 @@ router.post('/questions', validateQuestion, createQuestion);
 router.post('/questions/bulk', validateBulkQuestions, createBulkQuestions);
 router.post('/questions/import-csv', importQuestionsFromCSV);
 router.post('/questions/generate-ai', generateQuestions);
+router.post('/questions/check-alignment-batch', checkAlignmentBatch);
 router.get('/questions/:subjectId', validateSubjectId, getQuestionsBySubject);
 router.get('/question/:id', validateId, getQuestionById);
 router.put('/questions/:id', validateId, validateQuestion, updateQuestion);

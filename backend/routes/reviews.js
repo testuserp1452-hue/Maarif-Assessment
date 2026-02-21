@@ -8,6 +8,7 @@ import {
   bulkApproveQuestions,
   getReviewStats
 } from '../controllers/reviewsController.js';
+import { checkAlignmentBatch } from '../controllers/adminController.js';
 import { authenticateToken, adminOrReviewer } from '../middleware/auth.js';
 
 const router = express.Router();
@@ -30,5 +31,8 @@ router.post('/questions/:id/reject', rejectQuestion);
 
 // Bulk operations
 router.post('/questions/bulk-approve', bulkApproveQuestions);
+
+// Alignment check (batch, max 50) - same handler as admin
+router.post('/questions/check-alignment-batch', checkAlignmentBatch);
 
 export default router;

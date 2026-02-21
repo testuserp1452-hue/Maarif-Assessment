@@ -31,7 +31,8 @@ const QuestionReviewDetail: React.FC = () => {
   const [rejectionReason, setRejectionReason] = useState('');
   const [showRejectModal, setShowRejectModal] = useState(false);
   const [subjects, setSubjects] = useState<Subject[]>([]);
-
+  
+  const [alignmentChecking, setAlignmentChecking] = useState(false);
   useEffect(() => {
     if (id) {
       loadQuestion();
@@ -96,6 +97,20 @@ const QuestionReviewDetail: React.FC = () => {
       console.error('Error rejecting question:', error);
       alert('Failed to reject question');
       setSaving(false);
+    }
+  };
+
+  const handleRunAlignmentCheck = async () => {
+    if (!question?.id) return;
+    try {
+      setAlignmentChecking(true);
+      await reviewsAPI.checkQuestionAlignmentBatch([question.id]);
+      await loadQuestion();
+    } catch (error: any) {
+      console.error('Alignment check failed:', error);
+      alert(error.response?.data?.error || 'Alignment check failed. Please try again.');
+    } finally {
+      setAlignmentChecking(false);
     }
   };
 
@@ -333,6 +348,73 @@ const QuestionReviewDetail: React.FC = () => {
                   <p className="text-gray-900">{Math.round((question.expectedTimeSec || 30) / 60)} minutes</p>
                 </div>
               </div>
+            </div>
+          </div>
+
+          {/* Alignment check */}
+          <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden mb-6">
+            <div className="bg-gray-50 px-6 py-4 border-b border-gray-200 flex items-center justify-between">
+              <h2 className="text-lg font-semibold text-gray-900">Alignment check</h2>
+              <button
+                type="button"
+                onClick={handleRunAlignmentCheck}
+                disabled={alignmentChecking}
+                className="px-3 py-1.5 text-sm font-medium rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed flex items-center space-x-2"
+              >
+                {alignmentChecking ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <span>Checking...</span>
+                  </>
+                ) : (question.alignmentCheckedAt ? (
+                  <span>Re-run check</span>
+                ) : (
+                  <span>Run alignment check</span>
+                ))}
+              </button>
+            </div>
+            <div className="p-6">
+              {!question.alignmentCheckedAt && !question.alignmentStatus && (
+                <p className="text-gray-500 text-sm">Alignment not checked. Run the check to see if this question&apos;s content matches its grade, difficulty, and DOK (and Lexile for English).</p>
+              )}
+              {question.alignmentStatus && (
+                <div className="space-y-3">
+                  <div className="flex items-center gap-2">
+                    <span className={`text-sm font-medium px-2 py-1 rounded ${
+                      question.alignmentStatus === 'aligned' ? 'bg-green-100 text-green-800' :
+                      question.alignmentStatus === 'warning' ? 'bg-amber-100 text-amber-800' :
+                      question.alignmentStatus === 'misaligned' ? 'bg-red-100 text-red-800' :
+                      'bg-gray-100 text-gray-800'
+                    }`}>
+                      {question.alignmentStatus === 'aligned' ? 'Aligned' :
+                       question.alignmentStatus === 'warning' ? 'Warning' :
+                       question.alignmentStatus === 'misaligned' ? 'Misaligned' : question.alignmentStatus}
+                    </span>
+                    {question.alignmentCheckedAt && (
+                      <span className="text-xs text-gray-500">Checked {new Date(question.alignmentCheckedAt).toLocaleString()}</span>
+                    )}
+                  </div>
+                  {question.alignmentReason && (
+                    <p className="text-sm text-gray-700">{question.alignmentReason}</p>
+                  )}
+                  {(question.alignmentSuggestedGradeName != null || question.alignmentSuggestedDifficulty != null || question.alignmentSuggestedDok != null || question.alignmentSuggestedLexile != null) && (
+                    <div className="flex flex-wrap gap-3 text-sm">
+                      {question.alignmentSuggestedGradeName != null && (
+                        <span className="text-gray-600">Suggested grade: <strong>{question.alignmentSuggestedGradeName}</strong></span>
+                      )}
+                      {question.alignmentSuggestedDifficulty != null && (
+                        <span className="text-gray-600">Suggested difficulty: <strong>{question.alignmentSuggestedDifficulty}</strong></span>
+                      )}
+                      {question.alignmentSuggestedDok != null && (
+                        <span className="text-gray-600">Suggested DOK: <strong>{question.alignmentSuggestedDok}</strong></span>
+                      )}
+                      {question.alignmentSuggestedLexile != null && (
+                        <span className="text-gray-600">Suggested Lexile: <strong>{question.alignmentSuggestedLexile}L</strong></span>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           </div>
 

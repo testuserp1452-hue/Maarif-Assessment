@@ -76,6 +76,8 @@ const EditAssessmentPage: React.FC = () => {
   const [filterExpectedTimeMin, setFilterExpectedTimeMin] = useState<string>('');
   const [filterExpectedTimeMax, setFilterExpectedTimeMax] = useState<string>('');
   const [filterTimeSource, setFilterTimeSource] = useState<string | 'all'>('all');
+  const [filterLexileMin, setFilterLexileMin] = useState<string>('');
+  const [filterLexileMax, setFilterLexileMax] = useState<string>('');
 
   // AI Generation state
   const [aiGenerating, setAiGenerating] = useState(false);
@@ -872,6 +874,18 @@ const EditAssessmentPage: React.FC = () => {
       if (filterTimeSource !== 'none' && questionTimeSource !== filterTimeSource) {
         return false;
       }
+    }
+
+    // Lexile range filter (when subject is English)
+    const subjectNameForFilter = subjects.find(s => s.id === generalData.subjectId)?.name || '';
+    if (subjectNameForFilter.toLowerCase().includes('english') && (filterLexileMin !== '' || filterLexileMax !== '')) {
+      const lexile = (question as any).lexile;
+      if (lexile == null) return false;
+      const num = Number(lexile);
+      if (isNaN(num)) return false;
+      const min = filterLexileMin !== '' ? Number(filterLexileMin) : 0;
+      const max = filterLexileMax !== '' ? Number(filterLexileMax) : Infinity;
+      if (num < min || num > max) return false;
     }
 
     return true;
@@ -2177,6 +2191,40 @@ const EditAssessmentPage: React.FC = () => {
                                     <option value="none">None</option>
                                   </select>
                                 </div>
+
+                                {/* Lexile range (English only) */}
+                                {subjects.find(s => s.id === generalData.subjectId)?.name?.toLowerCase().includes('english') && (
+                                  <>
+                                    <div>
+                                      <label className="block text-xs font-medium text-gray-700 mb-2">
+                                        Lexile Min
+                                      </label>
+                                      <input
+                                        type="number"
+                                        min={0}
+                                        max={2000}
+                                        value={filterLexileMin}
+                                        onChange={(e) => setFilterLexileMin(e.target.value)}
+                                        placeholder="Min"
+                                        className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                                      />
+                                    </div>
+                                    <div>
+                                      <label className="block text-xs font-medium text-gray-700 mb-2">
+                                        Lexile Max
+                                      </label>
+                                      <input
+                                        type="number"
+                                        min={0}
+                                        max={2000}
+                                        value={filterLexileMax}
+                                        onChange={(e) => setFilterLexileMax(e.target.value)}
+                                        placeholder="Max"
+                                        className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                                      />
+                                    </div>
+                                  </>
+                                )}
                               </div>
                             </div>
                           )}
@@ -2225,6 +2273,11 @@ const EditAssessmentPage: React.FC = () => {
                                       {question.timeSource === 'AI' && (
                                         <span className="text-xs px-2 py-0.5 rounded bg-purple-100 text-purple-700 border border-purple-300">
                                           AI
+                                        </span>
+                                      )}
+                                      {subjects.find(s => s.id === generalData.subjectId)?.name?.toLowerCase().includes('english') && (question as any).lexile != null && (
+                                        <span className="text-xs px-2 py-0.5 rounded bg-amber-100 text-amber-800" title="K12 Lexile">
+                                          {(question as any).lexile}L
                                         </span>
                                       )}
                                     </div>
