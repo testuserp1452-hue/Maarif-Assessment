@@ -5,7 +5,7 @@ import { gradesAPI, subjectsAPI, schoolsAPI, adminAPI, assignmentsAPI, studentsA
 import Navigation from '../components/Navigation';
 import AdminSidebar from '../components/AdminSidebar';
 import RichTextEditor from '../components/RichTextEditor';
-import { ArrowLeft, Clock, Hash, Save, Zap, List, Info, FileQuestion, Users, ChevronRight, CheckCircle, FileDown, Filter, CheckCircle2, Type, FileText, ArrowLeftRight, Droplets, Sparkles, Loader2, X, Plus, Edit, CheckCircle2 as CheckCircleIcon, Tag, BookOpen, Search, ChevronDown, ChevronUp, Target, CheckCircle as CheckCircleIcon2 } from 'lucide-react';
+import { ArrowLeft, Clock, Hash, Save, Zap, List, Info, FileQuestion, Users, ChevronRight, CheckCircle, FileDown, Filter, CheckCircle2, Type, FileText, ArrowLeftRight, Droplets, Sparkles, Loader2, X, Plus, Edit, CheckCircle2 as CheckCircleIcon, Tag, BookOpen, Search, ChevronDown, ChevronUp, Target, CheckCircle as CheckCircleIcon2, RefreshCw } from 'lucide-react';
 import AssessmentWarnings from '../components/AssessmentWarnings';
 import ItemSwapSuggestions from '../components/ItemSwapSuggestions';
 import CompetencySelectorModal from '../components/CompetencySelectorModal';
@@ -386,6 +386,7 @@ const CreateAssessmentPage: React.FC = () => {
   const [showAiGenerator, setShowAiGenerator] = useState(false);
   const [generatedQuestions, setGeneratedQuestions] = useState<any[]>([]);
   const [editingGeneratedQuestion, setEditingGeneratedQuestion] = useState<{ question: any; index: number } | null>(null);
+  const [refactorDuplicateLoadingIdx, setRefactorDuplicateLoadingIdx] = useState<number | null>(null);
   const [aiFormData, setAiFormData] = useState({
     questionTypes: [] as Array<{ type: string; count: number }>,
     dokLevels: [] as number[],
@@ -991,8 +992,15 @@ const CreateAssessmentPage: React.FC = () => {
           });
         } catch (err: any) {
           console.error('Failed to save generated question as Draft:', err);
-          // Still add to list even if save fails (user can retry)
-          savedQuestions.push(question);
+          if (err.response?.status === 409 && err.response?.data?.code === 'QUESTION_DUPLICATE') {
+            savedQuestions.push({
+              ...question,
+              duplicateFailed: true,
+              existingId: err.response?.data?.existingId
+            });
+          } else {
+            savedQuestions.push(question);
+          }
         }
       }
 
@@ -1193,6 +1201,32 @@ const CreateAssessmentPage: React.FC = () => {
     return questionData;
   };
 
+  const handleRefactorDuplicateGenerated = async (idx: number) => {
+    const question = generatedQuestions[idx];
+    if (!question || !question.duplicateFailed) return;
+    setRefactorDuplicateLoadingIdx(idx);
+    try {
+      const payload = {
+        questionText: question.questionText,
+        questionType: question.questionType || 'MCQ',
+        options: Array.isArray(question.options) && question.options.length > 0 ? question.options : undefined,
+        correctAnswer: question.correctAnswer != null ? (typeof question.correctAnswer === 'string' ? question.correctAnswer : JSON.stringify(question.correctAnswer)) : undefined,
+        gradeId: generalData.gradeId,
+        subjectId: generalData.subjectId
+      };
+      const result = await adminAPI.refactorDuplicateQuestion(payload);
+      setGeneratedQuestions(prev => prev.map((q, i) =>
+        i === idx
+          ? { ...q, questionText: result.remediatedQuestionText, options: result.remediatedOptions ?? q.options, correctAnswer: result.remediatedCorrectAnswer ?? q.correctAnswer, duplicateFailed: false }
+          : q
+      ));
+    } catch (err: any) {
+      alert(err.response?.data?.error || err.message || 'Failed to refactor duplicate');
+    } finally {
+      setRefactorDuplicateLoadingIdx(null);
+    }
+  };
+
   // Approve and update status to Operational, then select it
   const handleApproveGeneratedQuestion = async (question: any, index: number) => {
     try {
@@ -1246,9 +1280,14 @@ const CreateAssessmentPage: React.FC = () => {
       setLoading(true);
       const approvedIds: number[] = [];
 
+      let skippedDuplicates = 0;
       // Process all questions
       for (let i = 0; i < generatedQuestions.length; i++) {
         const question = generatedQuestions[i];
+        if (question.duplicateFailed) {
+          skippedDuplicates++;
+          continue;
+        }
         if (!question.id) {
           // If question wasn't saved yet, save it first
           const questionData = convertQuestionToQuestionData(question);
@@ -1279,10 +1318,12 @@ const CreateAssessmentPage: React.FC = () => {
       const questionsToSelect = approvedIds.slice(0, generalData.questionCount - selectedQuestions.length);
       setSelectedQuestions(prev => [...prev, ...questionsToSelect]);
       
-      // Clear generated questions
-      setGeneratedQuestions([]);
+      // Remove only approved questions from the list (leave duplicates so user can refactor)
+      setGeneratedQuestions(prev => prev.filter(q => !approvedIds.includes(q.id)));
       
-      alert(`Successfully approved ${approvedIds.length} question(s). ${questionsToSelect.length} added to selection.`);
+      let msg = `Successfully approved ${approvedIds.length} question(s). ${questionsToSelect.length} added to selection.`;
+      if (skippedDuplicates > 0) msg += ` ${skippedDuplicates} duplicate(s) remain — refactor them first.`;
+      alert(msg);
     } catch (error: any) {
       alert(error.response?.data?.error || error.message || 'Failed to approve some questions');
     } finally {
@@ -2622,7 +2663,7 @@ const CreateAssessmentPage: React.FC = () => {
                                 type="text"
                                 value={aiFormData.difficultyRange}
                                 onChange={(e) => setAiFormData({ ...aiFormData, difficultyRange: e.target.value })}
-                                placeholder="e.g., 100-250"
+                                placeholder="e.g., 125-275"
                                 className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md"
                               />
                             </div>
@@ -2734,6 +2775,11 @@ const CreateAssessmentPage: React.FC = () => {
                             >
                               <div className="flex items-start justify-between mb-2">
                                 <div className="flex items-center space-x-2">
+                                  {question.duplicateFailed && (
+                                    <span className="px-2 py-1 bg-amber-100 text-amber-800 text-xs font-medium rounded">
+                                      Duplicate – not saved
+                                    </span>
+                                  )}
                                   <span className="px-2 py-1 bg-purple-100 text-purple-800 text-xs font-medium rounded">
                                     {question.questionType}
                                   </span>
@@ -2745,6 +2791,18 @@ const CreateAssessmentPage: React.FC = () => {
                                   </span>
                                 </div>
                                 <div className="flex items-center space-x-2">
+                                  {question.duplicateFailed && (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => { e.stopPropagation(); handleRefactorDuplicateGenerated(idx); }}
+                                      disabled={refactorDuplicateLoadingIdx !== null}
+                                      className="flex items-center gap-1 px-2 py-1 text-amber-700 hover:bg-amber-50 rounded text-xs font-medium disabled:opacity-50"
+                                      title="Refactor question (AI)"
+                                    >
+                                      {refactorDuplicateLoadingIdx === idx ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
+                                      Refactor (AI)
+                                    </button>
+                                  )}
                                   <button
                                     type="button"
                                     onClick={(e) => {

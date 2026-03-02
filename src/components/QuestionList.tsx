@@ -74,6 +74,21 @@ const QuestionList: React.FC<QuestionListProps> = ({
   const [alignmentAppliedIds, setAlignmentAppliedIds] = useState<Set<number>>(new Set());
   const ALIGNMENT_BATCH_MAX = 50;
 
+  const [remediationByQuestionId, setRemediationByQuestionId] = useState<Record<number, {
+    remediatedQuestionText: string;
+    remediatedOptions?: string[] | null;
+    remediatedCorrectAnswer?: string | null;
+    remediatedFeedbackCorrect?: string | null;
+    remediatedFeedbackIncorrect?: string | null;
+  }>>({});
+  const [remediationLoadingQuestionId, setRemediationLoadingQuestionId] = useState<number | null>(null);
+  const [applyingRemediationQuestionId, setApplyingRemediationQuestionId] = useState<number | null>(null);
+
+  // Bulk delete: selection mode and selected question ids
+  const [isDeleteSelectionMode, setIsDeleteSelectionMode] = useState(false);
+  const [selectedForDelete, setSelectedForDelete] = useState<Set<number>>(new Set());
+  const [bulkDeleting, setBulkDeleting] = useState(false);
+
   const questionsForAlignmentLookup = useMemo(() => {
     const map = new Map<number, Question>();
     questions.forEach(q => { if (q.id) map.set(q.id, q); });
@@ -93,6 +108,63 @@ const QuestionList: React.FC<QuestionListProps> = ({
       console.error('Failed to delete question:', error);
     } finally {
       setDeleting(false);
+    }
+  };
+
+  const toggleDeleteSelectionMode = () => {
+    setIsDeleteSelectionMode(prev => !prev);
+    if (selectedForDelete.size > 0) setSelectedForDelete(new Set());
+  };
+
+  const toggleSelectedForDelete = (questionId: number) => {
+    setSelectedForDelete(prev => {
+      const next = new Set(prev);
+      if (next.has(questionId)) next.delete(questionId);
+      else next.add(questionId);
+      return next;
+    });
+  };
+
+  const handleSelectAllForDelete = () => {
+    if (selectedForDelete.size === displayQuestions.length) {
+      setSelectedForDelete(new Set());
+    } else {
+      setSelectedForDelete(new Set(displayQuestions.map((q: Question) => q.id!).filter(Boolean)));
+    }
+  };
+
+  const handleBulkDeleteQuestions = async () => {
+    if (selectedForDelete.size === 0) return;
+    const count = selectedForDelete.size;
+    if (!window.confirm(`Are you sure you want to delete ${count} question${count > 1 ? 's' : ''}? This will remove them from the database and cannot be undone. Questions that have been used in assessments cannot be deleted.`)) return;
+    setBulkDeleting(true);
+    try {
+      const ids = Array.from(selectedForDelete);
+      const results = await Promise.allSettled(ids.map(id => adminAPI.deleteQuestion(id)));
+      const succeeded: number[] = [];
+      const failed: number[] = [];
+      results.forEach((result, index) => {
+        if (result.status === 'fulfilled') succeeded.push(ids[index]);
+        else failed.push(ids[index]);
+      });
+      onDelete();
+      if (failed.length === 0) {
+        setSelectedForDelete(new Set());
+        setIsDeleteSelectionMode(false);
+        alert(`Successfully deleted ${succeeded.length} question(s).`);
+      } else {
+        setSelectedForDelete(new Set(failed));
+        if (succeeded.length > 0) {
+          alert(`Deleted ${succeeded.length} question(s). ${failed.length} could not be deleted because they have been used in assessments (student responses exist). The ones that could not be deleted remain selected.`);
+        } else {
+          alert(`None of the selected questions could be deleted. They have been used in assessments and have student responses. Only questions that have never been used in an assessment can be deleted.`);
+        }
+      }
+    } catch (err) {
+      console.error('Bulk delete error:', err);
+      alert('An error occurred while deleting questions. Please try again.');
+    } finally {
+      setBulkDeleting(false);
     }
   };
 
@@ -138,6 +210,7 @@ const QuestionList: React.FC<QuestionListProps> = ({
     setAlignmentBatchResults(null);
     setAlignmentApplySelections({});
     setAlignmentAppliedIds(new Set());
+    setRemediationByQuestionId({});
     onDelete(); // refresh list so alignment badges / status update
     if (hasActiveFilters && subjectId) await fetchAllQuestions();
   };
@@ -179,6 +252,62 @@ const QuestionList: React.FC<QuestionListProps> = ({
       alert(err.response?.data?.error || err.message || 'Failed to apply suggestions');
     } finally {
       setAlignmentApplyingId(null);
+    }
+  };
+
+  const handleGetRemediationForQuestion = async (questionId: number) => {
+    setRemediationLoadingQuestionId(questionId);
+    try {
+      const data = await adminAPI.remediateQuestion(questionId);
+      if (data && (data as { canRefactor?: boolean }).canRefactor === false && (data as { reason?: string }).reason) {
+        alert((data as { reason: string }).reason + '\n\nPlease apply the alignment suggestions (Grade, Difficulty, DOK, Lexile) instead.');
+        return;
+      }
+      setRemediationByQuestionId(prev => ({ ...prev, [questionId]: data as { remediatedQuestionText: string; remediatedOptions?: string[] | null; remediatedCorrectAnswer?: string | null; remediatedFeedbackCorrect?: string | null; remediatedFeedbackIncorrect?: string | null } }));
+    } catch (e: any) {
+      alert(e.response?.data?.error || e.message || 'Remediation failed');
+    } finally {
+      setRemediationLoadingQuestionId(null);
+    }
+  };
+
+  const handleApplyRemediationForQuestion = async (r: NonNullable<typeof alignmentBatchResults>[0]) => {
+    const remediation = remediationByQuestionId[r.questionId];
+    if (!remediation) return;
+    setApplyingRemediationQuestionId(r.questionId);
+    try {
+      const q = await adminAPI.getQuestion(r.questionId);
+      const payload: any = {
+        subjectId: q.subjectId,
+        gradeId: q.gradeId,
+        questionText: remediation.remediatedQuestionText,
+        questionType: q.questionType,
+        options: remediation.remediatedOptions ?? q.options,
+        correctOptionIndex: q.correctOptionIndex,
+        correctAnswer: remediation.remediatedCorrectAnswer ?? q.correctAnswer,
+        questionMetadata: q.questionMetadata,
+        difficultyLevel: q.difficultyLevel,
+        dokLevel: q.dokLevel,
+        competencies: (q.competencies || []).map((c: any) => ({ id: c.id })),
+        expectedTimeSec: q.expectedTimeSec ?? 30,
+        feedbackCorrect: remediation.remediatedFeedbackCorrect ?? q.feedbackCorrect,
+        feedbackIncorrect: remediation.remediatedFeedbackIncorrect ?? q.feedbackIncorrect,
+        lexile: (q as any).lexile ?? null
+      };
+      if (q.standard != null) payload.standard = q.standard;
+      if (q.standardFocus != null) payload.standardFocus = q.standardFocus;
+      if (q.contentFocus != null) payload.contentFocus = q.contentFocus;
+      if ((q as any).maxTimeSec != null) payload.maxTimeSec = (q as any).maxTimeSec;
+      if ((q as any).timeSource != null) payload.timeSource = (q as any).timeSource;
+      await adminAPI.updateQuestion(r.questionId, payload);
+      setRemediationByQuestionId(prev => { const next = { ...prev }; delete next[r.questionId]; return next; });
+      setAlignmentAppliedIds(prev => new Set(prev).add(r.questionId));
+      onDelete();
+      if (hasActiveFilters && subjectId) await fetchAllQuestions();
+    } catch (err: any) {
+      alert(err.response?.data?.error || err.message || 'Failed to apply remediation');
+    } finally {
+      setApplyingRemediationQuestionId(null);
     }
   };
 
@@ -478,8 +607,11 @@ const QuestionList: React.FC<QuestionListProps> = ({
     // Search Filter - Comprehensive search across all question properties and tags
     if (searchTerm) {
       const searchLower = searchTerm.toLowerCase().trim();
-      const searchNumber = parseInt(searchTerm.trim());
+      const searchTrimmed = searchTerm.trim();
+      const searchNumber = parseInt(searchTrimmed, 10);
       const isValidNumber = !isNaN(searchNumber) && isFinite(searchNumber);
+      // Only treat as numeric search when the term is purely digits (e.g. "1", "220") so "1+1=?" doesn't match grade/difficulty/dok 1
+      const isPureNumber = /^\d+$/.test(searchTrimmed);
       
       // Basic text fields
       const questionTextMatch = question.questionText?.toLowerCase().includes(searchLower) || false;
@@ -489,17 +621,17 @@ const QuestionList: React.FC<QuestionListProps> = ({
       const contentFocusMatch = question.contentFocus?.toLowerCase().includes(searchLower) || false;
       const optionsMatch = question.options?.some(opt => opt.toLowerCase().includes(searchLower)) || false;
       
-      // Difficulty level - search by number (e.g., "220") or as string
+      // Difficulty level - search by number only when search term is a pure number (e.g. "220")
       const difficultyMatch = 
-        question.difficultyLevel?.toString().includes(searchTerm.trim()) || 
-        (isValidNumber && question.difficultyLevel === searchNumber) ||
+        (isPureNumber && question.difficultyLevel?.toString().includes(searchTrimmed)) || 
+        (isPureNumber && isValidNumber && question.difficultyLevel === searchNumber) ||
         false;
       
-      // Grade name - search by "Grade 1", "grade 1", "1", etc.
+      // Grade name - text match or pure number match (e.g. "1" for Grade 1)
       const gradeNameMatch = question.gradeName?.toLowerCase().includes(searchLower) || false;
       const gradeNumberMatch = question.gradeName && 
-        question.gradeName.toLowerCase().replace('grade', '').trim().includes(searchLower.replace('grade', '').trim()) || false;
-      const gradeOnlyNumberMatch = question.gradeName && isValidNumber && 
+        question.gradeName.toLowerCase().replace('grade', '').trim().includes(searchLower.replace(/grade/g, '').trim()) || false;
+      const gradeOnlyNumberMatch = question.gradeName && isPureNumber && isValidNumber && 
         question.gradeName.toLowerCase().includes(searchNumber.toString()) || false;
       
       // Question type - search by display name (e.g., "Short Answer") or code (e.g., "ShortAnswer")
@@ -509,11 +641,11 @@ const QuestionList: React.FC<QuestionListProps> = ({
         question.questionType?.toLowerCase().includes(searchLower) ||
         false;
       
-      // DOK level - search by "DOK 2", "dok 2", "2", etc.
+      // DOK level - only when search term is a pure number (e.g. "2" for DOK 2)
       const dokLevelMatch = 
         (question.dokLevel && `dok ${question.dokLevel}`.includes(searchLower)) ||
-        (question.dokLevel && question.dokLevel.toString().includes(searchTerm.trim())) ||
-        (isValidNumber && question.dokLevel === searchNumber) ||
+        (isPureNumber && question.dokLevel && question.dokLevel.toString().includes(searchTrimmed)) ||
+        (isPureNumber && isValidNumber && question.dokLevel === searchNumber) ||
         false;
       
       // Competencies/tags - search through competency names and codes
@@ -689,25 +821,84 @@ const QuestionList: React.FC<QuestionListProps> = ({
               </span>
             )}
           </h3>
-          <div className="flex items-center space-x-3">
-            <div className="flex items-center space-x-2">
-              <Filter className="h-4 w-4 text-gray-500" />
-              <span className="text-sm text-gray-600">Filter by Grade:</span>
-            </div>
-            <select
-              value={selectedGrade || ''}
-              onChange={(e) => onGradeChange(e.target.value ? Number(e.target.value) : null)}
-              className={`px-3 py-1 border rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 ${
-                selectedGrade ? 'border-blue-300 bg-blue-50' : 'border-gray-300'
-              }`}
-            >
-              <option value="">All Grades</option>
-              {grades.map((grade) => (
-                <option key={grade.id} value={grade.id}>
-                  {grade.display_name}
-                </option>
-              ))}
-            </select>
+          <div className="flex items-center space-x-3 flex-wrap gap-2">
+            {!isDeleteSelectionMode ? (
+              <>
+                <div className="flex items-center space-x-2">
+                  <Filter className="h-4 w-4 text-gray-500" />
+                  <span className="text-sm text-gray-600">Filter by Grade:</span>
+                </div>
+                <select
+                  value={selectedGrade || ''}
+                  onChange={(e) => onGradeChange(e.target.value ? Number(e.target.value) : null)}
+                  className={`px-3 py-1 border rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 ${
+                    selectedGrade ? 'border-blue-300 bg-blue-50' : 'border-gray-300'
+                  }`}
+                >
+                  <option value="">All Grades</option>
+                  {grades.map((grade) => (
+                    <option key={grade.id} value={grade.id}>
+                      {grade.display_name}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={toggleDeleteSelectionMode}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium bg-red-600 text-white hover:bg-red-700 focus:outline-none focus:ring-2 focus:ring-red-500 focus:ring-offset-2 transition-colors shadow-sm"
+                  title="Select questions to delete. Questions that have been used in assessments cannot be deleted."
+                >
+                  <Trash2 className="h-4 w-4" />
+                  <span>Delete</span>
+                </button>
+                <span className="text-xs text-gray-500 hidden sm:inline" title="Questions used in assessments cannot be deleted">
+                  (Unused only)
+                </span>
+              </>
+            ) : (
+              <>
+                <div className="flex items-center gap-4 px-4 py-2 bg-red-50 border border-red-200 rounded-lg">
+                  <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={displayQuestions.length > 0 && selectedForDelete.size === displayQuestions.length}
+                      onChange={handleSelectAllForDelete}
+                      className="h-4 w-4 rounded border-gray-300 text-red-600 focus:ring-red-500"
+                    />
+                    <span className="text-sm font-medium text-gray-700">Select all</span>
+                  </label>
+                  <span className="text-sm text-gray-600">
+                    {selectedForDelete.size} selected
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleBulkDeleteQuestions}
+                    disabled={selectedForDelete.size === 0 || bulkDeleting}
+                    className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium bg-red-600 text-white hover:bg-red-700 disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none focus:ring-2 focus:ring-red-500 focus:ring-offset-2 transition-colors"
+                  >
+                    {bulkDeleting ? (
+                      <>
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                        <span>Deleting...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Trash2 className="h-4 w-4" />
+                        <span>Delete Selected ({selectedForDelete.size})</span>
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={toggleDeleteSelectionMode}
+                    className="inline-flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-medium bg-gray-200 text-gray-700 hover:bg-gray-300 focus:outline-none focus:ring-2 focus:ring-gray-400 transition-colors"
+                  >
+                    <X className="h-4 w-4" />
+                    <span>Cancel</span>
+                  </button>
+                </div>
+              </>
+            )}
           </div>
         </div>
 
@@ -1098,7 +1289,17 @@ const QuestionList: React.FC<QuestionListProps> = ({
                   className="border border-gray-200 rounded-lg p-4 hover:shadow-sm transition-shadow"
                 >
               <div className="flex items-start justify-between mb-3">
-                {isDraft && (
+                {isDeleteSelectionMode ? (
+                  <div className="flex items-center mr-3 mt-0.5">
+                    <input
+                      type="checkbox"
+                      checked={selectedForDelete.has(question.id!)}
+                      onChange={() => toggleSelectedForDelete(question.id!)}
+                      className="h-4 w-4 rounded border-gray-300 text-red-600 focus:ring-red-500 focus:ring-offset-0"
+                      title="Select to delete"
+                    />
+                  </div>
+                ) : isDraft ? (
                   <div className="flex items-center mr-2">
                     <input
                       type="checkbox"
@@ -1109,7 +1310,7 @@ const QuestionList: React.FC<QuestionListProps> = ({
                       title={selectedForAlignment.size >= ALIGNMENT_BATCH_MAX && !selectedForAlignment.has(question.id!) ? 'Max 50 selected' : 'Select for alignment check'}
                     />
                   </div>
-                )}
+                ) : null}
                 <div className="flex-1">
                   <div className="flex items-center space-x-3 mb-2 flex-wrap gap-2">
                     <span className={`px-3 py-1 rounded-full text-xs font-medium ${getDifficultyColor(question.difficultyLevel)}`}>
@@ -1610,6 +1811,45 @@ const QuestionList: React.FC<QuestionListProps> = ({
                           </button>
                           {applied && <span className="text-xs text-green-600 font-medium">Saved as Operational</span>}
                         </div>
+                      </div>
+                    )}
+                    {(r.alignmentStatus === 'misaligned' || r.alignmentStatus === 'warning') && (
+                      <div className="pt-3 border-t border-gray-200 mt-3">
+                        <p className="text-xs font-medium text-gray-700 mb-2">Refactor question to align with intended grade/DOK:</p>
+                        {!remediationByQuestionId[r.questionId] ? (
+                          <button
+                            type="button"
+                            disabled={remediationLoadingQuestionId != null}
+                            onClick={() => handleGetRemediationForQuestion(r.questionId)}
+                            className="px-3 py-1.5 text-sm font-medium rounded-lg bg-amber-100 text-amber-800 hover:bg-amber-200 disabled:opacity-50 flex items-center gap-1.5"
+                          >
+                            {remediationLoadingQuestionId === r.questionId ? (
+                              <>
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                <span>Generating…</span>
+                              </>
+                            ) : (
+                              <>
+                                <RefreshCw className="h-3.5 w-3.5" />
+                                <span>Refactor question (AI remediation)</span>
+                              </>
+                            )}
+                          </button>
+                        ) : (
+                          <div className="space-y-2">
+                            <p className="text-xs font-medium text-gray-600">Refactored question:</p>
+                            <div className="p-2 bg-white rounded border border-gray-200 prose prose-sm max-w-none text-gray-800 text-sm" dangerouslySetInnerHTML={{ __html: remediationByQuestionId[r.questionId].remediatedQuestionText }} />
+                            <button
+                              type="button"
+                              disabled={applyingRemediationQuestionId != null}
+                              onClick={() => handleApplyRemediationForQuestion(r)}
+                              className="px-3 py-1.5 text-sm font-medium rounded-lg bg-amber-600 text-white hover:bg-amber-700 disabled:opacity-50 flex items-center gap-1.5"
+                            >
+                              {applyingRemediationQuestionId === r.questionId ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+                              {applyingRemediationQuestionId === r.questionId ? 'Applying…' : 'Apply remediation'}
+                            </button>
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>

@@ -139,6 +139,7 @@ export const getQuestionForReview = async (req, res) => {
       subjectName: question.subjectName,
       gradeName: question.gradeName,
       competencies: question.competencies ? JSON.parse(question.competencies) : [],
+      lexile: question.lexile != null ? question.lexile : undefined,
       alignmentCheckedAt: question.alignment_checked_at ?? undefined,
       alignmentStatus: question.alignment_status ?? undefined,
       alignmentReason: question.alignment_reason ?? undefined,
@@ -192,7 +193,7 @@ export const updateQuestionDuringReview = async (req, res) => {
       'correct_answer', 'difficulty_level', 'dok_level', 'standard',
       'standard_focus', 'content_focus', 'question_metadata',
       'feedback_correct', 'feedback_incorrect', 'expected_time_sec',
-      'competencies', 'status'
+      'competencies', 'status', 'grade_id', 'lexile'
     ];
 
     const updateFields = [];

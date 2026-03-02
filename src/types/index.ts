@@ -182,6 +182,11 @@ export interface Assessment {
   assessment_period?: 'BOY' | 'EOY';
   assignment_name?: string;
   assignment_id?: number;
+  /** IRT-estimated Lexile (English only). */
+  estimatedLexile?: number;
+  estimated_lexile?: number;
+  estimated_lexile_low?: number;
+  estimated_lexile_high?: number;
 }
 
 export interface AssessmentQuestion {
@@ -303,6 +308,10 @@ export interface DetailedAssessmentResults {
     previousRIT: number | null;
     currentRIT: number;
     accuracy: number;
+    /** IRT-estimated Lexile (English only). */
+    estimatedLexile?: number;
+    estimatedLexileLow?: number;
+    estimatedLexileHigh?: number;
   };
   responses: AssessmentResult[];
   difficultyProgression: DifficultyProgression[];

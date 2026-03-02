@@ -2,8 +2,9 @@ import React, { useState, useEffect } from 'react';
 import { Subject, Question, Grade, Competency, QuestionType } from '../types';
 import { adminAPI, gradesAPI, competenciesAPI } from '../services/api';
 import { getGradeNumber, getLexileRangeForGrade } from '../utils/lexileK12';
-import { AlertCircle, Save, X, Plus, Trash2, List, CheckCircle2, Type, FileText, ArrowLeftRight, Droplets, Minus, Sparkles, CheckCircle, XCircle, Loader2, Edit, Search, Target } from 'lucide-react';
+import { AlertCircle, Save, X, Plus, Trash2, List, CheckCircle2, Type, FileText, ArrowLeftRight, Droplets, Minus, Sparkles, CheckCircle, XCircle, Loader2, Edit, Search, Target, RefreshCw } from 'lucide-react';
 import RichTextEditor from './RichTextEditor';
+import CompetencySelectorModal from './CompetencySelectorModal';
 
 interface QuestionFormProps {
   subjects: Subject[];
@@ -45,7 +46,8 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
     expectedTimeSec: 30, // Per-question expected time (seconds) - mandatory for duration intelligence
     maxTimeSec: undefined as number | undefined, // Optional cap (future)
     timeSource: undefined as 'author' | 'AI' | 'empirical' | undefined,
-    lexile: undefined as number | null | undefined // K12 Lexile (single value); used for English/Reading
+    lexile: undefined as number | null | undefined, // K12 Lexile (single value); used for English/Reading
+    status: 'Operational' as 'Draft' | 'Operational' | 'Rejected' | 'Retired'
   });
   const [grades, setGrades] = useState<Grade[]>([]);
   const [competencies, setCompetencies] = useState<Competency[]>([]);
@@ -68,6 +70,24 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
   const [applySuggestions, setApplySuggestions] = useState<{ grade: boolean; difficulty: boolean; dok: boolean; lexile: boolean }>({ grade: true, difficulty: true, dok: true, lexile: true });
   const [applyingSuggestions, setApplyingSuggestions] = useState(false);
   const [alignmentModalQuestionText, setAlignmentModalQuestionText] = useState<string>('');
+  const [remediationResultForCreate, setRemediationResultForCreate] = useState<{
+    remediatedQuestionText: string;
+    remediatedOptions?: string[] | null;
+    remediatedCorrectAnswer?: string | null;
+    remediatedFeedbackCorrect?: string | null;
+    remediatedFeedbackIncorrect?: string | null;
+  } | null>(null);
+  const [remediationLoadingForCreate, setRemediationLoadingForCreate] = useState(false);
+  const [applyingRemediationForCreate, setApplyingRemediationForCreate] = useState(false);
+
+  // Duplicate question: show refactor option when create returns 409
+  const [duplicateExistingId, setDuplicateExistingId] = useState<number | null>(null);
+  const [refactorResultForDuplicate, setRefactorResultForDuplicate] = useState<{
+    remediatedQuestionText: string;
+    remediatedOptions?: string[];
+    remediatedCorrectAnswer?: string;
+  } | null>(null);
+  const [refactorLoadingForDuplicate, setRefactorLoadingForDuplicate] = useState(false);
 
   // Alignment check for AI-generated question (in the generated list)
   const [alignmentCheckingGeneratedId, setAlignmentCheckingGeneratedId] = useState<number | null>(null);
@@ -80,7 +100,17 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
     suggestedLexile: number | null;
     suggestedGrade: string | null;
   } | null>(null);
-  
+  const [remediationResultGenerated, setRemediationResultGenerated] = useState<{
+    remediatedQuestionText: string;
+    remediatedOptions?: string[] | null;
+    remediatedCorrectAnswer?: string | null;
+    remediatedFeedbackCorrect?: string | null;
+    remediatedFeedbackIncorrect?: string | null;
+  } | null>(null);
+  const [remediationLoadingGenerated, setRemediationLoadingGenerated] = useState(false);
+  const [applyingRemediationGenerated, setApplyingRemediationGenerated] = useState(false);
+  const [refactorDuplicateLoadingIdx, setRefactorDuplicateLoadingIdx] = useState<number | null>(null);
+
   // AI Generation state
   const [mode, setMode] = useState<'manual' | 'ai' | 'dok-wise'>('manual');
   const [aiGenerating, setAiGenerating] = useState(false);
@@ -95,10 +125,13 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
     contextTopic: string;
     totalQuestions: number;
     difficultyRange: string;
+    difficultyMin: number;
+    difficultyMax: number;
     imagesAllowed: boolean;
     constraints: string;
     lexileMin: string;
     lexileMax: string;
+    selectedCompetencies: Competency[];
   }>({
     subjectId: selectedSubject.id,
     gradeId: 0,
@@ -108,11 +141,18 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
     contextTopic: '',
     totalQuestions: 5,
     difficultyRange: '',
+    difficultyMin: 125,
+    difficultyMax: 275,
     imagesAllowed: true,
     constraints: '',
     lexileMin: '',
-    lexileMax: ''
+    lexileMax: '',
+    selectedCompetencies: []
   });
+
+  // Competency selector modal: 'ai' for AI/DOK-wise form, 'manual' for manual form
+  const [showCompetencySelectorModal, setShowCompetencySelectorModal] = useState(false);
+  const [competencyModalContext, setCompetencyModalContext] = useState<'ai' | 'manual'>('ai');
 
   // Question search state for DOK-wise generation
   const [questionSearchTerm, setQuestionSearchTerm] = useState('');
@@ -256,7 +296,8 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
         expectedTimeSec: editingQuestion.expectedTimeSec ?? 30,
         maxTimeSec: (editingQuestion as any).maxTimeSec,
         timeSource: (editingQuestion as any).timeSource,
-        lexile: (editingQuestion as any).lexile ?? undefined
+        lexile: (editingQuestion as any).lexile ?? undefined,
+        status: ((editingQuestion as any).status as 'Draft' | 'Operational' | 'Rejected' | 'Retired') || 'Operational'
       });
       
       // Debug log for optional fields
@@ -314,7 +355,8 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
         expectedTimeSec: 30,
         maxTimeSec: undefined,
         timeSource: undefined,
-        lexile: undefined
+        lexile: undefined,
+        status: 'Operational'
       });
     }
   }, [editingQuestion, selectedSubject]);
@@ -425,6 +467,8 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    setDuplicateExistingId(null);
+    setRefactorResultForDuplicate(null);
     setLoading(true);
 
     try {
@@ -571,6 +615,9 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
         timeSource: formData.timeSource || undefined,
         lexile: formData.lexile != null && formData.lexile >= 0 && formData.lexile <= 2000 ? formData.lexile : undefined
       };
+      if (editingQuestion && formData.status) {
+        questionData.status = formData.status;
+      }
       
       // Debug log for optional fields
       console.log('=== SAVING QUESTION - Optional Fields ===');
@@ -690,10 +737,77 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
         }
       }
     } catch (error: any) {
-      setError(error.response?.data?.error || error.message || 'Failed to save question');
+      if (error.response?.status === 409 && error.response?.data?.code === 'QUESTION_DUPLICATE') {
+        setDuplicateExistingId(error.response?.data?.existingId ?? null);
+        setError('This question already exists (same type, text, grade, and options). Refactor the question to make it unique.');
+      } else {
+        setError(error.response?.data?.error || error.message || 'Failed to save question');
+      }
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleRefactorDuplicateForCreate = async () => {
+    if (!questionType) return;
+    setRefactorLoadingForDuplicate(true);
+    setError('');
+    try {
+      let options: string[] = [];
+      let correctAnswer: string | null = null;
+      if (questionType === 'MCQ' || questionType === 'MultipleSelect') {
+        options = formData.options.filter(Boolean);
+        if (questionType === 'MCQ') correctAnswer = String(formData.correctOptionIndex);
+        else correctAnswer = JSON.stringify(formData.correctAnswerIndices);
+      } else if (questionType === 'TrueFalse') {
+        options = ['True', 'False'];
+        correctAnswer = formData.correctAnswer || 'true';
+      }
+      const payload = {
+        questionText: formData.questionText,
+        questionType,
+        options: options.length ? options : undefined,
+        correctAnswer: correctAnswer ?? undefined,
+        gradeId: formData.gradeId,
+        subjectId: formData.subjectId || selectedSubject.id
+      };
+      const result = await adminAPI.refactorDuplicateQuestion(payload);
+      setRefactorResultForDuplicate(result);
+    } catch (err: any) {
+      setError(err.response?.data?.error || err.message || 'Failed to get AI refactor');
+    } finally {
+      setRefactorLoadingForDuplicate(false);
+    }
+  };
+
+  const handleApplyRefactorForDuplicate = () => {
+    if (!refactorResultForDuplicate) return;
+    const result = refactorResultForDuplicate;
+    setFormData(prev => {
+      const next = { ...prev, questionText: result.remediatedQuestionText };
+      // Always apply options when present (MCQ/MultipleSelect/TrueFalse)
+      if (result.remediatedOptions && result.remediatedOptions.length > 0) {
+        const opts = result.remediatedOptions.map(o => (typeof o === 'string' ? o : String(o)));
+        next.options = opts.length >= 4 ? [...opts.slice(0, 4)] : [...opts, ...Array(4 - opts.length).fill('')];
+        if (result.remediatedCorrectAnswer != null && result.remediatedCorrectAnswer !== '') {
+          const ans = result.remediatedCorrectAnswer.trim();
+          if (questionType === 'TrueFalse') next.correctAnswer = ans.toLowerCase() === 'false' ? 'false' : 'true';
+          else if (questionType === 'MCQ') next.correctOptionIndex = Math.max(0, Math.min(parseInt(ans, 10) || 0, next.options.length - 1));
+          else if (questionType === 'MultipleSelect') {
+            try {
+              const arr = JSON.parse(ans);
+              next.correctAnswerIndices = Array.isArray(arr) ? arr.map((n: number) => Math.max(0, Math.min(Number(n), next.options.length - 1))) : [Math.max(0, Math.min(parseInt(ans, 10) || 0, next.options.length - 1))];
+            } catch {
+              next.correctAnswerIndices = [Math.max(0, Math.min(parseInt(ans, 10) || 0, next.options.length - 1))];
+            }
+          }
+        }
+      }
+      return next;
+    });
+    setRefactorResultForDuplicate(null);
+    setDuplicateExistingId(null);
+    setError('');
   };
 
   const getDifficultyLabel = (level: number) => {
@@ -793,11 +907,12 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
         standard: aiFormData.standard || undefined,
         contextTopic: aiFormData.contextTopic || undefined,
         totalQuestions: totalQuestions,
-        difficultyRange: aiFormData.difficultyRange || undefined,
+        difficultyRange: `${aiFormData.difficultyMin}-${aiFormData.difficultyMax}`,
         imagesAllowed: aiFormData.imagesAllowed,
         constraints: aiFormData.constraints || undefined,
         lexileMin: isEnglishForApi && aiFormData.lexileMin ? parseInt(aiFormData.lexileMin, 10) : undefined,
-        lexileMax: isEnglishForApi && aiFormData.lexileMax ? parseInt(aiFormData.lexileMax, 10) : undefined
+        lexileMax: isEnglishForApi && aiFormData.lexileMax ? parseInt(aiFormData.lexileMax, 10) : undefined,
+        competencyIds: aiFormData.selectedCompetencies?.length > 0 ? aiFormData.selectedCompetencies.map(c => c.id) : undefined
       });
 
       // Save generated questions immediately as Draft
@@ -826,7 +941,13 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
           console.error('Failed to save generated question as Draft:', err);
           const errorMsg = err.response?.data?.error || err.message || 'Unknown error';
           saveErrors.push(`Question "${question.questionText?.substring(0, 50)}...": ${errorMsg}`);
-          // Don't add to list if save fails - user needs to know it failed
+          if (err.response?.status === 409 && err.response?.data?.code === 'QUESTION_DUPLICATE') {
+            savedQuestions.push({
+              ...question,
+              duplicateFailed: true,
+              existingId: err.response?.data?.existingId
+            });
+          }
         }
       }
 
@@ -876,11 +997,18 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
       maxTimeSec: question.maxTimeSec,
       timeSource: question.timeSource || 'AI',
       lexile: question.lexile != null && !isNaN(Number(question.lexile)) ? Number(question.lexile) : undefined,
-      competencies: question.competencyIds && Array.isArray(question.competencyIds) && question.competencyIds.length > 0
-        ? question.competencyIds
-            .filter((id: number) => id && Number(id) > 0) // Filter out invalid IDs (0, null, undefined)
-            .map((id: number) => ({ id: Number(id) }))
-        : []
+      competencies: (() => {
+        const selectedIds = aiFormData.selectedCompetencies?.length > 0
+          ? new Set(aiFormData.selectedCompetencies.map(c => c.id))
+          : null;
+        let ids = Array.isArray(question.competencyIds) ? question.competencyIds : [];
+        if (selectedIds && ids.length > 0) ids = ids.filter((id: number) => selectedIds.has(Number(id)));
+        ids = ids.slice(0, 3).map((id: number) => Number(id));
+        if (ids.length > 0) return ids.map((id: number) => ({ id }));
+        if (aiFormData.selectedCompetencies?.length > 0)
+          return aiFormData.selectedCompetencies.slice(0, 3).map(c => ({ id: c.id }));
+        return [];
+      })()
     };
 
     // Add type-specific fields
@@ -1242,6 +1370,39 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
     }
   };
 
+  const handleRefactorDuplicateGenerated = async (idx: number) => {
+    const question = generatedQuestions[idx];
+    if (!question || !question.duplicateFailed) return;
+    setRefactorDuplicateLoadingIdx(idx);
+    setError('');
+    try {
+      const payload = {
+        questionText: question.questionText,
+        questionType: question.questionType || 'MCQ',
+        options: Array.isArray(question.options) && question.options.length > 0 ? question.options : undefined,
+        correctAnswer: question.correctAnswer != null ? (typeof question.correctAnswer === 'string' ? question.correctAnswer : JSON.stringify(question.correctAnswer)) : undefined,
+        gradeId: question.gradeId,
+        subjectId: question.subjectId
+      };
+      const result = await adminAPI.refactorDuplicateQuestion(payload);
+      setGeneratedQuestions(prev => prev.map((q, i) =>
+        i === idx
+          ? {
+              ...q,
+              questionText: result.remediatedQuestionText,
+              options: result.remediatedOptions ?? q.options,
+              correctAnswer: result.remediatedCorrectAnswer ?? q.correctAnswer,
+              duplicateFailed: false
+            }
+          : q
+      ));
+    } catch (err: any) {
+      setError(err.response?.data?.error || err.message || 'Failed to refactor duplicate');
+    } finally {
+      setRefactorDuplicateLoadingIdx(null);
+    }
+  };
+
   const questionTypeOptions: QuestionType[] = ['MCQ', 'MultipleSelect', 'TrueFalse', 'FillInBlank', 'Matching', 'ShortAnswer', 'Essay'];
 
   return (
@@ -1511,6 +1672,43 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
         </div>
       )}
 
+      {duplicateExistingId != null && mode === 'manual' && !editingQuestion && (
+        <div className="mb-4 p-4 bg-amber-50 border border-amber-200 rounded-lg">
+          <p className="text-amber-800 font-medium mb-2">This question already exists (same type, text, grade, and options).</p>
+          <p className="text-sm text-amber-700 mb-3">Refactor the question to make it unique, or edit the form and try again.</p>
+          {!refactorResultForDuplicate ? (
+            <button
+              type="button"
+              disabled={refactorLoadingForDuplicate}
+              onClick={handleRefactorDuplicateForCreate}
+              className="px-3 py-1.5 text-sm font-medium rounded-lg bg-amber-100 text-amber-800 hover:bg-amber-200 disabled:opacity-50 flex items-center gap-1.5"
+            >
+              {refactorLoadingForDuplicate ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
+              {refactorLoadingForDuplicate ? 'Generating…' : 'Refactor question (AI)'}
+            </button>
+          ) : (
+            <div className="space-y-2">
+              <p className="text-sm font-medium text-amber-800">Refactored question (apply to form and save again):</p>
+              <div className="p-3 bg-white rounded border border-amber-200 prose prose-sm max-w-none text-gray-800" dangerouslySetInnerHTML={{ __html: refactorResultForDuplicate.remediatedQuestionText }} />
+              {refactorResultForDuplicate.remediatedOptions && refactorResultForDuplicate.remediatedOptions.length > 0 && (
+                <ul className="list-disc list-inside text-sm text-gray-700">
+                  {refactorResultForDuplicate.remediatedOptions.map((opt, i) => (
+                    <li key={i}>{opt}</li>
+                  ))}
+                </ul>
+              )}
+              <button
+                type="button"
+                onClick={handleApplyRefactorForDuplicate}
+                className="px-3 py-1.5 text-sm font-medium rounded-lg bg-amber-600 text-white hover:bg-amber-700"
+              >
+                Apply refactor
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* AI Generation Mode */}
       {mode === 'ai' && !editingQuestion && (
         <div className="space-y-6">
@@ -1667,16 +1865,32 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
               </div>
             </div>
 
-            {/* Standard */}
+            {/* Standard Framework - select competencies via modal */}
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-2">Standard Framework (Optional)</label>
-              <input
-                type="text"
-                value={aiFormData.standard}
-                onChange={(e) => setAiFormData({ ...aiFormData, standard: e.target.value })}
-                placeholder="e.g., CCSS.ELA.RL.4.1, NGSS-PE-MS-LS1-1"
-                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
-              />
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCompetencyModalContext('ai');
+                    setShowCompetencySelectorModal(true);
+                  }}
+                  className="inline-flex items-center px-3 py-2 border border-gray-300 rounded-lg text-sm font-medium text-gray-700 bg-white hover:bg-gray-50 focus:ring-2 focus:ring-blue-500"
+                >
+                  <Target className="h-4 w-4 mr-2" />
+                  {aiFormData.selectedCompetencies.length > 0
+                    ? `Change (${aiFormData.selectedCompetencies.length} selected)`
+                    : 'Select competencies'}
+                </button>
+                {aiFormData.selectedCompetencies.length > 0 && (
+                  <span className="text-sm text-gray-600">
+                    {aiFormData.selectedCompetencies.map(c => c.code).join(', ')}
+                  </span>
+                )}
+              </div>
+              <p className="mt-1 text-xs text-gray-500">
+                Link generated questions to competencies (e.g. CCSS, NGSS). Saved to the question–competency table.
+              </p>
             </div>
 
             {/* Context/Topic */}
@@ -1694,14 +1908,50 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
             {/* Optional Fields */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">Difficulty Range (Min: 100 Max: 350)</label>
-                <input
-                  type="text"
-                  value={aiFormData.difficultyRange}
-                  onChange={(e) => setAiFormData({ ...aiFormData, difficultyRange: e.target.value })}
-                  placeholder="e.g., 100-250"
-                  className="w-full px-3 py-2 border border-gray-300 rounded-lg"
-                />
+                <label className="block text-sm font-medium text-gray-700 mb-2">Difficulty Range (100 – 350)</label>
+                <div className="space-y-4">
+                  <div>
+                    <div className="flex justify-between text-xs text-gray-500 mb-1">
+                      <span>Min</span>
+                      <span className="font-medium text-gray-700">{aiFormData.difficultyMin}</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={100}
+                      max={350}
+                      value={aiFormData.difficultyMin}
+                      onChange={(e) => {
+                        const v = Number(e.target.value);
+                        setAiFormData(prev => ({
+                          ...prev,
+                          difficultyMin: Math.min(v, prev.difficultyMax)
+                        }));
+                      }}
+                      className="w-full h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer accent-blue-600"
+                    />
+                  </div>
+                  <div>
+                    <div className="flex justify-between text-xs text-gray-500 mb-1">
+                      <span>Max</span>
+                      <span className="font-medium text-gray-700">{aiFormData.difficultyMax}</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={100}
+                      max={350}
+                      value={aiFormData.difficultyMax}
+                      onChange={(e) => {
+                        const v = Number(e.target.value);
+                        setAiFormData(prev => ({
+                          ...prev,
+                          difficultyMax: Math.max(v, prev.difficultyMin)
+                        }));
+                      }}
+                      className="w-full h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer accent-amber-500"
+                    />
+                  </div>
+                </div>
+                <p className="mt-2 text-xs text-gray-500">Set min and max growth metric (difficulty) for generated questions.</p>
               </div>
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-2">Constraints (Optional)</label>
@@ -1811,9 +2061,14 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
                           Saved as Draft
                         </span>
                       )}
-                      {!question.id && (
+                      {!question.id && !question.duplicateFailed && (
                         <span className="px-2 py-1 bg-yellow-100 text-yellow-800 text-xs font-medium rounded" title="Not saved yet">
                           ⚠ Not Saved
+                        </span>
+                      )}
+                      {question.duplicateFailed && (
+                        <span className="px-2 py-1 bg-amber-100 text-amber-800 text-xs font-medium rounded" title="Duplicate - not saved">
+                          Duplicate – not saved
                         </span>
                       )}
                       <span className="px-2 py-1 bg-blue-100 text-blue-800 text-xs font-medium rounded">
@@ -1830,6 +2085,18 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
                       </span>
                     </div>
                     <div className="flex space-x-2">
+                      {question.duplicateFailed && (
+                        <button
+                          type="button"
+                          onClick={() => handleRefactorDuplicateGenerated(idx)}
+                          disabled={refactorDuplicateLoadingIdx !== null}
+                          className="p-2 text-amber-600 hover:bg-amber-50 rounded-lg transition-colors disabled:opacity-50 flex items-center gap-1"
+                          title="Refactor question (AI)"
+                        >
+                          {refactorDuplicateLoadingIdx === idx ? <Loader2 className="h-5 w-5 animate-spin" /> : <RefreshCw className="h-5 w-5" />}
+                          <span className="text-xs">Refactor (AI)</span>
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => setEditingGeneratedQuestion({ question, index: idx })}
@@ -2350,39 +2617,80 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
               <h5 className="text-md font-semibold text-gray-800">Optional Settings</h5>
               
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {/* Standard */}
+                {/* Standard Framework - select competencies via modal */}
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-2">Standard Framework</label>
-                  <select
-                    value={aiFormData.standard}
-                    onChange={(e) => setAiFormData({ ...aiFormData, standard: e.target.value })}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
-                  >
-                    <option value="">Select a standard (optional)</option>
-                    {competencies
-                      .filter(comp => comp.code && comp.code.trim())
-                      .map((comp) => (
-                        <option key={comp.id} value={comp.code}>
-                          {comp.code} - {comp.name}
-                        </option>
-                      ))}
-                  </select>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCompetencyModalContext('ai');
+                        setShowCompetencySelectorModal(true);
+                      }}
+                      className="inline-flex items-center px-3 py-2 border border-gray-300 rounded-lg text-sm font-medium text-gray-700 bg-white hover:bg-gray-50 focus:ring-2 focus:ring-blue-500"
+                    >
+                      <Target className="h-4 w-4 mr-2" />
+                      {aiFormData.selectedCompetencies.length > 0
+                        ? `Change (${aiFormData.selectedCompetencies.length} selected)`
+                        : 'Select competencies'}
+                    </button>
+                    {aiFormData.selectedCompetencies.length > 0 && (
+                      <span className="text-sm text-gray-600">
+                        {aiFormData.selectedCompetencies.map(c => c.code).join(', ')}
+                      </span>
+                    )}
+                  </div>
                   <p className="mt-1 text-xs text-gray-500">
-                    Select from available standards or leave empty
+                    Link generated questions to competencies. Saved to the question–competency table.
                   </p>
                 </div>
 
                 {/* Difficulty Range */}
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-2">Difficulty Range</label>
-                  <input
-                    type="text"
-                    value={aiFormData.difficultyRange}
-                    onChange={(e) => setAiFormData({ ...aiFormData, difficultyRange: e.target.value })}
-                    placeholder="e.g., 150-250"
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg"
-                  />
-                  <p className="mt-1 text-xs text-gray-500">Min: 100, Max: 350</p>
+                  <label className="block text-sm font-medium text-gray-700 mb-2">Difficulty Range (100 – 350)</label>
+                  <div className="space-y-4">
+                    <div>
+                      <div className="flex justify-between text-xs text-gray-500 mb-1">
+                        <span>Min</span>
+                        <span className="font-medium text-gray-700">{aiFormData.difficultyMin}</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={100}
+                        max={350}
+                        value={aiFormData.difficultyMin}
+                        onChange={(e) => {
+                          const v = Number(e.target.value);
+                          setAiFormData(prev => ({
+                            ...prev,
+                            difficultyMin: Math.min(v, prev.difficultyMax)
+                          }));
+                        }}
+                        className="w-full h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer accent-blue-600"
+                      />
+                    </div>
+                    <div>
+                      <div className="flex justify-between text-xs text-gray-500 mb-1">
+                        <span>Max</span>
+                        <span className="font-medium text-gray-700">{aiFormData.difficultyMax}</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={100}
+                        max={350}
+                        value={aiFormData.difficultyMax}
+                        onChange={(e) => {
+                          const v = Number(e.target.value);
+                          setAiFormData(prev => ({
+                            ...prev,
+                            difficultyMax: Math.max(v, prev.difficultyMin)
+                          }));
+                        }}
+                        className="w-full h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer accent-amber-500"
+                      />
+                    </div>
+                  </div>
+                  <p className="mt-2 text-xs text-gray-500">Set min and max growth metric (difficulty) for generated questions.</p>
                 </div>
               </div>
 
@@ -2540,9 +2848,14 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
                           Saved as Draft
                         </span>
                       )}
-                      {!question.id && (
+                      {!question.id && !question.duplicateFailed && (
                         <span className="px-2 py-1 bg-yellow-100 text-yellow-800 text-xs font-medium rounded" title="Not saved yet">
                           ⚠ Not Saved
+                        </span>
+                      )}
+                      {question.duplicateFailed && (
+                        <span className="px-2 py-1 bg-amber-100 text-amber-800 text-xs font-medium rounded" title="Duplicate - not saved">
+                          Duplicate – not saved
                         </span>
                       )}
                       <span className="px-2 py-1 bg-blue-100 text-blue-800 text-xs font-medium rounded">
@@ -2559,6 +2872,18 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
                       </span>
                     </div>
                     <div className="flex space-x-2">
+                      {question.duplicateFailed && (
+                        <button
+                          type="button"
+                          onClick={() => handleRefactorDuplicateGenerated(idx)}
+                          disabled={refactorDuplicateLoadingIdx !== null}
+                          className="p-2 text-amber-600 hover:bg-amber-50 rounded-lg transition-colors disabled:opacity-50 flex items-center gap-1"
+                          title="Refactor question (AI)"
+                        >
+                          {refactorDuplicateLoadingIdx === idx ? <Loader2 className="h-5 w-5 animate-spin" /> : <RefreshCw className="h-5 w-5" />}
+                          <span className="text-xs">Refactor (AI)</span>
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => setEditingGeneratedQuestion({ question, index: idx })}
@@ -2696,7 +3021,7 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
               <h2 className="text-lg font-semibold text-gray-900">Question reviewed by AI</h2>
               <button
                 type="button"
-                onClick={() => { setShowAlignmentModal(false); onQuestionCreated(); }}
+                onClick={() => { setShowAlignmentModal(false); setRemediationResultForCreate(null); onQuestionCreated(); }}
                 className="p-1 text-gray-500 hover:text-gray-700 rounded"
               >
                 <X className="h-5 w-5" />
@@ -2785,17 +3110,99 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
                       )}
                     </div>
                   )}
+                  {(alignmentResult.alignmentStatus === 'misaligned' || alignmentResult.alignmentStatus === 'warning') && (
+                    <div className="pt-3 border-t border-gray-200">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if (!alignmentResult?.questionId) return;
+                          setRemediationLoadingForCreate(true);
+                            setRemediationResultForCreate(null);
+                          try {
+                            const data = await adminAPI.remediateQuestion(alignmentResult.questionId);
+                            if (data && (data as { canRefactor?: boolean }).canRefactor === false && (data as { reason?: string }).reason) {
+                              alert((data as { reason: string }).reason + '\n\nPlease apply the alignment suggestions (Grade, Difficulty, DOK, Lexile) instead.');
+                              return;
+                            }
+                            setRemediationResultForCreate(data as { remediatedQuestionText: string; remediatedOptions?: string[] | null; remediatedCorrectAnswer?: string | null; remediatedFeedbackCorrect?: string | null; remediatedFeedbackIncorrect?: string | null });
+                          } catch (e: any) {
+                            alert(e.response?.data?.error || e.message || 'Remediation failed');
+                          } finally {
+                            setRemediationLoadingForCreate(false);
+                          }
+                        }}
+                        disabled={remediationLoadingForCreate}
+                        className="px-3 py-1.5 text-sm font-medium rounded-lg bg-amber-100 text-amber-800 hover:bg-amber-200 disabled:opacity-50 flex items-center gap-2"
+                      >
+                        {remediationLoadingForCreate ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
+                        {remediationLoadingForCreate ? 'Generating...' : 'Refactor question (AI remediation)'}
+                      </button>
+                      {remediationResultForCreate && (
+                        <div className="mt-3 p-3 bg-gray-50 rounded-lg space-y-2">
+                          <p className="text-xs font-medium text-gray-600 uppercase">Refactored question</p>
+                          <div className="prose prose-sm max-w-none text-gray-800" dangerouslySetInnerHTML={{ __html: remediationResultForCreate.remediatedQuestionText }} />
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </>
               ) : null}
             </div>
             <div className="px-6 py-4 border-t border-gray-200 bg-gray-50 flex justify-end gap-2">
               <button
                 type="button"
-                onClick={() => { setShowAlignmentModal(false); onQuestionCreated(); }}
+                onClick={() => { setShowAlignmentModal(false); setRemediationResultForCreate(null); onQuestionCreated(); }}
                 className="px-4 py-2 text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50"
               >
                 Done
               </button>
+              {remediationResultForCreate && alignmentResult && !alignmentChecking && (
+                <button
+                  type="button"
+                  disabled={applyingRemediationForCreate}
+                  onClick={async () => {
+                    if (!alignmentResult?.questionId || !remediationResultForCreate) return;
+                    setApplyingRemediationForCreate(true);
+                    try {
+                      const q = await adminAPI.getQuestion(alignmentResult.questionId);
+                      const payload: any = {
+                        subjectId: q.subjectId,
+                        gradeId: q.gradeId,
+                        questionText: remediationResultForCreate.remediatedQuestionText,
+                        questionType: q.questionType,
+                        options: remediationResultForCreate.remediatedOptions ?? q.options,
+                        correctOptionIndex: q.correctOptionIndex,
+                        correctAnswer: remediationResultForCreate.remediatedCorrectAnswer ?? q.correctAnswer,
+                        questionMetadata: q.questionMetadata,
+                        difficultyLevel: q.difficultyLevel,
+                        dokLevel: q.dokLevel,
+                        competencies: (q.competencies || []).map((c: any) => ({ id: c.id })),
+                        expectedTimeSec: q.expectedTimeSec ?? 30,
+                        feedbackCorrect: remediationResultForCreate.remediatedFeedbackCorrect ?? q.feedbackCorrect,
+                        feedbackIncorrect: remediationResultForCreate.remediatedFeedbackIncorrect ?? q.feedbackIncorrect,
+                        lexile: (q as any).lexile ?? null
+                      };
+                      if (q.standard != null) payload.standard = q.standard;
+                      if (q.standardFocus != null) payload.standardFocus = q.standardFocus;
+                      if (q.contentFocus != null) payload.contentFocus = q.contentFocus;
+                      if ((q as any).maxTimeSec != null) payload.maxTimeSec = (q as any).maxTimeSec;
+                      if ((q as any).timeSource != null) payload.timeSource = (q as any).timeSource;
+                      await adminAPI.updateQuestion(alignmentResult.questionId, payload);
+                      setShowAlignmentModal(false);
+                      setRemediationResultForCreate(null);
+                      onQuestionCreated();
+                    } catch (err: any) {
+                      alert(err.response?.data?.error || err.message || 'Failed to apply remediation');
+                    } finally {
+                      setApplyingRemediationForCreate(false);
+                    }
+                  }}
+                  className="px-4 py-2 bg-amber-600 text-white rounded-lg hover:bg-amber-700 disabled:opacity-50 flex items-center gap-2"
+                >
+                  {applyingRemediationForCreate ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                  Apply remediation
+                </button>
+              )}
               {alignmentResult && !alignmentChecking && (applySuggestions.grade || applySuggestions.difficulty || applySuggestions.dok || applySuggestions.lexile) && (
                 <button
                   type="button"
@@ -2855,7 +3262,7 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
               <h2 className="text-lg font-semibold text-gray-900">Question reviewed by AI</h2>
               <button
                 type="button"
-                onClick={() => setAlignmentResultGeneratedModal(null)}
+                onClick={() => { setAlignmentResultGeneratedModal(null); setRemediationResultGenerated(null); }}
                 className="p-1 text-gray-500 hover:text-gray-700 rounded"
               >
                 <X className="h-5 w-5" />
@@ -2901,11 +3308,95 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
                   )}
                 </div>
               )}
+              {(alignmentResultGeneratedModal.alignmentStatus === 'misaligned' || alignmentResultGeneratedModal.alignmentStatus === 'warning') && (
+                <div className="pt-3 border-t border-gray-200">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      if (!alignmentResultGeneratedModal?.questionId) return;
+                      setRemediationLoadingGenerated(true);
+                      setRemediationResultGenerated(null);
+                      try {
+                        const data = await adminAPI.remediateQuestion(alignmentResultGeneratedModal.questionId);
+                        if (data && (data as { canRefactor?: boolean }).canRefactor === false && (data as { reason?: string }).reason) {
+                          alert((data as { reason: string }).reason + '\n\nPlease apply the alignment suggestions (Grade, Difficulty, DOK, Lexile) instead.');
+                          return;
+                        }
+                        setRemediationResultGenerated(data as { remediatedQuestionText: string; remediatedOptions?: string[] | null; remediatedCorrectAnswer?: string | null; remediatedFeedbackCorrect?: string | null; remediatedFeedbackIncorrect?: string | null });
+                      } catch (e: any) {
+                        alert(e.response?.data?.error || e.message || 'Remediation failed');
+                      } finally {
+                        setRemediationLoadingGenerated(false);
+                      }
+                    }}
+                    disabled={remediationLoadingGenerated}
+                    className="px-3 py-1.5 text-sm font-medium rounded-lg bg-amber-100 text-amber-800 hover:bg-amber-200 disabled:opacity-50 flex items-center gap-2"
+                  >
+                    {remediationLoadingGenerated ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
+                    {remediationLoadingGenerated ? 'Generating...' : 'Refactor question (AI remediation)'}
+                  </button>
+                  {remediationResultGenerated && (
+                    <div className="mt-3 p-3 bg-gray-50 rounded-lg space-y-2">
+                      <p className="text-xs font-medium text-gray-600 uppercase">Refactored question</p>
+                      <div className="prose prose-sm max-w-none text-gray-800" dangerouslySetInnerHTML={{ __html: remediationResultGenerated.remediatedQuestionText }} />
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
-            <div className="px-6 py-4 border-t border-gray-200 bg-gray-50 flex justify-end">
+            <div className="px-6 py-4 border-t border-gray-200 bg-gray-50 flex justify-end gap-2">
+              {remediationResultGenerated && (
+                <button
+                  type="button"
+                  disabled={applyingRemediationGenerated}
+                  onClick={async () => {
+                    if (!alignmentResultGeneratedModal?.questionId || !remediationResultGenerated) return;
+                    setApplyingRemediationGenerated(true);
+                    try {
+                      const q = await adminAPI.getQuestion(alignmentResultGeneratedModal.questionId);
+                      const payload: any = {
+                        subjectId: q.subjectId,
+                        gradeId: q.gradeId,
+                        questionText: remediationResultGenerated.remediatedQuestionText,
+                        questionType: q.questionType,
+                        options: remediationResultGenerated.remediatedOptions ?? q.options,
+                        correctOptionIndex: q.correctOptionIndex,
+                        correctAnswer: remediationResultGenerated.remediatedCorrectAnswer ?? q.correctAnswer,
+                        questionMetadata: q.questionMetadata,
+                        difficultyLevel: q.difficultyLevel,
+                        dokLevel: q.dokLevel,
+                        competencies: (q.competencies || []).map((c: any) => ({ id: c.id })),
+                        expectedTimeSec: q.expectedTimeSec ?? 30,
+                        feedbackCorrect: remediationResultGenerated.remediatedFeedbackCorrect ?? q.feedbackCorrect,
+                        feedbackIncorrect: remediationResultGenerated.remediatedFeedbackIncorrect ?? q.feedbackIncorrect,
+                        lexile: (q as any).lexile ?? null
+                      };
+                      if (q.standard != null) payload.standard = q.standard;
+                      if (q.standardFocus != null) payload.standardFocus = q.standardFocus;
+                      if (q.contentFocus != null) payload.contentFocus = q.contentFocus;
+                      if ((q as any).maxTimeSec != null) payload.maxTimeSec = (q as any).maxTimeSec;
+                      if ((q as any).timeSource != null) payload.timeSource = (q as any).timeSource;
+                      await adminAPI.updateQuestion(alignmentResultGeneratedModal.questionId, payload);
+                      setGeneratedQuestions(prev => prev.map(qu => qu.id === alignmentResultGeneratedModal.questionId
+                        ? { ...qu, questionText: remediationResultGenerated.remediatedQuestionText, options: remediationResultGenerated.remediatedOptions ?? qu.options, correctAnswer: remediationResultGenerated.remediatedCorrectAnswer ?? qu.correctAnswer, feedbackCorrect: remediationResultGenerated.remediatedFeedbackCorrect ?? qu.feedbackCorrect, feedbackIncorrect: remediationResultGenerated.remediatedFeedbackIncorrect ?? qu.feedbackIncorrect }
+                        : qu));
+                      setAlignmentResultGeneratedModal(null);
+                      setRemediationResultGenerated(null);
+                    } catch (err: any) {
+                      alert(err.response?.data?.error || err.message || 'Failed to apply remediation');
+                    } finally {
+                      setApplyingRemediationGenerated(false);
+                    }
+                  }}
+                  className="px-4 py-2 bg-amber-600 text-white rounded-lg hover:bg-amber-700 disabled:opacity-50 flex items-center gap-2"
+                >
+                  {applyingRemediationGenerated ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                  Apply remediation
+                </button>
+              )}
               <button
                 type="button"
-                onClick={() => setAlignmentResultGeneratedModal(null)}
+                onClick={() => { setAlignmentResultGeneratedModal(null); setRemediationResultGenerated(null); }}
                 className="px-4 py-2 text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50"
               >
                 Done
@@ -3645,6 +4136,28 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
           </div>
         )}
 
+        {/* Status - Only when editing a question */}
+        {editingQuestion && questionType && (
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-2">
+              Status
+            </label>
+            <select
+              value={formData.status || 'Operational'}
+              onChange={(e) => setFormData({ ...formData, status: e.target.value as 'Draft' | 'Operational' | 'Rejected' | 'Retired' })}
+              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+            >
+              <option value="Draft">Draft</option>
+              <option value="Operational">Operational</option>
+              <option value="Rejected">Rejected</option>
+              <option value="Retired">Retired</option>
+            </select>
+            <p className="mt-2 text-sm text-gray-500">
+              Question lifecycle status. Operational questions are available for assessments; Draft are not yet published; Rejected/Retired are excluded from use.
+            </p>
+          </div>
+        )}
+
         {/* Standard Focus (Sub-parameter) - Available for all question types */}
         {questionType && (
           <div>
@@ -3939,6 +4452,23 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
           </div>
         </div>
       )}
+      {/* Competency selector modal for Standard Framework (AI and manual form) */}
+      <CompetencySelectorModal
+        isOpen={showCompetencySelectorModal}
+        onClose={() => setShowCompetencySelectorModal(false)}
+        onSelect={(competencies) => {
+          if (competencyModalContext === 'ai') {
+            setAiFormData(prev => ({ ...prev, selectedCompetencies: competencies }));
+          } else {
+            setFormData(prev => ({
+              ...prev,
+              competencies: competencies.map(c => ({ id: c.id, code: c.code, name: c.name }))
+            }));
+          }
+          setShowCompetencySelectorModal(false);
+        }}
+        selectedCompetencies={competencyModalContext === 'ai' ? aiFormData.selectedCompetencies : formData.competencies as Competency[]}
+      />
     </div>
   );
 };

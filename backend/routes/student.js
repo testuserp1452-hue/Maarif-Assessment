@@ -16,7 +16,8 @@ import {
   generateCompetencyRecommendationsEndpoint,
   generateCompetencyFeedbackEndpoint,
   getComparisonData,
-  getAvailableTerms
+  getAvailableTerms,
+  getLexileProgressionEndpoint
 } from '../controllers/studentController.js';
 import {
   getStudentAssignments,
@@ -53,6 +54,7 @@ router.get('/assessment-config/:gradeId/:subjectId', validateAssessmentConfig, g
 
 // Competency Analytics
 router.get('/assessments/:assessmentId/competencies', validateAssessmentId, getCompetencyScores);
+router.get('/assessments/:assessmentId/lexile-progression', validateAssessmentId, getLexileProgressionEndpoint);
 router.get('/assessments/competency-growth/:subjectId', validateSubjectId, getCompetencyGrowth);
 
 // Question Description (AI-generated)

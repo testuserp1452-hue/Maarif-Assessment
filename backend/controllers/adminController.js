@@ -1,7 +1,8 @@
 import { executeQuery } from '../config/database.js';
 import bcrypt from 'bcryptjs';
 import { convertImagePlaceholders } from '../utils/imagePlaceholder.js';
-import { generateQuestions as generateQuestionsAI, checkQuestionAlignmentBatch } from '../utils/geminiService.js';
+import { generateQuestions as generateQuestionsAI, checkQuestionAlignmentBatch, remediateQuestion, refactorDuplicateQuestion } from '../utils/geminiService.js';
+import { computeAndSaveEstimatedLexile, getLexileProgression } from '../utils/lexileEstimation.js';
 
 // Seeded random number generator for deterministic shuffling (for option shuffling)
 function seededRandom(seed) {
@@ -21,6 +22,78 @@ function shuffleWithSeed(array, seed) {
     [result[i], result[j]] = [result[j], result[i]];
   }
   return result;
+}
+
+/**
+ * Normalize question text for duplicate comparison: strip HTML, collapse whitespace, trim.
+ */
+function normalizeQuestionTextForDuplicate(text) {
+  if (text == null || typeof text !== 'string') return '';
+  return text.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Normalize options/metadata for duplicate comparison (deterministic string per type).
+ * Same type + same grade + same text + same optionsNorm => duplicate.
+ */
+function normalizeOptionsForDuplicate(questionType, options, questionMetadata) {
+  const qType = (questionType || 'MCQ').toString();
+  if (qType === 'TrueFalse') return '["True","False"]';
+  if (qType === 'ShortAnswer' || qType === 'Essay') return '';
+  if (qType === 'MCQ' || qType === 'MultipleSelect') {
+    const arr = Array.isArray(options) ? options : (typeof options === 'string' ? (() => { try { return JSON.parse(options); } catch (e) { return []; } })() : []);
+    return JSON.stringify([...arr].map(s => String(s).trim()).sort());
+  }
+  if (qType === 'FillInBlank' && questionMetadata) {
+    const meta = typeof questionMetadata === 'string' ? (() => { try { return JSON.parse(questionMetadata); } catch (e) { return null; } })() : questionMetadata;
+    if (meta && meta.blanks && Array.isArray(meta.blanks)) {
+      const blanks = meta.blanks.map(b => ({
+        options: [...(b.options || [])].map(s => String(s).trim()).sort(),
+        correctIndex: b.correctIndex
+      }));
+      return JSON.stringify(blanks);
+    }
+  }
+  if (qType === 'Matching' && questionMetadata) {
+    const meta = typeof questionMetadata === 'string' ? (() => { try { return JSON.parse(questionMetadata); } catch (e) { return null; } })() : questionMetadata;
+    if (meta && Array.isArray(meta.leftItems) && Array.isArray(meta.rightItems)) {
+      return JSON.stringify({
+        leftItems: [...meta.leftItems].map(s => String(s).trim()).sort(),
+        rightItems: [...meta.rightItems].map(s => String(s).trim()).sort()
+      });
+    }
+  }
+  return '';
+}
+
+/**
+ * Check if a question is a duplicate: same type, same grade, same question text, same options.
+ * Returns { duplicate: true, existingId } or { duplicate: false }.
+ */
+async function checkDuplicateQuestion(gradeId, questionType, questionText, options, questionMetadata) {
+  const textNorm = normalizeQuestionTextForDuplicate(questionText);
+  const optionsNorm = normalizeOptionsForDuplicate(questionType, options, questionMetadata);
+  const rows = await executeQuery(
+    'SELECT id, question_text, options, question_metadata FROM questions WHERE grade_id = ? AND question_type = ?',
+    [gradeId, questionType]
+  );
+  for (const row of rows) {
+    const rowTextNorm = normalizeQuestionTextForDuplicate(row.question_text);
+    if (rowTextNorm !== textNorm) continue;
+    let rowOptions = row.options;
+    if (typeof rowOptions === 'string') {
+      try { rowOptions = JSON.parse(rowOptions); } catch (e) { rowOptions = []; }
+    }
+    let rowMeta = row.question_metadata;
+    if (rowMeta && typeof rowMeta === 'string') {
+      try { rowMeta = JSON.parse(rowMeta); } catch (e) { rowMeta = null; }
+    }
+    const rowOptionsNorm = normalizeOptionsForDuplicate(questionType, rowOptions, rowMeta);
+    if (rowOptionsNorm === optionsNorm) {
+      return { duplicate: true, existingId: row.id };
+    }
+  }
+  return { duplicate: false };
 }
 
 // Get all students
@@ -1708,6 +1781,11 @@ export const createQuestion = async (req, res) => {
       // For True/False, options are always ['True', 'False']
       optionsArray = ['True', 'False'];
       
+      // Normalize correctAnswer to lowercase for validation/storage
+      if (correctAnswer != null && typeof correctAnswer === 'string') {
+        const normalized = correctAnswer.trim().toLowerCase();
+        if (normalized === 'true' || normalized === 'false') correctAnswer = normalized;
+      }
       // Validate correctAnswer
       if (!correctAnswer || (correctAnswer !== 'true' && correctAnswer !== 'false')) {
         return res.status(400).json({
@@ -1941,6 +2019,16 @@ export const createQuestion = async (req, res) => {
     let finalQuestionMetadata = null;
     if ((qType === 'FillInBlank' || qType === 'Matching' || qType === 'ShortAnswer' || qType === 'Essay') && questionMetadata) {
       finalQuestionMetadata = typeof questionMetadata === 'string' ? questionMetadata : JSON.stringify(questionMetadata);
+    }
+
+    // Duplicate check: same type, same grade, same question text, same options
+    const duplicateCheck = await checkDuplicateQuestion(gradeId, qType, questionText, optionsArray, finalQuestionMetadata);
+    if (duplicateCheck.duplicate) {
+      return res.status(409).json({
+        error: 'This question already exists.',
+        code: 'QUESTION_DUPLICATE',
+        existingId: duplicateCheck.existingId
+      });
     }
 
     // Per-question expected time (mandatory); optional maxTimeSec, timeSource
@@ -2350,6 +2438,121 @@ export const checkAlignmentBatch = async (req, res) => {
   }
 };
 
+// Get AI-refactored question (aligned to question's intended grade, DOK, difficulty, Lexile)
+export const remediateQuestionHandler = async (req, res) => {
+  try {
+    const id = parseInt(req.params.id, 10);
+    if (!id || isNaN(id)) {
+      return res.status(400).json({ error: 'Invalid question ID', code: 'INVALID_ID' });
+    }
+
+    const rows = await executeQuery(`
+      SELECT 
+        q.id, q.question_text, q.question_type, q.options, q.correct_answer,
+        q.feedback_correct, q.feedback_incorrect, q.difficulty_level, q.dok_level, q.lexile,
+        q.alignment_suggested_difficulty, q.alignment_suggested_dok, q.alignment_suggested_lexile, q.alignment_suggested_grade_id,
+        s.name as subject_name, g.display_name as grade_name,
+        g_suggested.display_name as suggested_grade_name
+      FROM questions q
+      JOIN subjects s ON q.subject_id = s.id
+      JOIN grades g ON q.grade_id = g.id
+      LEFT JOIN grades g_suggested ON q.alignment_suggested_grade_id = g_suggested.id
+      WHERE q.id = ?
+    `, [id]);
+
+    if (rows.length === 0) {
+      return res.status(404).json({ error: 'Question not found', code: 'QUESTION_NOT_FOUND' });
+    }
+
+    const row = rows[0];
+    let options = row.options;
+    if (typeof options === 'string') {
+      try {
+        options = JSON.parse(options);
+      } catch (e) {
+        options = [];
+      }
+    }
+
+    const question = {
+      questionText: row.question_text,
+      questionType: row.question_type || 'MCQ',
+      options: Array.isArray(options) ? options : [],
+      correctAnswer: row.correct_answer,
+      feedbackCorrect: row.feedback_correct,
+      feedbackIncorrect: row.feedback_incorrect,
+      gradeName: row.grade_name,
+      difficultyLevel: row.difficulty_level,
+      dokLevel: row.dok_level,
+      subjectName: row.subject_name || ''
+    };
+
+    const target = {
+      gradeName: row.grade_name,
+      difficultyLevel: row.difficulty_level,
+      dokLevel: row.dok_level,
+      lexile: row.lexile ?? null
+    };
+
+    // True/False cannot support DOK 3 or 4 (extended/strategic thinking)—reject without calling AI
+    const qType = (row.question_type || 'MCQ').toString();
+    const targetDok = target.dokLevel != null ? Number(target.dokLevel) : null;
+    if ((qType === 'TrueFalse') && (targetDok === 3 || targetDok === 4)) {
+      return res.json({
+        canRefactor: false,
+        reason: `True/False questions cannot support DOK ${targetDok} (extended/strategic thinking). Please apply the suggested grade/DOK or change the question type to Essay or Short Answer.`
+      });
+    }
+
+    const remediation = await remediateQuestion(question, target);
+    res.json(remediation);
+  } catch (error) {
+    console.error('Error in remediateQuestionHandler:', error);
+    res.status(500).json({
+      error: error.message || 'Remediation failed',
+      code: 'REMEDIATION_ERROR'
+    });
+  }
+};
+
+/**
+ * Refactor a duplicate question (not yet saved) so it becomes unique. Accepts question payload in body.
+ */
+export const refactorDuplicateQuestionHandler = async (req, res) => {
+  try {
+    const { questionText, questionType, options, correctAnswer, gradeId, gradeName, subjectId, subjectName } = req.body;
+    if (!questionText || typeof questionText !== 'string') {
+      return res.status(400).json({ error: 'questionText is required', code: 'MISSING_QUESTION_TEXT' });
+    }
+    let gradeNameVal = gradeName;
+    let subjectNameVal = subjectName;
+    if (!gradeNameVal && gradeId) {
+      const grades = await executeQuery('SELECT display_name FROM grades WHERE id = ?', [gradeId]);
+      if (grades.length > 0) gradeNameVal = grades[0].display_name;
+    }
+    if (!subjectNameVal && subjectId) {
+      const subjects = await executeQuery('SELECT name FROM subjects WHERE id = ?', [subjectId]);
+      if (subjects.length > 0) subjectNameVal = subjects[0].name;
+    }
+    const question = {
+      questionText,
+      questionType: questionType || 'MCQ',
+      options: Array.isArray(options) ? options : (options ? [].concat(options) : []),
+      correctAnswer: correctAnswer != null ? correctAnswer : undefined,
+      gradeName: gradeNameVal || 'Unknown',
+      subjectName: subjectNameVal || ''
+    };
+    const result = await refactorDuplicateQuestion(question);
+    res.json(result);
+  } catch (error) {
+    console.error('Error in refactorDuplicateQuestionHandler:', error);
+    res.status(500).json({
+      error: error.message || 'Refactor failed',
+      code: 'REFACTOR_DUPLICATE_ERROR'
+    });
+  }
+};
+
 // Get questions by subject with pagination
 export const getQuestionsBySubject = async (req, res) => {
   try {
@@ -2693,6 +2896,11 @@ export const updateQuestion = async (req, res) => {
     } else if (qType === 'TrueFalse') {
         optionsArray = ['True', 'False'];
         
+        // Normalize correctAnswer to lowercase for validation/storage
+        if (correctAnswer != null && typeof correctAnswer === 'string') {
+          const normalized = correctAnswer.trim().toLowerCase();
+          if (normalized === 'true' || normalized === 'false') correctAnswer = normalized;
+        }
         // Validate correctAnswer for True/False
         if (!correctAnswer || (correctAnswer !== 'true' && correctAnswer !== 'false')) {
           return res.status(400).json({
@@ -5021,6 +5229,19 @@ export const importQuestionsFromCSV = async (req, res) => {
           : 30;
         const feedbackCorrect = row.feedbackCorrect ? row.feedbackCorrect.trim() : null;
         const feedbackIncorrect = row.feedbackIncorrect ? row.feedbackIncorrect.trim() : null;
+
+        // Duplicate check: same type, grade, question text, and options
+        const duplicateCheck = await checkDuplicateQuestion(gradeId, qType, questionText, options, questionMetadata);
+        if (duplicateCheck.duplicate) {
+          results.errors.push({
+            row: rowNumber,
+            error: `This question already exists (duplicate of question ID ${duplicateCheck.existingId}). Please refactor the question and re-import.`,
+            data: row
+          });
+          results.summary.failed++;
+          continue;
+        }
+
         const insertResult = await executeQuery(
           'INSERT INTO questions (subject_id, grade_id, question_text, question_type, options, correct_option_index, correct_answer, question_metadata, difficulty_level, dok_level, standard, standard_focus, content_focus, feedback_correct, feedback_incorrect, created_by, expected_time_sec, lexile) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
           [subjectId, gradeId, questionText, qType, JSON.stringify(options), correctOptionIndex, finalCorrectAnswer, finalQuestionMetadata, difficultyLevel, finalDokLevel, standard, standardFocus, contentFocus, feedbackCorrect, feedbackIncorrect, userId, expectedTime, lexile]
@@ -5336,6 +5557,13 @@ export const overrideAIGrade = async (req, res) => {
       WHERE id = ?
     `, [newScore, ritScore, assessmentId]);
 
+    // Recompute Lexile estimate for English assessments (IRT)
+    try {
+      await computeAndSaveEstimatedLexile(assessmentId);
+    } catch (lexileErr) {
+      console.error('Lexile estimation failed on override (non-critical):', lexileErr);
+    }
+
     res.json({
       message: 'Grade override successful',
       data: {
@@ -5446,6 +5674,73 @@ export const getAllSubmissions = async (req, res) => {
     res.status(500).json({
       error: 'Failed to fetch submissions',
       code: 'FETCH_SUBMISSIONS_ERROR'
+    });
+  }
+};
+
+// Get Lexile progression for any assessment (admin - no student ownership check)
+export const getLexileProgressionAdmin = async (req, res) => {
+  try {
+    const assessmentId = parseInt(req.params.assessmentId, 10);
+    if (isNaN(assessmentId)) {
+      return res.status(400).json({ error: 'Invalid assessment ID', code: 'INVALID_ASSESSMENT_ID' });
+    }
+    const data = await getLexileProgression(assessmentId);
+    if (!data) {
+      return res.status(404).json({
+        error: 'Lexile progression not available for this assessment',
+        code: 'LEXILE_NOT_AVAILABLE'
+      });
+    }
+    res.json(data);
+  } catch (error) {
+    console.error('Error fetching Lexile progression (admin):', error);
+    res.status(500).json({
+      error: 'Failed to fetch Lexile progression',
+      code: 'FETCH_LEXILE_PROGRESSION_ERROR'
+    });
+  }
+};
+
+// Get student's latest assessment that has estimated Lexile (for admin Lexile report)
+export const getStudentLatestLexileAssessment = async (req, res) => {
+  try {
+    const studentId = parseInt(req.params.studentId, 10);
+    if (isNaN(studentId)) {
+      return res.status(400).json({ error: 'Invalid student ID', code: 'INVALID_STUDENT_ID' });
+    }
+    const rows = await executeQuery(
+      `SELECT a.id, a.estimated_lexile, a.estimated_lexile_low, a.estimated_lexile_high,
+              a.subject_id, a.assessment_period, a.year, s.name AS subject_name
+       FROM assessments a
+       JOIN subjects s ON a.subject_id = s.id
+       WHERE a.student_id = ? AND a.estimated_lexile IS NOT NULL AND a.rit_score IS NOT NULL
+       ORDER BY a.date_taken DESC, a.id DESC
+       LIMIT 1`,
+      [studentId]
+    );
+    if (rows.length === 0) {
+      return res.status(404).json({
+        error: 'No Lexile assessment found for this student',
+        code: 'NO_LEXILE_ASSESSMENT'
+      });
+    }
+    const a = rows[0];
+    res.json({
+      id: a.id,
+      estimatedLexile: a.estimated_lexile,
+      estimatedLexileLow: a.estimated_lexile_low,
+      estimatedLexileHigh: a.estimated_lexile_high,
+      subjectId: a.subject_id,
+      subjectName: a.subject_name,
+      assessmentPeriod: a.assessment_period,
+      year: a.year
+    });
+  } catch (error) {
+    console.error('Error fetching student latest Lexile assessment:', error);
+    res.status(500).json({
+      error: 'Failed to fetch student Lexile assessment',
+      code: 'FETCH_STUDENT_LEXILE_ASSESSMENT_ERROR'
     });
   }
 };
@@ -5926,7 +6221,8 @@ export const generateQuestions = async (req, res) => {
       imagesAllowed,
       constraints,
       lexileMin,
-      lexileMax
+      lexileMax,
+      competencyIds: selectedCompetencyIds // Optional: only use these competencies for generation and linking (max 1-3 per question)
     } = req.body;
 
     // Validate required fields
@@ -5987,12 +6283,26 @@ export const generateQuestions = async (req, res) => {
       }
     }
 
-    // Fetch active competencies for the subject/grade context
-    const competencies = await executeQuery(
-      'SELECT id, code, name, description FROM competencies WHERE is_active = 1 ORDER BY code ASC'
-    );
+    // Use selected competencies if provided; otherwise all active competencies
+    let competencies;
+    if (selectedCompetencyIds && Array.isArray(selectedCompetencyIds) && selectedCompetencyIds.length > 0) {
+      const ids = selectedCompetencyIds.filter(id => id != null && Number(id) > 0).map(id => Number(id));
+      if (ids.length > 0) {
+        const placeholders = ids.map(() => '?').join(',');
+        const rows = await executeQuery(
+          `SELECT id, code, name, description FROM competencies WHERE is_active = 1 AND id IN (${placeholders}) ORDER BY code ASC`,
+          ids
+        );
+        competencies = rows;
+      }
+    }
+    if (!competencies || competencies.length === 0) {
+      competencies = await executeQuery(
+        'SELECT id, code, name, description FROM competencies WHERE is_active = 1 ORDER BY code ASC'
+      );
+    }
 
-    // Generate questions using AI
+    // Generate questions using AI (only passed competencies are used; AI returns 1-3 per question)
     const generatedQuestions = await generateQuestionsAI({
       subjectId,
       subjectName,

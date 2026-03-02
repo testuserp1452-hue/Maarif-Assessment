@@ -1,5 +1,6 @@
 import { executeQuery } from '../config/database.js';
 import { gradeAnswerWithAI, generateQuestionDescription, generatePerformanceAnalysis, generateCompetencyRecommendations, generateCompetencyFeedback, generateStudentArchetype } from '../utils/geminiService.js';
+import { computeAndSaveEstimatedLexile, getLexileProgression } from '../utils/lexileEstimation.js';
 
 // Seeded random number generator for deterministic shuffling
 function seededRandom(seed) {
@@ -979,6 +980,13 @@ export const submitAnswer = async (req, res) => {
         [ritScore, correctAnswers, duration, assessmentId]
       );
 
+      // Lexile estimation (English only, IRT)
+      try {
+        await computeAndSaveEstimatedLexile(assessmentId);
+      } catch (lexileErr) {
+        console.error('Lexile estimation failed (non-critical):', lexileErr);
+      }
+
       // Generate AI archetype for the student
       try {
         await generateAndSaveArchetype(assessmentId, studentId, studentGradeName);
@@ -1073,6 +1081,13 @@ export const submitAnswer = async (req, res) => {
         'UPDATE assessments SET rit_score = ?, correct_answers = ?, duration_minutes = ? WHERE id = ?',
         [ritScore, correctAnswers, duration, assessmentId]
       );
+
+      // Lexile estimation (English only, IRT)
+      try {
+        await computeAndSaveEstimatedLexile(assessmentId);
+      } catch (lexileErr) {
+        console.error('Lexile estimation failed (non-critical):', lexileErr);
+      }
 
       // Generate AI archetype for the student
       console.log(`[ARCHETYPE] Starting archetype generation for assessment ${assessmentId}, student ${studentId}`);
@@ -1173,7 +1188,14 @@ export const submitAnswer = async (req, res) => {
           'UPDATE assessments SET rit_score = ?, correct_answers = ?, duration_minutes = ? WHERE id = ?',
           [ritScore, correctAnswers, duration, assessmentId]
         );
-        
+
+        // Lexile estimation (English only, IRT)
+        try {
+          await computeAndSaveEstimatedLexile(assessmentId);
+        } catch (lexileErr) {
+          console.error('Lexile estimation failed (non-critical):', lexileErr);
+        }
+
         // Generate AI archetype for the student
         console.log(`[ARCHETYPE] Starting archetype generation for assessment ${assessmentId}, student ${studentId}`);
         try {
@@ -1256,6 +1278,13 @@ export const submitAnswer = async (req, res) => {
         'UPDATE assessments SET rit_score = ?, correct_answers = ?, duration_minutes = ? WHERE id = ?',
         [ritScore, correctAnswers, duration, assessmentId]
       );
+
+      // Lexile estimation (English only, IRT)
+      try {
+        await computeAndSaveEstimatedLexile(assessmentId);
+      } catch (lexileErr) {
+        console.error('Lexile estimation failed (non-critical):', lexileErr);
+      }
 
       // Generate AI archetype for the student
       try {
@@ -1363,6 +1392,9 @@ export const getResultsBySubject = async (req, res) => {
         a.id,
         a.assessment_period,
         a.rit_score,
+        a.estimated_lexile,
+        a.estimated_lexile_low,
+        a.estimated_lexile_high,
         a.correct_answers,
         a.total_questions,
         a.date_taken,
@@ -1404,6 +1436,9 @@ export const getAssessmentResults = async (req, res) => {
         a.subject_id,
         a.assessment_period,
         a.rit_score,
+        a.estimated_lexile,
+        a.estimated_lexile_low,
+        a.estimated_lexile_high,
         a.correct_answers,
         a.total_questions,
         a.date_taken,
@@ -1798,7 +1833,10 @@ export const getAssessmentResults = async (req, res) => {
         incorrectAnswers,
         previousRIT,
         currentRIT,
-        accuracy: Math.round((correctAnswers / totalQuestions) * 100)
+        accuracy: Math.round((correctAnswers / totalQuestions) * 100),
+        estimatedLexile: assessment.estimated_lexile != null ? assessment.estimated_lexile : undefined,
+        estimatedLexileLow: assessment.estimated_lexile_low != null ? assessment.estimated_lexile_low : undefined,
+        estimatedLexileHigh: assessment.estimated_lexile_high != null ? assessment.estimated_lexile_high : undefined
       },
       responses: formattedResponses,
       difficultyProgression: difficultyProgression,
@@ -1859,6 +1897,9 @@ export const getLatestAssessmentDetails = async (req, res) => {
         a.subject_id,
         a.assessment_period,
         a.rit_score,
+        a.estimated_lexile,
+        a.estimated_lexile_low,
+        a.estimated_lexile_high,
         a.correct_answers,
         a.total_questions,
         a.date_taken,
@@ -2240,7 +2281,10 @@ export const getLatestAssessmentDetails = async (req, res) => {
         incorrectAnswers,
         previousRIT,
         currentRIT,
-        accuracy: Math.round((correctAnswers / totalQuestions) * 100)
+        accuracy: Math.round((correctAnswers / totalQuestions) * 100),
+        estimatedLexile: assessment.estimated_lexile != null ? assessment.estimated_lexile : undefined,
+        estimatedLexileLow: assessment.estimated_lexile_low != null ? assessment.estimated_lexile_low : undefined,
+        estimatedLexileHigh: assessment.estimated_lexile_high != null ? assessment.estimated_lexile_high : undefined
       },
       responses: formattedResponses,
       difficultyProgression: difficultyProgression,
@@ -2665,6 +2709,41 @@ export const getCompetencyScores = async (req, res) => {
     res.status(500).json({
       error: 'Failed to fetch competency scores',
       code: 'FETCH_COMPETENCY_SCORES_ERROR'
+    });
+  }
+};
+
+// Get Lexile progression (question-by-question) for an English assessment
+export const getLexileProgressionEndpoint = async (req, res) => {
+  try {
+    const studentId = req.user.id;
+    const assessmentId = parseInt(req.params.assessmentId);
+
+    const assessmentCheck = await executeQuery(
+      'SELECT id FROM assessments WHERE id = ? AND student_id = ?',
+      [assessmentId, studentId]
+    );
+    if (assessmentCheck.length === 0) {
+      return res.status(404).json({
+        error: 'Assessment not found',
+        code: 'ASSESSMENT_NOT_FOUND'
+      });
+    }
+
+    const data = await getLexileProgression(assessmentId);
+    if (!data) {
+      return res.status(404).json({
+        error: 'Lexile progression not available for this assessment',
+        code: 'LEXILE_NOT_AVAILABLE'
+      });
+    }
+
+    res.json(data);
+  } catch (error) {
+    console.error('Error fetching Lexile progression:', error);
+    res.status(500).json({
+      error: 'Failed to fetch Lexile progression',
+      code: 'FETCH_LEXILE_PROGRESSION_ERROR'
     });
   }
 };

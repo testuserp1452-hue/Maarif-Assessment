@@ -1,5 +1,15 @@
 import React, { useEffect, useState, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
+import {
+  LineChart as RechartsLineChart,
+  Line,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  ResponsiveContainer,
+  ReferenceLine
+} from 'recharts';
 import { DetailedAssessmentResults, CompetencyScore, CompetencyGrowthData, DashboardData, Subject } from '../types';
 import Navigation from '../components/Navigation';
 import StudentSidebar from '../components/StudentSidebar';
@@ -47,7 +57,16 @@ const ResultsPage: React.FC = () => {
   } | null>(null);
   const [analysisLoading, setAnalysisLoading] = useState(false);
   const [aiImprovementMessage, setAiImprovementMessage] = useState<{ icon: string; message: string } | null>(null);
-  const [activeTab, setActiveTab] = useState<'assessment' | 'overall' | 'competency'>('assessment');
+  const [activeTab, setActiveTab] = useState<'assessment' | 'overall' | 'competency' | 'lexile'>('assessment');
+  const [lexileProgression, setLexileProgression] = useState<{
+    progression: Array<{ questionOrder: number; lexileAfter: number; thetaAfter: number; questionLexile: number; isCorrect: number }>;
+    estimatedLexile: number | null;
+    estimatedLexileLow: number | null;
+    estimatedLexileHigh: number | null;
+    midpoint: number;
+    scale: number;
+  } | null>(null);
+  const [lexileProgressionLoading, setLexileProgressionLoading] = useState(false);
   const [growthData, setGrowthData] = useState<any>(null);
   const [growthLoading, setGrowthLoading] = useState(false);
   const [competencyScores, setCompetencyScores] = useState<CompetencyScore[]>([]);
@@ -357,6 +376,19 @@ const ResultsPage: React.FC = () => {
       });
     }
   }, [activeTab, results, competencyLoading]);
+
+  // Fetch Lexile progression when switching to Lexile tab
+  useEffect(() => {
+    if (activeTab === 'lexile' && results?.assessment?.id && results?.statistics?.estimatedLexile != null && !lexileProgression && !lexileProgressionLoading) {
+      setLexileProgressionLoading(true);
+      studentAPI.getLexileProgression(results.assessment.id)
+        .then((data) => {
+          if (data) setLexileProgression(data);
+          setLexileProgressionLoading(false);
+        })
+        .catch(() => setLexileProgressionLoading(false));
+    }
+  }, [activeTab, results?.assessment?.id, results?.statistics?.estimatedLexile, lexileProgression, lexileProgressionLoading]);
 
   const getScoreColor = (score: number) => {
     if (score >= 350) return 'text-purple-600';
@@ -855,13 +887,26 @@ const ResultsPage: React.FC = () => {
               <div className="text-sm text-gray-700 mb-1">Latest Score</div>
               <div className="text-5xl font-bold text-gray-900">{results.statistics.currentRIT}</div>
               <div className="text-sm text-gray-700 mt-1">Growth Metric Score</div>
+              {results.statistics.estimatedLexile != null && (
+                <div className="mt-3 pt-3 border-t border-gray-200">
+                  <div className="text-sm text-gray-700 mb-0.5">Estimated Lexile (reading level)</div>
+                  <div className="text-2xl font-bold text-amber-700">
+                    {results.statistics.estimatedLexile}L
+                    {(results.statistics.estimatedLexileLow != null || results.statistics.estimatedLexileHigh != null) && (
+                      <span className="text-sm font-normal text-gray-600 ml-1">
+                        (range: {results.statistics.estimatedLexileLow ?? '—'}L – {results.statistics.estimatedLexileHigh ?? '—'}L)
+                      </span>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         </div>
 
         {/* Quick Stats Bar */}
         <div className="bg-white border-x border-gray-200 p-6">
-          <div className="grid grid-cols-4 gap-6">
+          <div className={`grid gap-6 ${results.statistics.estimatedLexile != null ? 'grid-cols-5' : 'grid-cols-4'}`}>
             <div className="text-center">
               <div className="flex items-center justify-center space-x-2 mb-2">
                 <BarChart3 className="h-5 w-5 text-gray-600" />
@@ -894,6 +939,22 @@ const ResultsPage: React.FC = () => {
               <p className="text-3xl font-bold text-gray-900">{results.statistics.totalQuestions}</p>
               <p className="text-xs text-gray-500 mt-1">Assessments completed</p>
             </div>
+            {results.statistics.estimatedLexile != null && (
+              <div className="text-center">
+                <div className="flex items-center justify-center space-x-2 mb-2">
+                  <BookOpen className="h-5 w-5 text-amber-600" />
+                  <span className="text-sm text-gray-600 font-medium">Estimated Lexile</span>
+                </div>
+                <p className="text-3xl font-bold text-amber-700">
+                  {results.statistics.estimatedLexile}L
+                </p>
+                <p className="text-xs text-gray-500 mt-1">
+                  {(results.statistics.estimatedLexileLow != null && results.statistics.estimatedLexileHigh != null)
+                    ? `Range: ${results.statistics.estimatedLexileLow}L – ${results.statistics.estimatedLexileHigh}L`
+                    : 'Reading level'}
+                </p>
+              </div>
+            )}
           </div>
         </div>
 
@@ -999,6 +1060,21 @@ const ResultsPage: React.FC = () => {
                 <span>COMPETENCY ANALYSIS</span>
               </div>
             </button>
+            {results.statistics.estimatedLexile != null && (
+              <button
+                onClick={() => setActiveTab('lexile')}
+                className={`flex-1 px-6 py-3 text-sm font-medium rounded-lg transition-colors ${
+                  activeTab === 'lexile'
+                    ? 'bg-amber-100 text-amber-800'
+                    : 'text-gray-600 hover:text-gray-900 hover:bg-gray-50'
+                }`}
+              >
+                <div className="flex items-center justify-center space-x-2">
+                  <BookOpen className="h-4 w-4" />
+                  <span>LEXILE REPORT</span>
+                </div>
+              </button>
+            )}
           </div>
         </div>
 
@@ -1656,6 +1732,143 @@ const ResultsPage: React.FC = () => {
                   </p>
                   <p className="text-sm text-gray-500">
                     This feature requires questions to be mapped to specific competencies.
+                  </p>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Lexile Report Tab Content */}
+        {activeTab === 'lexile' && results?.statistics?.estimatedLexile != null && (
+          <div className="space-y-8">
+            {lexileProgressionLoading ? (
+              <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-8">
+                <div className="flex items-center justify-center h-64">
+                  <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-amber-600"></div>
+                </div>
+              </div>
+            ) : lexileProgression ? (
+              <>
+                {/* Lexile summary cards — use stored values (results.statistics) so they match header/Quick Stats */}
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                  <div className="bg-white rounded-xl border border-gray-200 p-6 shadow-sm">
+                    <div className="flex items-center space-x-3 mb-2">
+                      <div className="p-2 bg-amber-100 rounded-lg">
+                        <BookOpen className="h-6 w-6 text-amber-600" />
+                      </div>
+                      <span className="text-sm font-medium text-gray-600">Estimated Lexile</span>
+                    </div>
+                    <p className="text-2xl font-bold text-amber-800">
+                      {results.statistics.estimatedLexile != null ? `${Math.round(results.statistics.estimatedLexile)}L` : '—'}
+                    </p>
+                    <p className="text-xs text-gray-500 mt-1">Final reading level (IRT)</p>
+                  </div>
+                  <div className="bg-white rounded-xl border border-gray-200 p-6 shadow-sm">
+                    <div className="flex items-center space-x-3 mb-2">
+                      <span className="text-sm font-medium text-gray-600">Lexile range</span>
+                    </div>
+                    <p className="text-lg font-semibold text-gray-800">
+                      {results.statistics.estimatedLexileLow != null && results.statistics.estimatedLexileHigh != null
+                        ? `${Math.round(results.statistics.estimatedLexileLow)}L – ${Math.round(results.statistics.estimatedLexileHigh)}L`
+                        : '—'}
+                    </p>
+                    <p className="text-xs text-gray-500 mt-1">90% confidence interval</p>
+                  </div>
+                  <div className="bg-white rounded-xl border border-gray-200 p-6 shadow-sm">
+                    <div className="flex items-center space-x-3 mb-2">
+                      <span className="text-sm font-medium text-gray-600">Questions</span>
+                    </div>
+                    <p className="text-2xl font-bold text-gray-800">{lexileProgression.questionCount ?? lexileProgression.progression?.length ?? 0}</p>
+                    <p className="text-xs text-gray-500 mt-1">Used in Lexile estimation</p>
+                  </div>
+                </div>
+
+                {/* Question-by-question Lexile progression chart */}
+                <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-6">
+                  <div className="mb-6">
+                    <h3 className="text-lg font-semibold text-gray-900 mb-2">Lexile After Each Question</h3>
+                    <p className="text-gray-600 text-sm">
+                      Estimated Lexile level after each question based on IRT (Item Response Theory). Each point shows your running reading-level estimate.
+                    </p>
+                  </div>
+                  <div className="h-80">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <RechartsLineChart
+                        data={lexileProgression.progression.map((p, i) => ({
+                          questionOrder: p.questionOrder,
+                          questionNumber: (p.questionOrder ?? i + 1),
+                          lexileAfter: Math.round(p.lexileAfter),
+                          thetaAfter: p.thetaAfter,
+                          questionLexile: p.questionLexile,
+                          isCorrect: p.isCorrect
+                        }))}
+                        margin={{ top: 20, right: 30, left: 20, bottom: 20 }}
+                      >
+                        <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
+                        <XAxis
+                          dataKey="questionNumber"
+                          type="number"
+                          domain={[1, 'dataMax']}
+                          tick={{ fontSize: 12 }}
+                          label={{ value: 'Question number', position: 'insideBottom', offset: -10 }}
+                        />
+                        <YAxis
+                          tick={{ fontSize: 12 }}
+                          label={{ value: 'Lexile (L)', angle: -90, position: 'insideLeft', offset: 10 }}
+                        />
+                        <Tooltip
+                          content={({ active, payload, label }) => {
+                            if (!active || !payload?.length || !label) return null;
+                            const d = payload[0].payload;
+                            return (
+                              <div className="bg-white p-4 rounded-lg shadow-lg border border-gray-200">
+                                <p className="font-medium text-gray-900">Question {d.questionNumber}</p>
+                                <p className="text-gray-600">Lexile after: <span className="font-medium">{d.lexileAfter}L</span></p>
+                                <p className="text-gray-600 text-sm">Question Lexile: {d.questionLexile}L</p>
+                                <p className="text-sm mt-1">
+                                  {d.isCorrect ? (
+                                    <span className="text-emerald-600 font-medium">Correct</span>
+                                  ) : (
+                                    <span className="text-red-600 font-medium">Incorrect</span>
+                                  )}
+                                </p>
+                              </div>
+                            );
+                          }}
+                        />
+                        <Line
+                          type="monotone"
+                          dataKey="lexileAfter"
+                          stroke="#b45309"
+                          strokeWidth={2}
+                          dot={{ r: 4, fill: '#b45309' }}
+                          activeDot={{ r: 6, stroke: '#92400e', strokeWidth: 2 }}
+                        />
+                        {results.statistics.estimatedLexile != null && (
+                          <ReferenceLine
+                            y={Math.round(results.statistics.estimatedLexile)}
+                            stroke="#6b7280"
+                            strokeDasharray="5 5"
+                            strokeWidth={1}
+                            label={{ value: `Final: ${Math.round(results.statistics.estimatedLexile)}L`, position: 'insideTopRight', fill: '#6b7280', fontSize: 12 }}
+                          />
+                        )}
+                      </RechartsLineChart>
+                    </ResponsiveContainer>
+                  </div>
+                  <p className="text-xs text-gray-500 mt-4">
+                    This is the running estimated Lexile after each question (IRT); it is not the question&apos;s own Lexile.
+                  </p>
+                </div>
+              </>
+            ) : (
+              <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-8">
+                <div className="text-center">
+                  <div className="text-6xl mb-4">📖</div>
+                  <h3 className="text-lg font-semibold text-gray-900 mb-2">Lexile Progression Unavailable</h3>
+                  <p className="text-gray-600">
+                    Question-by-question Lexile data could not be loaded for this assessment.
                   </p>
                 </div>
               </div>

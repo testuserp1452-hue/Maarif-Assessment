@@ -1,5 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, LineChart, Line } from 'recharts';
+import {
+  LineChart as RechartsLineChart,
+  Line as RechartsLine,
+  ReferenceLine
+} from 'recharts';
 import { TrendingUp, TrendingDown, Target, Award, AlertTriangle, Building, GraduationCap, BookOpen, User, ChevronDown, ChevronUp, Filter, BarChart3, Table, Download } from 'lucide-react';
 import { adminAPI, subjectsAPI, studentsAPI } from '../services/api';
 import { School, Grade, Subject, GrowthOverTimeData } from '../types';
@@ -34,6 +39,22 @@ const SubjectPerformanceDashboard: React.FC<SubjectPerformanceDashboardProps> = 
   const [showFilters, setShowFilters] = useState(true);
   const [growthViewMode, setGrowthViewMode] = useState<'graphical' | 'tabular'>('graphical');
 
+  // Student Lexile report (when one student is selected)
+  const [studentLexileAssessment, setStudentLexileAssessment] = useState<{
+    id: number;
+    estimatedLexile: number;
+    estimatedLexileLow: number | null;
+    estimatedLexileHigh: number | null;
+    subjectName: string;
+    assessmentPeriod: string;
+    year: number;
+  } | null>(null);
+  const [studentLexileProgression, setStudentLexileProgression] = useState<{
+    progression: Array<{ questionOrder: number; lexileAfter: number; thetaAfter: number; questionLexile: number; isCorrect: number }>;
+    questionCount?: number;
+  } | null>(null);
+  const [studentLexileLoading, setStudentLexileLoading] = useState(false);
+
   // Load subjects on mount
   useEffect(() => {
     loadSubjects();
@@ -62,6 +83,41 @@ const SubjectPerformanceDashboard: React.FC<SubjectPerformanceDashboardProps> = 
       loadGrowthData();
     }
   }, [selectedSchools, selectedGrades, selectedStudents, selectedSubjects, subjects.length]);
+
+  // Load student Lexile report when exactly one student is selected
+  useEffect(() => {
+    if (selectedStudents.length !== 1) {
+      setStudentLexileAssessment(null);
+      setStudentLexileProgression(null);
+      return;
+    }
+    const studentId = selectedStudents[0];
+    setStudentLexileLoading(true);
+    setStudentLexileAssessment(null);
+    setStudentLexileProgression(null);
+    adminAPI.getStudentLatestLexileAssessment(studentId)
+      .then((assessment) => {
+        if (!assessment) {
+          setStudentLexileLoading(false);
+          return;
+        }
+        setStudentLexileAssessment({
+          id: assessment.id,
+          estimatedLexile: assessment.estimatedLexile,
+          estimatedLexileLow: assessment.estimatedLexileLow,
+          estimatedLexileHigh: assessment.estimatedLexileHigh,
+          subjectName: assessment.subjectName,
+          assessmentPeriod: assessment.assessmentPeriod,
+          year: assessment.year
+        });
+        return adminAPI.getLexileProgression(assessment.id);
+      })
+      .then((progression) => {
+        if (progression) setStudentLexileProgression(progression);
+        setStudentLexileLoading(false);
+      })
+      .catch(() => setStudentLexileLoading(false));
+  }, [selectedStudents]);
 
   const loadSubjects = async () => {
     try {
@@ -705,6 +761,151 @@ const SubjectPerformanceDashboard: React.FC<SubjectPerformanceDashboardProps> = 
                 </div>
               </div>
             ))}
+          </div>
+        )}
+
+        {/* Student Lexile Report - when one student is selected */}
+        {viewLevel === 'student' && selectedStudents.length === 1 && (
+          <div className="space-y-8 mt-8">
+            {studentLexileLoading ? (
+              <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-8">
+                <div className="flex items-center justify-center h-64">
+                  <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-amber-600"></div>
+                </div>
+              </div>
+            ) : studentLexileAssessment ? (
+              <>
+                <div className="group relative bg-gradient-to-br from-white via-amber-50/20 to-white rounded-xl shadow-lg border-2 border-amber-100 p-6 overflow-hidden">
+                  <div className="absolute top-0 right-0 w-64 h-64 bg-gradient-to-br from-amber-200/10 to-transparent rounded-full blur-3xl"></div>
+                  <div className="relative">
+                    <h3 className="text-2xl font-bold text-gray-900 mb-6 flex items-center gap-3">
+                      <BookOpen className="h-6 w-6 text-amber-600" />
+                      Lexile Report — {studentLexileAssessment.subjectName} ({studentLexileAssessment.assessmentPeriod} {studentLexileAssessment.year})
+                    </h3>
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                      <div className="bg-white rounded-xl border border-gray-200 p-6 shadow-sm">
+                        <div className="flex items-center space-x-3 mb-2">
+                          <div className="p-2 bg-amber-100 rounded-lg">
+                            <BookOpen className="h-6 w-6 text-amber-600" />
+                          </div>
+                          <span className="text-sm font-medium text-gray-600">Estimated Lexile</span>
+                        </div>
+                        <p className="text-2xl font-bold text-amber-800">
+                          {Math.round(studentLexileAssessment.estimatedLexile)}L
+                        </p>
+                        <p className="text-xs text-gray-500 mt-1">Final reading level (IRT)</p>
+                      </div>
+                      <div className="bg-white rounded-xl border border-gray-200 p-6 shadow-sm">
+                        <div className="flex items-center space-x-3 mb-2">
+                          <span className="text-sm font-medium text-gray-600">Lexile range</span>
+                        </div>
+                        <p className="text-lg font-semibold text-gray-800">
+                          {studentLexileAssessment.estimatedLexileLow != null && studentLexileAssessment.estimatedLexileHigh != null
+                            ? `${Math.round(studentLexileAssessment.estimatedLexileLow)}L – ${Math.round(studentLexileAssessment.estimatedLexileHigh)}L`
+                            : '—'}
+                        </p>
+                        <p className="text-xs text-gray-500 mt-1">90% confidence interval</p>
+                      </div>
+                      <div className="bg-white rounded-xl border border-gray-200 p-6 shadow-sm">
+                        <div className="flex items-center space-x-3 mb-2">
+                          <span className="text-sm font-medium text-gray-600">Questions</span>
+                        </div>
+                        <p className="text-2xl font-bold text-gray-800">
+                          {studentLexileProgression?.questionCount ?? studentLexileProgression?.progression?.length ?? 0}
+                        </p>
+                        <p className="text-xs text-gray-500 mt-1">Used in Lexile estimation</p>
+                      </div>
+                    </div>
+                    {studentLexileProgression && studentLexileProgression.progression.length > 0 && (
+                      <>
+                        <div className="mt-6 mb-4">
+                          <h4 className="text-lg font-semibold text-gray-900 mb-2">Lexile After Each Question</h4>
+                          <p className="text-gray-600 text-sm">
+                            Estimated Lexile level after each question based on IRT (Item Response Theory). Each point shows the running reading-level estimate.
+                          </p>
+                        </div>
+                        <div className="h-80">
+                          <ResponsiveContainer width="100%" height="100%">
+                            <RechartsLineChart
+                              data={studentLexileProgression.progression.map((p, i) => ({
+                                questionOrder: p.questionOrder,
+                                questionNumber: p.questionOrder ?? i + 1,
+                                lexileAfter: Math.round(p.lexileAfter),
+                                thetaAfter: p.thetaAfter,
+                                questionLexile: p.questionLexile,
+                                isCorrect: p.isCorrect
+                              }))}
+                              margin={{ top: 20, right: 30, left: 20, bottom: 20 }}
+                            >
+                              <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
+                              <XAxis
+                                dataKey="questionNumber"
+                                type="number"
+                                domain={[1, 'dataMax']}
+                                tick={{ fontSize: 12 }}
+                                label={{ value: 'Question number', position: 'insideBottom', offset: -10 }}
+                              />
+                              <YAxis
+                                tick={{ fontSize: 12 }}
+                                label={{ value: 'Lexile (L)', angle: -90, position: 'insideLeft', offset: 10 }}
+                              />
+                              <Tooltip
+                                content={({ active, payload }) => {
+                                  if (!active || !payload?.length) return null;
+                                  const d = payload[0].payload;
+                                  return (
+                                    <div className="bg-white p-4 rounded-lg shadow-lg border border-gray-200">
+                                      <p className="font-medium text-gray-900">Question {d.questionNumber}</p>
+                                      <p className="text-gray-600">Lexile after: <span className="font-medium">{d.lexileAfter}L</span></p>
+                                      <p className="text-gray-600 text-sm">Question Lexile: {d.questionLexile}L</p>
+                                      <p className="text-sm mt-1">
+                                        {d.isCorrect ? (
+                                          <span className="text-emerald-600 font-medium">Correct</span>
+                                        ) : (
+                                          <span className="text-red-600 font-medium">Incorrect</span>
+                                        )}
+                                      </p>
+                                    </div>
+                                  );
+                                }}
+                              />
+                              <RechartsLine
+                                type="monotone"
+                                dataKey="lexileAfter"
+                                stroke="#b45309"
+                                strokeWidth={2}
+                                dot={{ r: 4, fill: '#b45309' }}
+                                activeDot={{ r: 6, stroke: '#92400e', strokeWidth: 2 }}
+                              />
+                              <ReferenceLine
+                                y={Math.round(studentLexileAssessment.estimatedLexile)}
+                                stroke="#6b7280"
+                                strokeDasharray="5 5"
+                                strokeWidth={1}
+                                label={{ value: `Final: ${Math.round(studentLexileAssessment.estimatedLexile)}L`, position: 'insideTopRight', fill: '#6b7280', fontSize: 12 }}
+                              />
+                            </RechartsLineChart>
+                          </ResponsiveContainer>
+                        </div>
+                        <p className="text-xs text-gray-500 mt-4">
+                          Running estimated Lexile after each question (IRT); not the question&apos;s own Lexile.
+                        </p>
+                      </>
+                    )}
+                  </div>
+                </div>
+              </>
+            ) : (
+              <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-6">
+                <div className="text-center py-8">
+                  <BookOpen className="h-12 w-12 text-gray-400 mx-auto mb-4" />
+                  <h3 className="text-lg font-semibold text-gray-900 mb-2">No Lexile Report</h3>
+                  <p className="text-gray-600">
+                    This student has no English assessment with an estimated Lexile yet.
+                  </p>
+                </div>
+              </div>
+            )}
           </div>
         )}
       </>

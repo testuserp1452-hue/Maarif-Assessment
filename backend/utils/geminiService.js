@@ -349,6 +349,354 @@ ${questionsBlock}`;
 }
 
 /**
+ * Extract the first complete JSON object from a string (handles trailing text or truncated JSON).
+ * Uses brace matching and skips braces inside string literals.
+ * @param {string} str
+ * @returns {string}
+ */
+function extractFirstJsonObject(str) {
+  if (!str || typeof str !== 'string') return str;
+  const start = str.indexOf('{');
+  if (start === -1) return str;
+  let depth = 0;
+  let i = start;
+  const len = str.length;
+  while (i < len) {
+    const ch = str[i];
+    if (ch === '"') {
+      i++;
+      while (i < len) {
+        if (str[i] === '\\') { i += 2; continue; }
+        if (str[i] === '"') { i++; break; }
+        i++;
+      }
+      continue;
+    }
+    if (ch === "'") {
+      i++;
+      while (i < len) {
+        if (str[i] === '\\') { i += 2; continue; }
+        if (str[i] === "'") { i++; break; }
+        i++;
+      }
+      continue;
+    }
+    if (ch === '{') { depth++; i++; continue; }
+    if (ch === '}') {
+      depth--;
+      i++;
+      if (depth === 0) return str.slice(start, i);
+      continue;
+    }
+    i++;
+  }
+  return str;
+}
+
+/**
+ * Try to salvage truncated remediation JSON (e.g. response cut off inside a string value).
+ * @param {string} jsonText
+ * @returns {object|null}
+ */
+function trySalvageTruncatedRemediationJson(jsonText) {
+  const trimmed = jsonText.trim();
+  const attempts = [
+    trimmed + '"}',
+    trimmed + '}',
+    trimmed.replace(/,?\s*"remediatedFeedbackIncorrect"\s*:\s*"[^"]*$/, '') + '}',
+    trimmed.replace(/,?\s*"remediatedFeedbackCorrect"\s*:\s*"[^"]*$/, '') + '}'
+  ];
+  for (const s of attempts) {
+    try {
+      const parsed = JSON.parse(s);
+      if (parsed && typeof parsed === 'object') return parsed;
+    } catch (_) {
+      /* ignore */
+    }
+  }
+  return null;
+}
+
+/**
+ * Refactor a question so it aligns with the question's INTENDED target (grade, DOK, difficulty, Lexile).
+ * The AI must SELF-VERIFY: only return the refactored question if it actually aligns with the target.
+ * If the refactored question would still not align, return canRefactor: false and a reason so the user can apply alignment suggestions instead.
+ * @param {Object} question - { questionText, questionType, options?, correctAnswer?, feedbackCorrect?, feedbackIncorrect?, gradeName?, difficultyLevel?, dokLevel?, subjectName? }
+ * @param {Object} target - { gradeName, difficultyLevel, dokLevel, lexile? } the question's INTENDED target (from question metadata)
+ * @returns {Promise<{ canRefactor: boolean, reason?: string, remediatedQuestionText?: string, remediatedOptions?: string[], remediatedCorrectAnswer?: string, remediatedFeedbackCorrect?: string, remediatedFeedbackIncorrect?: string }>}
+ */
+export async function remediateQuestion(question, target) {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey || !apiKey.trim()) {
+    throw new Error('GEMINI_API_KEY is not configured in environment variables');
+  }
+
+  const rawText = (question.questionText || '').replace(/<[^>]*>/g, ' ').trim();
+  const questionText = rawText.length > 2000 ? rawText.substring(0, 2000) + '...' : rawText;
+  const options = Array.isArray(question.options) && question.options.length > 0 ? question.options : null;
+  const subjectName = (question.subjectName || '').trim();
+  const isEnglish = subjectName.toLowerCase().includes('english');
+  const targetGrade = target.gradeName || question.gradeName || 'Unknown';
+  const targetDifficulty = target.difficultyLevel != null ? target.difficultyLevel : question.difficultyLevel;
+  const targetDok = target.dokLevel != null ? target.dokLevel : question.dokLevel;
+  const targetLexile = target.lexile != null ? target.lexile : (isEnglish ? null : null);
+
+  let optionsBlock = '';
+  if (options && options.length > 0) {
+    optionsBlock = `\nCurrent options (preserve question type; you may replace with new options that fit the target): ${options.map((o, i) => `[${i}] ${o}`).join(' | ')}`;
+  }
+  const lexileInstruction = isEnglish && targetLexile != null
+    ? ` Target Lexile: ${targetLexile}L (K12 scale). Refactor so reading complexity matches this Lexile.`
+    : '';
+
+  const prompt = `You are an expert in educational assessment. A question was flagged as misaligned: its CONTENT does not match the question's INTENDED target (grade, DOK, difficulty). The question is SUPPOSED to be for the target below.
+
+CRITICAL - MUST REJECT (canRefactor: false) in these cases. Do not output a refactored question:
+1. QUESTION TYPE vs DOK: If the question type is True/False or MCQ and the target DOK is 3 or 4, you MUST output canRefactor: false. True/False and simple MCQ cannot support DOK 3 (strategic thinking) or DOK 4 (extended thinking)—those require Essay or Short Answer. Reason: "True/False (or MCQ) cannot support DOK ${targetDok}. Please apply the suggested grade/DOK or change question type to Essay/Short Answer."
+2. SUBJECT: The refactored content MUST stay in the same subject. This question's subject is: ${subjectName}. If to meet the target you would write content from a different subject (e.g. Maths question but ecology content), you MUST output canRefactor: false. Reason: "Refactoring would change the subject (e.g. to Science). Please apply the suggested grade/DOK or keep the question in ${subjectName}."
+
+Your task:
+1. If either rule above applies → output canRefactor: false and the reason. Do not refactor.
+2. Otherwise, REFACTOR the question so the NEW question is fully aligned with the INTENDED TARGET, staying in subject ${subjectName} and keeping the same question type.
+3. SELF-VERIFY (STRICT): Before outputting canRefactor: true, apply the SAME alignment criteria our system uses:
+   - GRADE: Is the content (vocabulary, topic, curriculum) actually taught at ${targetGrade}?
+   - DOK: Does the cognitive demand match DOK ${targetDok}? (DOK 1=recall, 2=skills/concepts, 3=strategic thinking, 4=extended thinking.) The question TYPE must support this DOK (True/False only supports DOK 1-2).
+   - DIFFICULTY: Does the difficulty (${targetDifficulty}) match the actual effort required?
+   If ANY of these would fail in an alignment check, you MUST output canRefactor: false and explain in "reason".
+4. If your refactored question DOES align (same subject, same type, correct grade/DOK/difficulty) → output canRefactor: true and the full refactored question. Keep feedback strings SHORT (1-2 sentences).
+5. If your refactored question DOES NOT align → output canRefactor: false and a short "reason".
+
+INTENDED TARGET (the refactored question must align to this):
+- Target grade: ${targetGrade}
+- Target difficulty (Growth Metric 100-350): ${targetDifficulty}
+- Target DOK (1-4): ${targetDok}${lexileInstruction}
+
+Refactoring rules:
+- For True/False: remediatedOptions must be exactly ["True", "False"]; remediatedCorrectAnswer must be exactly "true" or "false" (lowercase).
+- For MCQ: remediatedCorrectAnswer can be the 0-based index as string ("0", "1", ...).
+- Keep remediatedFeedbackCorrect and remediatedFeedbackIncorrect to 1-2 short sentences each.
+- Only output canRefactor: true if the refactored question would pass a strict alignment check for ${targetGrade}, difficulty ${targetDifficulty}, DOK ${targetDok}, and stays in subject ${subjectName} with the same question type.
+
+Question type: ${question.questionType || 'MCQ'}
+Subject: ${subjectName}
+Current question text (may be far off target): ${questionText}${optionsBlock}
+${question.correctAnswer != null ? `Current correct answer: ${String(question.correctAnswer).slice(0, 300)}` : ''}
+${question.feedbackCorrect ? `Correct feedback (adapt for new question): ${question.feedbackCorrect}` : ''}
+${question.feedbackIncorrect ? `Incorrect feedback (adapt for new question): ${question.feedbackIncorrect}` : ''}
+
+Respond with ONLY a single JSON object. No text before or after. Choose ONE of these two shapes:
+
+Shape A (refactoring succeeded and aligns):
+{"canRefactor":true,"remediatedQuestionText":"...","remediatedOptions":["True","False"] or ["..."],"remediatedCorrectAnswer":"true" or "false" or "0","remediatedFeedbackCorrect":"Short feedback.","remediatedFeedbackIncorrect":"Short feedback."}
+
+Shape B (refactoring cannot meet target):
+{"canRefactor":false,"reason":"Short explanation; ask user to apply suggested grade/DOK or change question type or subject."}
+
+You MUST self-verify: After generating a refactored question, ask: Does it align with ${targetGrade}, DOK ${targetDok}, difficulty ${targetDifficulty}, and subject ${subjectName}, and does the question type support this DOK? If no, output canRefactor: false. Only output canRefactor: true if the refactored question would pass a full alignment check.`;
+
+  const genAI = new GoogleGenerativeAI(apiKey);
+  let model;
+  let result;
+  let response;
+  let text;
+  try {
+    model = genAI.getGenerativeModel({ model: 'gemini-2.5-flash-lite' });
+    result = await model.generateContent(prompt);
+    response = await result.response;
+    text = response.text();
+  } catch (flashLiteError) {
+    if (flashLiteError.message?.includes('not found') || flashLiteError.message?.includes('404')) {
+      try {
+        model = genAI.getGenerativeModel({ model: 'gemini-1.5-pro' });
+        result = await model.generateContent(prompt);
+        response = await result.response;
+        text = response.text();
+      } catch (proError) {
+        if (proError.message?.includes('not found') || proError.message?.includes('404')) {
+          model = genAI.getGenerativeModel({ model: 'gemini-1.5-flash' });
+          result = await model.generateContent(prompt);
+          response = await result.response;
+          text = response.text();
+        } else {
+          throw proError;
+        }
+      }
+    } else {
+      throw flashLiteError;
+    }
+  }
+
+  let jsonText = (text || '').trim();
+  jsonText = jsonText.replace(/```json\n?/g, '').replace(/```\n?/g, '');
+  // Extract first complete JSON object (handles trailing text or truncation)
+  jsonText = extractFirstJsonObject(jsonText);
+
+  let parsed;
+  try {
+    parsed = JSON.parse(jsonText);
+  } catch (e) {
+    // If parse failed, try salvaging truncated JSON (e.g. cut off inside remediatedFeedbackIncorrect)
+    const salvage = trySalvageTruncatedRemediationJson(jsonText);
+    if (salvage) {
+      parsed = salvage;
+    } else {
+      console.error('Remediation parse error:', e);
+      console.error('Raw response (first 800 chars):', (text || '').substring(0, 800));
+      throw new Error('AI remediation returned invalid JSON. Please try again.');
+    }
+  }
+
+  if (parsed.canRefactor === false && typeof parsed.reason === 'string') {
+    return { canRefactor: false, reason: parsed.reason.trim() };
+  }
+
+  const questionType = (question.questionType || 'MCQ').toString();
+  let remediatedCorrectAnswer = typeof parsed.remediatedCorrectAnswer === 'string' ? parsed.remediatedCorrectAnswer : (parsed.remediatedCorrectAnswer === null ? null : question.correctAnswer);
+  let remediatedOptions = Array.isArray(parsed.remediatedOptions) ? parsed.remediatedOptions : (options ? [...options] : null);
+
+  if (questionType === 'TrueFalse') {
+    remediatedOptions = ['True', 'False'];
+    if (remediatedCorrectAnswer != null && remediatedCorrectAnswer !== '') {
+      const normalized = String(remediatedCorrectAnswer).trim().toLowerCase();
+      if (normalized === 'true' || normalized === 'false') {
+        remediatedCorrectAnswer = normalized;
+      } else if (normalized === '1' || normalized === '0') {
+        remediatedCorrectAnswer = normalized === '1' ? 'true' : 'false';
+      } else if (String(remediatedCorrectAnswer).trim() === 'True' || String(remediatedCorrectAnswer).trim() === 'False') {
+        remediatedCorrectAnswer = String(remediatedCorrectAnswer).trim().toLowerCase();
+      } else {
+        const orig = question.correctAnswer != null ? String(question.correctAnswer).trim().toLowerCase() : '';
+        remediatedCorrectAnswer = (orig === 'true' || orig === 'false') ? orig : 'true';
+      }
+    } else {
+      const orig = question.correctAnswer != null ? String(question.correctAnswer).trim().toLowerCase() : '';
+      remediatedCorrectAnswer = (orig === 'true' || orig === 'false') ? orig : 'true';
+    }
+  }
+
+  return {
+    canRefactor: true,
+    remediatedQuestionText: typeof parsed.remediatedQuestionText === 'string' ? parsed.remediatedQuestionText : questionText,
+    remediatedOptions,
+    remediatedCorrectAnswer,
+    remediatedFeedbackCorrect: typeof parsed.remediatedFeedbackCorrect === 'string' ? parsed.remediatedFeedbackCorrect : (question.feedbackCorrect ?? null),
+    remediatedFeedbackIncorrect: typeof parsed.remediatedFeedbackIncorrect === 'string' ? parsed.remediatedFeedbackIncorrect : (question.feedbackIncorrect ?? null)
+  };
+}
+
+/**
+ * Refactor a duplicate question so it is unique: reword question text (and options if needed) while keeping
+ * same type, same grade level, and same skill/meaning. Used when duplicate detection blocks creation.
+ * @param {Object} question - { questionText, questionType, options?, correctAnswer?, gradeName?, subjectName? }
+ * @returns {Promise<{ remediatedQuestionText: string, remediatedOptions?: string[], remediatedCorrectAnswer?: string }>}
+ */
+export async function refactorDuplicateQuestion(question) {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey || !apiKey.trim()) {
+    throw new Error('GEMINI_API_KEY is not configured in environment variables');
+  }
+
+  const rawText = (question.questionText || '').replace(/<[^>]*>/g, ' ').trim();
+  const questionText = rawText.length > 2000 ? rawText.substring(0, 2000) + '...' : rawText;
+  const options = Array.isArray(question.options) && question.options.length > 0 ? question.options : null;
+  const questionType = (question.questionType || 'MCQ').toString();
+  const gradeName = (question.gradeName || '').trim() || 'Unknown';
+  const subjectName = (question.subjectName || '').trim();
+
+  let optionsBlock = '';
+  if (options && options.length > 0) {
+    optionsBlock = `\nCurrent options (you may reword to make the question unique; keep same number and same correct answer): ${options.map((o, i) => `[${i}] ${o}`).join(' | ')}`;
+  }
+
+  const prompt = `You are an expert in educational assessment. A question was rejected because it already exists in the bank (exact same type, text, grade, and options). Your task is to REFACTOR it so it becomes UNIQUE while keeping the same question type, same grade level (${gradeName}), and same subject (${subjectName}), and testing the same skill or concept.
+
+CRITICAL RULES:
+1. Always reword the question text so it is clearly different from the original but still asks the same thing (same skill/concept). Change wording, sentence structure, or context slightly.
+2. For MCQ or MultipleSelect: you MUST output "remediatedOptions" as an array of strings. Each option MUST be rephrased so it is different from the original—do NOT copy the same option text. Keep the same number of options and the same correct answer index (remediatedCorrectAnswer). Example: if correct answer is index 0, the first option in remediatedOptions must still be the correct one (reworded).
+3. For TrueFalse: output remediatedOptions as exactly ["True","False"] and remediatedCorrectAnswer "true" or "false".
+4. For Fill-in-the-blank: reword the stem and optionally the blank options; preserve the same correct answers.
+5. Output ONLY a single JSON object. No markdown, no explanation. Include remediatedQuestionText (string), and for MCQ/MultipleSelect/TrueFalse always include remediatedOptions (array of strings) and remediatedCorrectAnswer.
+6. Keep the refactored question appropriate for ${gradeName} and subject ${subjectName}.
+
+Question type: ${questionType}
+Subject: ${subjectName}
+Grade: ${gradeName}
+Current question text: ${questionText}${optionsBlock}
+${question.correctAnswer != null ? `Current correct answer (index or true/false): ${String(question.correctAnswer).slice(0, 200)}` : ''}
+
+Respond with ONLY a single JSON object. No text before or after.
+Example for MCQ: {"remediatedQuestionText":"Reworded question...","remediatedOptions":["First choice rephrased","Second choice rephrased","Third choice rephrased","Fourth choice rephrased"],"remediatedCorrectAnswer":"0"}
+For True/False: {"remediatedQuestionText":"...","remediatedOptions":["True","False"],"remediatedCorrectAnswer":"true"}
+For Short Answer/Essay: {"remediatedQuestionText":"Reworded question here..."}`;
+
+  const genAI = new GoogleGenerativeAI(apiKey);
+  let model;
+  let result;
+  let response;
+  let text;
+  try {
+    model = genAI.getGenerativeModel({ model: 'gemini-2.5-flash-lite' });
+    result = await model.generateContent(prompt);
+    response = await result.response;
+    text = response.text();
+  } catch (flashLiteError) {
+    if (flashLiteError.message?.includes('not found') || flashLiteError.message?.includes('404')) {
+      try {
+        model = genAI.getGenerativeModel({ model: 'gemini-1.5-pro' });
+        result = await model.generateContent(prompt);
+        response = await result.response;
+        text = response.text();
+      } catch (proError) {
+        if (proError.message?.includes('not found') || proError.message?.includes('404')) {
+          model = genAI.getGenerativeModel({ model: 'gemini-1.5-flash' });
+          result = await model.generateContent(prompt);
+          response = await result.response;
+          text = response.text();
+        } else {
+          throw proError;
+        }
+      }
+    } else {
+      throw flashLiteError;
+    }
+  }
+
+  let jsonText = (text || '').trim();
+  jsonText = jsonText.replace(/```json\n?/g, '').replace(/```\n?/g, '');
+  jsonText = extractFirstJsonObject(jsonText);
+
+  let parsed;
+  try {
+    parsed = JSON.parse(jsonText);
+  } catch (e) {
+    console.error('Refactor duplicate parse error:', e);
+    throw new Error('AI refactor returned invalid JSON. Please try again.');
+  }
+
+  // Normalize remediatedOptions to array of strings; for MCQ/MultipleSelect prefer AI output, fallback to original only if missing
+  let remediatedOptions = null;
+  if (Array.isArray(parsed.remediatedOptions) && parsed.remediatedOptions.length > 0) {
+    remediatedOptions = parsed.remediatedOptions.map(o => (o != null && typeof o === 'string' ? o : String(o)));
+  }
+  if (!remediatedOptions && options && options.length > 0) {
+    remediatedOptions = options.map(o => (o != null && typeof o === 'string' ? o : String(o)));
+  }
+  let remediatedCorrectAnswer = parsed.remediatedCorrectAnswer != null ? String(parsed.remediatedCorrectAnswer) : (question.correctAnswer != null ? String(question.correctAnswer) : null);
+  if (questionType === 'TrueFalse' && remediatedCorrectAnswer) {
+    remediatedCorrectAnswer = remediatedCorrectAnswer.trim().toLowerCase();
+    if (remediatedCorrectAnswer !== 'true' && remediatedCorrectAnswer !== 'false') {
+      remediatedCorrectAnswer = question.correctAnswer != null ? String(question.correctAnswer).trim().toLowerCase() : 'true';
+    }
+  }
+
+  return {
+    remediatedQuestionText: typeof parsed.remediatedQuestionText === 'string' ? parsed.remediatedQuestionText : questionText,
+    remediatedOptions: remediatedOptions || undefined,
+    remediatedCorrectAnswer: remediatedCorrectAnswer || undefined
+  };
+}
+
+/**
  * Create a grading prompt for Gemini AI
  * The prompt emphasizes DOK level requirements and grade-appropriate expectations
  */
@@ -386,12 +734,14 @@ function createGradingPrompt({ questionText, dokLevel, description, studentRespo
 1. **MANDATORY VALIDATION - Answer Must Address the Question:**
    - FIRST, check if the student's response is MEANINGFUL and actually ANSWERS the question asked.
    - REJECT answers that:
-     * Are just copies or near-copies of the question text itself
+     * Are just copies or near-copies of the question text itself (e.g. the student only repeated or rephrased the question with NO substantive answer)
      * Are random text, gibberish, or unrelated to the question
      * Do not attempt to answer what was asked (e.g., repeating "What happened at the beginning?" instead of answering)
-     * Are just the question rephrased or repeated with minor changes
+     * Are ONLY the question rephrased or repeated with minor changes and no actual content answering it
+   - IMPORTANT - "Copy" means the answer adds NOTHING: no specific thing, no example, no explanation. If the student names or describes something that answers the question (e.g. "nest", "food", "water", "the character went to the store"), that is NOT a copy even if they use words from the question (e.g. "bird", "live"). Only use the "copy of question" reason when the response is literally or almost entirely the question repeated with no substantive answer.
    - For an answer to be CORRECT, it must provide NEW information that answers the question, not just echo the question.
-   - Example REJECT: Q: "What happened at the beginning?" A: "What happened at the beginning of the story?" → INCORRECT
+   - Example REJECT (true copy): Q: "What happened at the beginning?" A: "What happened at the beginning of the story?" → INCORRECT
+   - Example ACCEPT (not a copy): Q: "What is one thing a bird needs to live?" A: "The bird usually requires their nest to live as it is their home where they keep their eggs." → This ADDRESSES the question (nest); evaluate for correctness. Do NOT say it is a copy.
    - Example ACCEPT: Q: "What happened at the beginning?" A: "The story started with a little girl finding a magic key." → CORRECT
 
 2. **Grade-Appropriate Expectations:**
@@ -423,13 +773,13 @@ ${isHighSchool ? `   - This is a HIGH SCHOOL student (Grade ${gradeNum}). Full D
    - Students CANNOT edit their answers after submission.
    - Provide CONSTRUCTIVE feedback that acknowledges what they got right.
    - If marking as correct, provide ENCOURAGING feedback.
-   - If marking as INCORRECT (especially for copying the question), be clear: "Your answer appears to be a copy of the question. Please make sure to answer what is being asked, not repeat the question."
+   - Use the "copy of the question" message ONLY when the response truly adds no substantive answer (just the question repeated). If the student gave a real answer (named something, explained something) that addresses the question, use a different reason for INCORRECT (e.g. incomplete, inaccurate) or mark CORRECT—do NOT say their answer is a copy of the question.
 
 **Your Task:**
 Evaluate the student's response following this ORDER:
-1. FIRST: Check if the answer passes MANDATORY VALIDATION (not a copy of the question, not gibberish, actually attempts to answer)
+1. FIRST: Check if the answer passes MANDATORY VALIDATION. Only treat as "copy of question" if the response adds NO substantive content (no specific thing, example, or explanation)—not just because it contains words from the question.
 2. SECOND: If it passes validation, apply the 50% understanding rule with grade-appropriate expectations
-3. Mark as INCORRECT if it fails step 1, regardless of any keywords or partial matches
+3. Mark as INCORRECT if it fails step 1, regardless of any keywords or partial matches. Use the "copy of question text" reason ONLY when the student literally or almost entirely repeated the question with no answer.
 
 **Response Format:**
 You MUST respond with ONLY a valid JSON object in this exact format:
@@ -440,7 +790,7 @@ You MUST respond with ONLY a valid JSON object in this exact format:
 
 Where:
 - "correct" is either 1 (acceptable/correct - ONLY if answer passes validation AND shows 50%+ understanding) or 0 (if answer fails validation OR shows no understanding)
-- "reason" is a brief 1-2 line explanation. For INCORRECT answers due to copying the question, clearly state: "Your answer appears to be a copy of the question text. Please make sure to answer what is being asked, not repeat the question."
+- "reason" is a brief 1-2 line explanation. Use "Your answer appears to be a copy of the question text..." ONLY when the response is literally or almost entirely the question repeated with no substantive answer. For other INCORRECT answers use a different, specific reason (e.g. incomplete, inaccurate, off-topic).
 
 **Example Responses:**
 
@@ -450,10 +800,16 @@ For a CORRECT answer (Grade 1, DOK 2):
   "reason": "Great job! You identified your favorite color and gave a reason. Your answer shows good thinking for Grade 1."
 }
 
-For an INCORRECT answer (copying the question):
+For an INCORRECT answer (true copy—student only repeated the question with no answer):
 {
   "correct": 0,
   "reason": "Your answer appears to be a copy of the question text. Please make sure to answer what is being asked, not repeat the question."
+}
+
+For an INCORRECT answer (student gave an answer but it was wrong or incomplete—do NOT use "copy" here):
+{
+  "correct": 0,
+  "reason": "Your answer doesn't fully address the question. [Give a brief, specific reason based on content.]"
 }
 
 For an INCORRECT answer (off-topic/gibberish):
@@ -1106,7 +1462,13 @@ export async function generateQuestions({
     
     // Build competencies string for prompt
     const competenciesStr = competencies.length > 0
-      ? `\n**Available Competencies (select 1-3 relevant ones per question):**\n${competencies.map(c => `- ${c.code}: ${c.name}${c.description ? ` - ${c.description}` : ''}`).join('\n')}`
+      ? `\n**Competencies to align with (REQUIRED – generate questions based on these):**
+Use the competency **name** and **description** as the primary context for what each question should assess. The **code** is for identification only.
+- You MUST generate questions that are directly relevant to the knowledge/skills described in these competencies.
+- For EACH question, assign exactly 1–3 competency IDs from the list below (choose the 1–3 most relevant to that specific question). Do NOT assign more than 3 competencies to any question.
+
+**Available Competencies (use only these IDs; select 1–3 per question):**
+${competencies.map(c => `- ID ${c.id}: ${c.code} — ${c.name}${c.description ? ` — ${c.description}` : ''}`).join('\n')}`
       : '';
     
     // Build constraints section with strict enforcement
@@ -1174,7 +1536,7 @@ ${questionTypes.map(qt => `- ${qt.count}x ${qt.type}`).join('\n')}
    - dokLevel: Appropriate DOK level (1-4) based on question complexity
    - contentFocus: Content focus description aligned with DOK level
    - difficultyLevel: Growth Metric Score (100-350) Where 100 means easiest questions possible based on the context and 350 means the most difficult questions possible based appropriate for grade and DOK level
-   - competencyIds: Array of 1-3 competency IDs (from the available competencies list) that are most relevant to this question. Use the competency IDs provided in the list above.
+   - competencyIds: Array of 1–3 competency IDs from the available competencies list that are most relevant to THIS question. Maximum 3. Use only IDs from the list above.
 ${(options.lexileMin != null && options.lexileMax != null) ? `   - lexile: A single number (integer) between ${options.lexileMin} and ${options.lexileMax} (K12 Lexile measure for this question's text complexity). REQUIRED when Lexile range is specified.` : ''}
 
 **Question Type Specifications:**
@@ -1369,10 +1731,17 @@ Now generate the questions:`;
     }
     
     // Validate each question has required fields
+    const allowedCompetencyIds = new Set((competencies || []).map(c => Number(c.id)));
     const validatedQuestions = filteredQuestions.map((q, idx) => {
       if (!q.questionType || !q.questionText) {
         throw new Error(`Question ${idx + 1} is missing required fields (questionType, questionText)`);
       }
+      // Cap at 3 and filter to only allowed competency IDs
+      let competencyIds = Array.isArray(q.competencyIds) ? q.competencyIds : [];
+      competencyIds = competencyIds
+        .filter(id => id != null && allowedCompetencyIds.has(Number(id)))
+        .slice(0, 3)
+        .map(id => Number(id));
       
       // Set defaults and validate
       return {
@@ -1393,7 +1762,7 @@ Now generate the questions:`;
         expectedTimeSec: q.expectedTimeSec || 30,
         feedbackCorrect: q.feedbackCorrect || 'Correct!',
         feedbackIncorrect: q.feedbackIncorrect || 'Incorrect. Review the concept to improve your understanding.',
-        competencyIds: Array.isArray(q.competencyIds) ? q.competencyIds : [],
+        competencyIds,
         timeSource: 'AI', // Mark as AI-generated
         lexile: (q.lexile != null && !isNaN(parseInt(q.lexile, 10)) && options.lexileMin != null && options.lexileMax != null)
           ? Math.min(options.lexileMax, Math.max(options.lexileMin, parseInt(q.lexile, 10)))

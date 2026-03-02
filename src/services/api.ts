@@ -124,6 +124,39 @@ export const adminAPI = {
     return response.data;
   },
 
+  /** Get AI-refactored question aligned to the question's intended grade/DOK/difficulty/Lexile. Returns canRefactor: false with reason if refactoring cannot meet target. */
+  remediateQuestion: async (questionId: number): Promise<{
+    canRefactor?: boolean;
+    reason?: string;
+    remediatedQuestionText?: string;
+    remediatedOptions?: string[] | null;
+    remediatedCorrectAnswer?: string | null;
+    remediatedFeedbackCorrect?: string | null;
+    remediatedFeedbackIncorrect?: string | null;
+  }> => {
+    const response = await api.post(`/admin/questions/${questionId}/remediate`);
+    return response.data;
+  },
+
+  /** Refactor a duplicate question (not yet saved) so it becomes unique. Pass question payload; returns refactored text/options. */
+  refactorDuplicateQuestion: async (payload: {
+    questionText: string;
+    questionType?: string;
+    options?: string[];
+    correctAnswer?: string | null;
+    gradeId?: number;
+    gradeName?: string;
+    subjectId?: number;
+    subjectName?: string;
+  }): Promise<{
+    remediatedQuestionText: string;
+    remediatedOptions?: string[];
+    remediatedCorrectAnswer?: string;
+  }> => {
+    const response = await api.post('/admin/questions/refactor-duplicate', payload);
+    return response.data;
+  },
+
   updateQuestion: async (questionId: number, questionData: {
     subjectId: number;
     gradeId: number;
@@ -175,6 +208,8 @@ export const adminAPI = {
     /** K12 Lexile range for English: min and max (e.g. 400, 600). Required when subject is English. */
     lexileMin?: number;
     lexileMax?: number;
+    /** If provided, only these competencies are used for generation; questions are aligned to their name/description and each question linked to max 1-3 of these. */
+    competencyIds?: number[];
   }) => {
     const response = await api.post('/admin/questions/generate-ai', params);
     return response.data;
@@ -263,6 +298,37 @@ export const adminAPI = {
   }): Promise<any> => {
     const response = await api.put(`/admin/assessments/${assessmentId}/questions/${questionId}/override-grade`, data);
     return response.data;
+  },
+
+  getLexileProgression: async (assessmentId: number): Promise<{
+    progression: Array<{ questionOrder: number; lexileAfter: number; thetaAfter: number; questionLexile: number; isCorrect: number }>;
+    questionCount?: number;
+    estimatedLexile: number | null;
+    estimatedLexileLow: number | null;
+    estimatedLexileHigh: number | null;
+    midpoint: number;
+    scale: number;
+  } | null> => {
+    const response = await api.get(`/admin/assessments/${assessmentId}/lexile-progression`);
+    return response.data;
+  },
+
+  getStudentLatestLexileAssessment: async (studentId: number): Promise<{
+    id: number;
+    estimatedLexile: number;
+    estimatedLexileLow: number | null;
+    estimatedLexileHigh: number | null;
+    subjectId: number;
+    subjectName: string;
+    assessmentPeriod: string;
+    year: number;
+  } | null> => {
+    try {
+      const response = await api.get(`/admin/students/${studentId}/latest-lexile-assessment`);
+      return response.data;
+    } catch {
+      return null;
+    }
   },
 
   getStudents: async (): Promise<Array<{id: number, username: string, firstName?: string, lastName?: string}>> => {
@@ -597,6 +663,19 @@ export const studentAPI = {
 
   getCompetencyScores: async (assessmentId: number) => {
     const response = await api.get(`/student/assessments/${assessmentId}/competencies`);
+    return response.data;
+  },
+
+  getLexileProgression: async (assessmentId: number): Promise<{
+    progression: Array<{ questionOrder: number; lexileAfter: number; thetaAfter: number; questionLexile: number; isCorrect: number }>;
+    questionCount?: number;
+    estimatedLexile: number | null;
+    estimatedLexileLow: number | null;
+    estimatedLexileHigh: number | null;
+    midpoint: number;
+    scale: number;
+  } | null> => {
+    const response = await api.get(`/student/assessments/${assessmentId}/lexile-progression`);
     return response.data;
   },
 

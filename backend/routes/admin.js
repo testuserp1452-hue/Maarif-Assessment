@@ -33,8 +33,12 @@ import {
   getMonthlyTrends,
   getStudentDistributionByGrade,
   getStudentAssessmentResponses,
+  getLexileProgressionAdmin,
+  getStudentLatestLexileAssessment,
   generateQuestions,
   checkAlignmentBatch,
+  remediateQuestionHandler,
+  refactorDuplicateQuestionHandler,
   overrideAIGrade,
   getAllSubmissions,
   getSubjectWiseAssignmentReport
@@ -88,6 +92,10 @@ router.get('/student-competency-growth', getStudentCompetencyGrowth);
 
 // Student Assessment Responses (Admin can view any student's responses)
 router.get('/assessments/:assessmentId/responses', getStudentAssessmentResponses);
+router.get('/assessments/:assessmentId/lexile-progression', getLexileProgressionAdmin);
+
+// Student Lexile report (latest assessment with Lexile for dashboard)
+router.get('/students/:studentId/latest-lexile-assessment', getStudentLatestLexileAssessment);
 
 // All Submissions (Admin can view and manage all submissions)
 router.get('/submissions', getAllSubmissions);
@@ -101,6 +109,8 @@ router.post('/questions/bulk', validateBulkQuestions, createBulkQuestions);
 router.post('/questions/import-csv', importQuestionsFromCSV);
 router.post('/questions/generate-ai', generateQuestions);
 router.post('/questions/check-alignment-batch', checkAlignmentBatch);
+router.post('/questions/refactor-duplicate', refactorDuplicateQuestionHandler);
+router.post('/questions/:id/remediate', validateId, remediateQuestionHandler);
 router.get('/questions/:subjectId', validateSubjectId, getQuestionsBySubject);
 router.get('/question/:id', validateId, getQuestionById);
 router.put('/questions/:id', validateId, validateQuestion, updateQuestion);

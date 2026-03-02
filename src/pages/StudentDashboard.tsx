@@ -1040,6 +1040,19 @@ const StudentDashboard: React.FC = () => {
                       <p className="text-2xl font-bold text-purple-600">{Math.round(assessmentDetails.statistics.accuracy)}%</p>
                     </div>
                   </div>
+                  {assessmentDetails.statistics.estimatedLexile != null && (
+                    <div className="mb-6 p-4 rounded-lg bg-amber-50 border border-amber-200">
+                      <p className="text-sm text-gray-600 mb-1">Estimated Lexile (reading level)</p>
+                      <p className="text-xl font-bold text-amber-800">
+                        {assessmentDetails.statistics.estimatedLexile}L
+                        {(assessmentDetails.statistics.estimatedLexileLow != null || assessmentDetails.statistics.estimatedLexileHigh != null) && (
+                          <span className="text-base font-normal text-amber-700 ml-2">
+                            (range: {assessmentDetails.statistics.estimatedLexileLow ?? '—'}L – {assessmentDetails.statistics.estimatedLexileHigh ?? '—'}L)
+                          </span>
+                        )}
+                      </p>
+                    </div>
+                  )}
 
                   {/* Questions and Answers */}
                   <div className="bg-white rounded-xl border border-gray-200 p-6">

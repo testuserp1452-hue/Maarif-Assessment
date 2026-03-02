@@ -55,5 +55,11 @@ export const reviewsAPI = {
   checkQuestionAlignmentBatch: async (questionIds: number[]) => {
     const response = await api.post('/reviews/questions/check-alignment-batch', { questionIds });
     return response.data;
+  },
+
+  // Get AI-refactored question aligned to the question's intended grade/DOK/difficulty/Lexile.
+  remediateQuestion: async (id: number) => {
+    const response = await api.post(`/reviews/questions/${id}/remediate`);
+    return response.data;
   }
 };
