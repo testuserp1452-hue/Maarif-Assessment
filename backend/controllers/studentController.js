@@ -1509,7 +1509,7 @@ export const getAssessmentResults = async (req, res) => {
       }
     }
 
-    // Get detailed response data including AI grading results
+    // Get detailed response data including AI grading results and competency name for standards table
     const responses = await executeQuery(`
       SELECT 
         ar.question_order,
@@ -1524,9 +1524,19 @@ export const getAssessmentResults = async (req, res) => {
         ar.ai_grading_result,
         q.id as question_id,
         q.feedback_correct,
-        q.feedback_incorrect
+        q.feedback_incorrect,
+        q.dok_level,
+        q.standard,
+        c.name as competency_name,
+        c.code as competency_code
       FROM assessment_responses ar
       JOIN questions q ON ar.question_id = q.id
+      LEFT JOIN (
+        SELECT qc.question_id, qc.competency_id
+        FROM questions_competencies qc
+        INNER JOIN (SELECT question_id, MIN(id) as min_id FROM questions_competencies GROUP BY question_id) first ON qc.question_id = first.question_id AND qc.id = first.min_id
+      ) qc ON qc.question_id = q.id
+      LEFT JOIN competencies c ON c.id = COALESCE(q.primary_competency_id, qc.competency_id)
       WHERE ar.assessment_id = ?
       ORDER BY ar.question_order
     `, [assessmentId]);
@@ -1803,7 +1813,11 @@ export const getAssessmentResults = async (req, res) => {
         formattedCorrectAnswer: formattedCorrectAnswer, // Formatted for display
         aiGradingResult: aiGradingResult,
         feedbackCorrect: response.feedback_correct,
-        feedbackIncorrect: response.feedback_incorrect
+        feedbackIncorrect: response.feedback_incorrect,
+        dokLevel: response.dok_level != null ? response.dok_level : undefined,
+        standard: response.standard || undefined,
+        competencyName: response.competency_name || undefined,
+        competencyCode: response.competency_code || undefined
       };
     });
 
@@ -1959,7 +1973,7 @@ export const getLatestAssessmentDetails = async (req, res) => {
       }
     }
 
-    // Get detailed response data including AI grading results
+    // Get detailed response data including AI grading results and competency name for standards table
     const responses = await executeQuery(`
       SELECT 
         ar.question_order,
@@ -1974,9 +1988,19 @@ export const getLatestAssessmentDetails = async (req, res) => {
         ar.ai_grading_result,
         q.id as question_id,
         q.feedback_correct,
-        q.feedback_incorrect
+        q.feedback_incorrect,
+        q.dok_level,
+        q.standard,
+        c.name as competency_name,
+        c.code as competency_code
       FROM assessment_responses ar
       JOIN questions q ON ar.question_id = q.id
+      LEFT JOIN (
+        SELECT qc.question_id, qc.competency_id
+        FROM questions_competencies qc
+        INNER JOIN (SELECT question_id, MIN(id) as min_id FROM questions_competencies GROUP BY question_id) first ON qc.question_id = first.question_id AND qc.id = first.min_id
+      ) qc ON qc.question_id = q.id
+      LEFT JOIN competencies c ON c.id = COALESCE(q.primary_competency_id, qc.competency_id)
       WHERE ar.assessment_id = ?
       ORDER BY ar.question_order
     `, [assessmentId]);
@@ -2251,7 +2275,11 @@ export const getLatestAssessmentDetails = async (req, res) => {
         formattedCorrectAnswer: formattedCorrectAnswer,
         aiGradingResult: aiGradingResult,
         feedbackCorrect: response.feedback_correct,
-        feedbackIncorrect: response.feedback_incorrect
+        feedbackIncorrect: response.feedback_incorrect,
+        dokLevel: response.dok_level != null ? response.dok_level : undefined,
+        standard: response.standard || undefined,
+        competencyName: response.competency_name || undefined,
+        competencyCode: response.competency_code || undefined
       };
     });
 

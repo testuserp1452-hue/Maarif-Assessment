@@ -11,6 +11,7 @@ import {
   ReferenceLine
 } from 'recharts';
 import { DetailedAssessmentResults, CompetencyScore, CompetencyGrowthData, DashboardData, Subject } from '../types';
+import { getScoreInterpretation, getScalePosition, getFrameworkLine, SCORE_CALCULATION_LINE } from '../utils/scoreInterpretation';
 import Navigation from '../components/Navigation';
 import StudentSidebar from '../components/StudentSidebar';
 import DifficultyProgressionChart from '../components/DifficultyProgressionChart';
@@ -861,158 +862,127 @@ const ResultsPage: React.FC = () => {
         <main className={`flex-1 transition-all duration-300 ${sidebarOpen ? 'ml-64' : 'ml-20'}`}>
           <div className="w-full px-6 py-6">
         
-        {/* Professional Header Section - Similar to SubjectReportPage */}
-        <div className="bg-gradient-to-r from-yellow-100 to-amber-100 rounded-t-xl p-6 text-gray-800 mb-0">
-          <button
-            onClick={() => navigate('/dashboard')}
-            className="flex items-center space-x-2 text-gray-700 hover:text-amber-600 mb-4 transition-colors"
-          >
-            <ChevronLeft className="h-5 w-5" />
-            <span className="text-sm font-medium">Back to Dashboard</span>
-          </button>
-          
-          <div className="flex items-center justify-between">
-            <div className="flex items-center space-x-4">
-              <div className="bg-white bg-opacity-50 p-4 rounded-lg">
-                <CheckCircle2 className="h-10 w-10 text-amber-600" />
-              </div>
-              <div>
-                <h1 className="text-3xl font-bold mb-1">{results.assessment.subjectName}</h1>
-                <p className="text-gray-700 text-sm">
-                  Detailed Performance Report • {results.assessment.period} {results.assessment.year}
-                </p>
-              </div>
-            </div>
-            <div className="text-right">
-              <div className="text-sm text-gray-700 mb-1">Latest Score</div>
-              <div className="text-5xl font-bold text-gray-900">{results.statistics.currentRIT}</div>
-              <div className="text-sm text-gray-700 mt-1">Growth Metric Score</div>
-              {results.statistics.estimatedLexile != null && (
-                <div className="mt-3 pt-3 border-t border-gray-200">
-                  <div className="text-sm text-gray-700 mb-0.5">Estimated Lexile (reading level)</div>
-                  <div className="text-2xl font-bold text-amber-700">
-                    {results.statistics.estimatedLexile}L
-                    {(results.statistics.estimatedLexileLow != null || results.statistics.estimatedLexileHigh != null) && (
-                      <span className="text-sm font-normal text-gray-600 ml-1">
-                        (range: {results.statistics.estimatedLexileLow ?? '—'}L – {results.statistics.estimatedLexileHigh ?? '—'}L)
+        {/* Results Hero — score, band, framework, scale (reference: maarif-portal.html) */}
+        <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden mb-6 relative">
+          <div className="absolute top-0 right-0 w-48 h-48 rounded-full bg-blue-50 -translate-y-1/2 translate-x-1/2 pointer-events-none" aria-hidden />
+          <div className="p-6 sm:p-8 relative">
+            <button
+              onClick={() => navigate('/dashboard')}
+              className="flex items-center space-x-2 text-gray-600 hover:text-gray-900 mb-6 transition-colors"
+            >
+              <ChevronLeft className="h-5 w-5" />
+              <span className="text-sm font-medium">Back to Dashboard</span>
+            </button>
+            {(() => {
+              const score = results.statistics.currentRIT;
+              const interp = getScoreInterpretation(score);
+              const scalePct = getScalePosition(score);
+              const frameworkLine = getFrameworkLine(results.assessment.subjectName);
+              return (
+                <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-6">
+                  <div className="flex-1">
+                    <p className="text-xs font-semibold uppercase tracking-wider text-gray-500 mb-2">
+                      {results.assessment.subjectName} — {results.assessment.period} {results.assessment.year} Assessment
+                    </p>
+                    <div className="text-5xl sm:text-6xl font-serif font-bold text-gray-900 tracking-tight">{score}</div>
+                    <div className="flex flex-wrap items-center gap-2 mt-3">
+                      <span
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold"
+                        style={{ backgroundColor: `${interp.color}20`, color: interp.color }}
+                      >
+                        <span style={{ width: 6, height: 6, borderRadius: '50%', backgroundColor: interp.color }} />
+                        {interp.label}
                       </span>
-                    )}
+                      <span className="text-sm text-gray-600">{interp.description}</span>
+                    </div>
+                    <div className="flex items-center gap-1.5 mt-2 text-sm text-gray-500">
+                      <span className="w-1.5 h-1.5 rounded-full bg-blue-500 flex-shrink-0" />
+                      {frameworkLine}
+                    </div>
+                    <p className="text-xs text-gray-500 mt-1">{SCORE_CALCULATION_LINE}</p>
+                  </div>
+                  <div className="flex-shrink-0">
+                    <div className="w-56 h-2 rounded-full bg-gray-200 overflow-visible relative" style={{ background: 'linear-gradient(to right, #f06292 0%, #f06292 10%, #ffb74d 10%, #ffb74d 30%, #4fc3f7 30%, #4fc3f7 50%, #81c784 50%, #81c784 76%, #ab47bc 76%, #ab47bc 100%)' }}>
+                      <div
+                        className="absolute top-1/2 -translate-y-1/2 w-4 h-4 rounded-full border-2 border-gray-900 bg-white shadow"
+                        style={{ left: `${scalePct}%`, transform: 'translate(-50%, -50%)', color: interp.color }}
+                      />
+                    </div>
+                    <div className="flex justify-between mt-1 text-[10px] text-gray-500 font-mono">
+                      <span>100</span>
+                      <span>200</span>
+                      <span>300</span>
+                      <span>350</span>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
+          </div>
+        </div>
+
+        {/* Message banner — constructive or celebrate */}
+        {(() => {
+          const interp = getScoreInterpretation(results.statistics.currentRIT);
+          const isCelebrate = interp.isProficientOrAbove;
+          return (
+            <div
+              className={`rounded-lg px-4 py-3.5 text-sm leading-relaxed mb-6 ${
+                isCelebrate
+                  ? 'bg-green-50 border border-green-200 text-green-800'
+                  : 'bg-amber-50 border border-amber-200 text-amber-800'
+              }`}
+            >
+              {isCelebrate
+                ? `Outstanding! You've met grade-level expectations in ${results.assessment.subjectName}. Your hard work is showing — keep going!`
+                : interp.message}
+            </div>
+          );
+        })()}
+
+        {/* Stat chips — correct, total, time */}
+        <div className="grid grid-cols-3 gap-4 mb-6">
+          <div className="bg-gray-50 border border-gray-200 rounded-lg p-4">
+            <div className="text-2xl font-serif font-semibold text-gray-900">{results.statistics.correctAnswers}</div>
+            <div className="text-xs text-gray-500 mt-0.5">Correct answers</div>
+          </div>
+          <div className="bg-gray-50 border border-gray-200 rounded-lg p-4">
+            <div className="text-2xl font-serif font-semibold text-gray-900">{results.statistics.totalQuestions}</div>
+            <div className="text-xs text-gray-500 mt-0.5">Total questions</div>
+          </div>
+          <div className="bg-gray-50 border border-gray-200 rounded-lg p-4">
+            <div className="text-2xl font-serif font-semibold text-gray-900">{results.assessment.duration}m</div>
+            <div className="text-xs text-gray-500 mt-0.5">Time taken</div>
+          </div>
+        </div>
+
+        {/* Learning profile / archetype + AI recommendation (kept, compact) */}
+        {(results.assessment.archetype || aiImprovementMessage) && (
+          <div className="bg-amber-50/50 border border-amber-200 rounded-xl p-6 mb-6">
+            <div className="flex items-start gap-4">
+              {results.assessment.archetype && (
+                <div className="flex-shrink-0">
+                  <div className="w-10 h-10 rounded-lg bg-amber-500 flex items-center justify-center">
+                    <Star className="h-5 w-5 text-white" fill="white" />
                   </div>
                 </div>
               )}
-            </div>
-          </div>
-        </div>
-
-        {/* Quick Stats Bar */}
-        <div className="bg-white border-x border-gray-200 p-6">
-          <div className={`grid gap-6 ${results.statistics.estimatedLexile != null ? 'grid-cols-5' : 'grid-cols-4'}`}>
-            <div className="text-center">
-              <div className="flex items-center justify-center space-x-2 mb-2">
-                <BarChart3 className="h-5 w-5 text-gray-600" />
-                <span className="text-sm text-gray-600 font-medium">Average</span>
-              </div>
-              <p className="text-3xl font-bold text-gray-900">{results.statistics.currentRIT}</p>
-              <p className="text-xs text-gray-500 mt-1">Across all assessments</p>
-            </div>
-            <div className="text-center">
-              <div className="flex items-center justify-center space-x-2 mb-2">
-                <TrendingUp className="h-5 w-5 text-green-600" />
-                <span className="text-sm text-gray-600 font-medium">Highest</span>
-              </div>
-              <p className="text-3xl font-bold text-gray-900">{results.statistics.currentRIT}</p>
-              <p className="text-xs text-gray-500 mt-1">Best performance</p>
-            </div>
-            <div className="text-center">
-              <div className="flex items-center justify-center space-x-2 mb-2">
-                <Target className="h-5 w-5 text-orange-600" />
-                <span className="text-sm text-gray-600 font-medium">Room for growth</span>
-              </div>
-              <p className="text-3xl font-bold text-gray-900">{results.statistics.incorrectAnswers}</p>
-              <p className="text-xs text-gray-500 mt-1">Questions to improve</p>
-            </div>
-            <div className="text-center">
-              <div className="flex items-center justify-center space-x-2 mb-2">
-                <CheckCircle className="h-5 w-5 text-blue-600" />
-                <span className="text-sm text-gray-600 font-medium">Total</span>
-              </div>
-              <p className="text-3xl font-bold text-gray-900">{results.statistics.totalQuestions}</p>
-              <p className="text-xs text-gray-500 mt-1">Assessments completed</p>
-            </div>
-            {results.statistics.estimatedLexile != null && (
-              <div className="text-center">
-                <div className="flex items-center justify-center space-x-2 mb-2">
-                  <BookOpen className="h-5 w-5 text-amber-600" />
-                  <span className="text-sm text-gray-600 font-medium">Estimated Lexile</span>
-                </div>
-                <p className="text-3xl font-bold text-amber-700">
-                  {results.statistics.estimatedLexile}L
-                </p>
-                <p className="text-xs text-gray-500 mt-1">
-                  {(results.statistics.estimatedLexileLow != null && results.statistics.estimatedLexileHigh != null)
-                    ? `Range: ${results.statistics.estimatedLexileLow}L – ${results.statistics.estimatedLexileHigh}L`
-                    : 'Reading level'}
-                </p>
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Archetype Section with AI Insights */}
-        {results.assessment.archetype && (
-          <div className="bg-gradient-to-r from-slate-50 via-gray-50 to-slate-50 border-x border-gray-200 p-8">
-            <div className="bg-gradient-to-r from-amber-100 via-white to-amber-100 rounded-2xl shadow-sm border border-amber-200 p-8">
-              <div className="flex items-start space-x-6">
-                {/* Icon Section */}
-                <div className="flex-shrink-0">
-                  <div className="bg-gradient-to-br from-amber-500 to-orange-500 p-4 rounded-xl shadow-md">
-                    <Star className="h-8 w-8 text-white" fill="white" />
+              <div className="flex-1 min-w-0">
+                {results.assessment.archetype && (
+                  <>
+                    <h3 className="text-xs font-semibold uppercase tracking-wide text-gray-500 mb-1">Learning profile</h3>
+                    <p className="text-lg font-bold text-gray-900">{results.assessment.archetype}</p>
+                    {results.assessment.archetypeDescription && (
+                      <p className="text-sm text-gray-700 mt-1">{results.assessment.archetypeDescription}</p>
+                    )}
+                  </>
+                )}
+                {aiImprovementMessage && (
+                  <div className="mt-3 pt-3 border-t border-amber-200">
+                    <p className="text-xs font-semibold text-amber-700 mb-1">AI recommendation</p>
+                    <p className="text-sm text-gray-800">{aiImprovementMessage.message}</p>
                   </div>
-                </div>
-                
-                {/* Content Section */}
-                <div className="flex-1">
-                  {/* Title */}
-                  <div className="mb-3">
-                    <h3 className="text-sm font-semibold text-gray-500 uppercase tracking-wide mb-2">Learning Profile</h3>
-                    <div className="flex items-baseline space-x-2">
-                      <span className="text-2xl font-bold text-gray-900">{results.assessment.archetype}</span>
-                    </div>
-                  </div>
-                  
-                  {/* Description */}
-                  {results.assessment.archetypeDescription && (
-                    <p className="text-base text-gray-700 leading-relaxed mb-4">
-                      {results.assessment.archetypeDescription}
-                    </p>
-                  )}
-                  
-                  {/* AI-Generated Improvement Message */}
-                  {aiImprovementMessage && (
-                    <div className="mt-4 pt-4 border-t border-gray-200">
-                      <div className="flex items-start space-x-3">
-                        <div className="flex-shrink-0 mt-0.5">
-                          <div className="bg-blue-50 p-2 rounded-lg">
-                            {(() => {
-                              const IconComponent = {
-                                Star,
-                                TrendingUp,
-                                BookOpen,
-                                Target,
-                                Lightbulb
-                              }[aiImprovementMessage.icon] || Lightbulb;
-                              return <IconComponent className="h-5 w-5 text-blue-600" />;
-                            })()}
-                          </div>
-                        </div>
-                        <div className="flex-1">
-                          <p className="text-sm font-medium text-gray-500 mb-1">AI Recommendation</p>
-                          <p className="text-sm text-gray-800 leading-relaxed">{aiImprovementMessage.message}</p>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-                </div>
+                )}
               </div>
             </div>
           </div>
@@ -1081,6 +1051,101 @@ const ResultsPage: React.FC = () => {
         {/* Assessment Report Tab Content */}
         {activeTab === 'assessment' && (
           <>
+            {/* DOK breakdown — from responses with dokLevel */}
+            {(() => {
+              const withDok = results.responses.filter((r: any) => r.dokLevel != null && r.dokLevel >= 1 && r.dokLevel <= 4);
+              if (withDok.length === 0) return null;
+              const dokNames: Record<number, string> = { 1: 'Recall', 2: 'Skill/Concept', 3: 'Strategic', 4: 'Extended' };
+              const dokStats = [1, 2, 3, 4].map(level => {
+                const set = withDok.filter((r: any) => r.dokLevel === level);
+                const correct = set.filter((r: any) => r.isCorrect).length;
+                const pct = set.length > 0 ? Math.round((correct / set.length) * 100) : 0;
+                return { level, label: `DOK ${level} — ${dokNames[level]}`, total: set.length, correct, pct };
+              }).filter(d => d.total > 0);
+              if (dokStats.length === 0) return null;
+              const colors: Record<number, string> = { 1: '#81c784', 2: '#4fc3f7', 3: '#ffb74d', 4: '#f06292' };
+              return (
+                <div className="bg-white rounded-xl border border-gray-200 p-6 mb-6">
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-gray-500 mb-4">Depth of Knowledge (DOK) breakdown</h3>
+                  <div className="space-y-3">
+                    {dokStats.map(({ level, label, pct }) => (
+                      <div key={level} className="flex items-center gap-3">
+                        <div className="w-32 text-sm text-gray-600 flex-shrink-0">{label}</div>
+                        <div className="flex-1 h-2.5 bg-gray-100 rounded-full overflow-hidden">
+                          <div
+                            className="h-full rounded-full transition-all duration-500"
+                            style={{ width: `${pct}%`, backgroundColor: colors[level] }}
+                          />
+                        </div>
+                        <div className="w-9 text-right font-mono text-sm font-semibold" style={{ color: colors[level] }}>{pct}%</div>
+                      </div>
+                    ))}
+                  </div>
+                  <p className="mt-3 text-sm text-gray-600 bg-gray-50 rounded-lg px-3 py-2">
+                    Strongest at recall and skill-level questions. More practice in strategic and extended thinking will help you reach Advanced.
+                  </p>
+                </div>
+              );
+            })()}
+
+            {/* Standards-level performance — from responses with standard */}
+            {(() => {
+              const withStandard = results.responses.filter((r: any) => r.standard && String(r.standard).trim());
+              if (withStandard.length === 0) return null;
+              const byStandard: Record<string, { correct: number; total: number; name?: string; code?: string }> = {};
+              withStandard.forEach((r: any) => {
+                const std = String(r.standard).trim();
+                if (!byStandard[std]) byStandard[std] = { correct: 0, total: 0 };
+                byStandard[std].total += 1;
+                if (r.isCorrect) byStandard[std].correct += 1;
+                if (r.competencyName && !byStandard[std].name) byStandard[std].name = r.competencyName;
+                if (r.competencyCode && !byStandard[std].code) byStandard[std].code = r.competencyCode;
+              });
+              const rows = Object.entries(byStandard).map(([std, { correct, total, name, code }]) => {
+                const pct = total > 0 ? Math.round((correct / total) * 100) : 0;
+                const band = pct >= 90 ? 'Mastered' : pct >= 70 ? 'Proficient' : pct >= 50 ? 'Developing' : 'Beginning';
+                const action = pct >= 90 ? 'Enrichment' : pct >= 70 ? 'Maintain' : pct >= 50 ? 'Reinforce with practice' : 'Priority for instruction';
+                return { standard: std, attempted: total, pct, band, action, competencyName: name, competencyCode: code };
+              });
+              if (rows.length === 0) return null;
+              return (
+                <div className="bg-white rounded-xl border border-gray-200 p-6 mb-6 overflow-x-auto">
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-gray-500 mb-4">Standards-level performance</h3>
+                  <table className="w-full text-sm">
+                    <thead>
+                      <tr className="border-b border-gray-200">
+                        <th className="text-left py-2 px-3 font-semibold text-gray-600">Standard / competency</th>
+                        <th className="text-left py-2 px-3 font-semibold text-gray-600">Attempted</th>
+                        <th className="text-left py-2 px-3 font-semibold text-gray-600">Score</th>
+                        <th className="text-left py-2 px-3 font-semibold text-gray-600">Band</th>
+                        <th className="text-left py-2 px-3 font-semibold text-gray-600">Suggested action</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {rows.map((row, i) => (
+                        <tr key={i} className="border-b border-gray-100 hover:bg-gray-50">
+                          <td className="py-2.5 px-3 bg-gray-50 rounded-sm">
+                            <div className="font-medium text-gray-900">{row.competencyName || row.standard}</div>
+                            {row.competencyName && (row.competencyCode || row.standard) && (
+                              <div className="font-mono text-xs text-gray-500 mt-0.5">{row.competencyCode || row.standard}</div>
+                            )}
+                          </td>
+                          <td className="py-2.5 px-3">{row.attempted}</td>
+                          <td className="py-2.5 px-3 font-mono font-semibold">{row.pct}%</td>
+                          <td className="py-2.5 px-3">
+                            <span className="inline-flex px-2 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-800">
+                              {row.band}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-3 text-gray-600">{row.action}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              );
+            })()}
+
             {/* Performance Statistics Cards */}
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-6">
             <div className="bg-white rounded-xl border border-gray-200 p-6 hover:shadow-md transition-shadow">
@@ -1779,7 +1844,7 @@ const ResultsPage: React.FC = () => {
                     <div className="flex items-center space-x-3 mb-2">
                       <span className="text-sm font-medium text-gray-600">Questions</span>
                     </div>
-                    <p className="text-2xl font-bold text-gray-800">{lexileProgression.questionCount ?? lexileProgression.progression?.length ?? 0}</p>
+                    <p className="text-2xl font-bold text-gray-800">{lexileProgression.progression?.length ?? 0}</p>
                     <p className="text-xs text-gray-500 mt-1">Used in Lexile estimation</p>
                   </div>
                 </div>

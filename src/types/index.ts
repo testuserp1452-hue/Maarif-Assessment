@@ -234,6 +234,14 @@ export interface AssessmentResult {
   };
   feedbackCorrect?: string; // Feedback shown when answer is correct
   feedbackIncorrect?: string; // Feedback shown when answer is incorrect
+  /** DOK level (1-4) from question, for DOK breakdown report */
+  dokLevel?: number;
+  /** Standard code (e.g. CCSS.RL.5.2) from question, for standards-level report */
+  standard?: string;
+  /** Competency name from linked competency (for standards table display) */
+  competencyName?: string;
+  /** Competency code from linked competency */
+  competencyCode?: string;
 }
 
 export interface DifficultyProgression {
