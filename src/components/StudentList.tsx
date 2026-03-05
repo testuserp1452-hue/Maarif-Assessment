@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { studentsAPI, schoolsAPI, gradesAPI } from '../services/api';
 import StudentForm from './StudentForm';
-import { Search, Building, GraduationCap, X, Upload, ChevronLeft, ChevronRight, Edit, Trash2 } from 'lucide-react';
+import { Search, Building, GraduationCap, X, Upload, ChevronLeft, ChevronRight, Edit, Trash2, CheckCircle, AlertTriangle } from 'lucide-react';
 
 interface StudentListProps {
   onStudentSelected?: (student: any) => void;
@@ -33,6 +33,11 @@ const StudentList: React.FC<StudentListProps> = ({ onStudentSelected, refreshTri
   const [selectedStudents, setSelectedStudents] = useState<Set<number>>(new Set());
   const [bulkDeleting, setBulkDeleting] = useState(false);
   const [isSelectionMode, setIsSelectionMode] = useState(false);
+  const [showSuccessPopup, setShowSuccessPopup] = useState(false);
+  const [deletedCount, setDeletedCount] = useState(0);
+  const [showConfirmModal, setShowConfirmModal] = useState(false);
+  const [confirmAction, setConfirmAction] = useState<(() => void) | null>(null);
+  const [confirmMessage, setConfirmMessage] = useState('');
 
   // Ensure schools is always an array
   const safeSchools = Array.isArray(schools) ? schools : [];
@@ -162,37 +167,47 @@ const StudentList: React.FC<StudentListProps> = ({ onStudentSelected, refreshTri
   };
 
   const handleDeleteStudent = async (studentId: number) => {
-    if (!window.confirm('Are you sure you want to delete this student? This action cannot be undone.')) {
-      return;
-    }
-
-    try {
-      setDeletingStudent(studentId);
-      await studentsAPI.delete(studentId);
-      
-      // Remove from selection if it was selected
-      setSelectedStudents(prev => {
-        const newSet = new Set(prev);
-        newSet.delete(studentId);
-        return newSet;
-      });
-      
-      // If current page becomes empty after deletion, go to previous page
-      if (filteredStudents.length === 1 && currentPage > 1) {
-        setCurrentPage(currentPage - 1);
-      } else {
-        if (hasActiveFilters) {
-          await fetchAllStudents();
+    setConfirmMessage('Are you sure you want to delete this student? This action cannot be undone.');
+    setConfirmAction(() => async () => {
+      setShowConfirmModal(false);
+      try {
+        setDeletingStudent(studentId);
+        await studentsAPI.delete(studentId);
+        
+        // Remove from selection if it was selected
+        setSelectedStudents(prev => {
+          const newSet = new Set(prev);
+          newSet.delete(studentId);
+          return newSet;
+        });
+        
+        // Show success message
+        setDeletedCount(1);
+        setShowSuccessPopup(true);
+        
+        // Auto-hide after 3 seconds
+        setTimeout(() => {
+          setShowSuccessPopup(false);
+        }, 3000);
+        
+        // If current page becomes empty after deletion, go to previous page
+        if (filteredStudents.length === 1 && currentPage > 1) {
+          setCurrentPage(currentPage - 1);
         } else {
-          await fetchStudents(currentPage);
+          if (hasActiveFilters) {
+            await fetchAllStudents();
+          } else {
+            await fetchStudents(currentPage);
+          }
         }
+      } catch (err: any) {
+        const errorMessage = err.response?.data?.error || 'Failed to delete student';
+        alert(errorMessage);
+      } finally {
+        setDeletingStudent(null);
       }
-    } catch (err: any) {
-      const errorMessage = err.response?.data?.error || 'Failed to delete student';
-      alert(errorMessage);
-    } finally {
-      setDeletingStudent(null);
-    }
+    });
+    setShowConfirmModal(true);
   };
 
   const handleStudentCreated = () => {
@@ -243,45 +258,66 @@ const StudentList: React.FC<StudentListProps> = ({ onStudentSelected, refreshTri
     if (selectedStudents.size === 0) return;
 
     const count = selectedStudents.size;
-    const confirmMessage = `Are you sure you want to delete ${count} student${count > 1 ? 's' : ''}? This action cannot be undone.`;
-    
-    if (!window.confirm(confirmMessage)) {
-      return;
-    }
-
-    try {
-      setBulkDeleting(true);
-      const studentIds = Array.from(selectedStudents);
-      const deletePromises = studentIds.map(id => studentsAPI.delete(id));
-      
-      // Delete all selected students
-      const results = await Promise.allSettled(deletePromises);
-      
-      // Check for failures
-      const failures = results.filter(result => result.status === 'rejected');
-      if (failures.length > 0) {
-        const errorMessages = failures.map((failure: any) => 
-          failure.reason?.response?.data?.error || 'Unknown error'
-        ).join(', ');
-        alert(`Failed to delete ${failures.length} student(s): ${errorMessages}`);
-      } else {
-        // Success - clear selection, exit selection mode, and refresh
-        setSelectedStudents(new Set());
-        setIsSelectionMode(false);
-        // If current page becomes empty after deletion, go to previous page
-        const remainingCount = filteredStudents.length - count;
-        if (remainingCount === 0 && currentPage > 1) {
-          setCurrentPage(currentPage - 1);
+    setConfirmMessage(`Are you sure you want to delete ${count} student${count > 1 ? 's' : ''}? This action cannot be undone.`);
+    setConfirmAction(() => async () => {
+      setShowConfirmModal(false);
+      try {
+        setBulkDeleting(true);
+        const studentIds = Array.from(selectedStudents);
+        const deletePromises = studentIds.map(id => studentsAPI.delete(id));
+        
+        // Delete all selected students
+        const results = await Promise.allSettled(deletePromises);
+        
+        // Check for failures
+        const failures = results.filter(result => result.status === 'rejected');
+        const successCount = count - failures.length;
+        
+        if (failures.length > 0) {
+          const errorMessages = failures.map((failure: any) => 
+            failure.reason?.response?.data?.error || 'Unknown error'
+          ).join(', ');
+          alert(`Failed to delete ${failures.length} student(s): ${errorMessages}`);
+          
+          // Show success message for successful deletions if any
+          if (successCount > 0) {
+            setDeletedCount(successCount);
+            setShowSuccessPopup(true);
+            setTimeout(() => {
+              setShowSuccessPopup(false);
+            }, 3000);
+          }
         } else {
-          await fetchStudents(currentPage);
+          // All deletions succeeded - show success message
+          setDeletedCount(count);
+          setShowSuccessPopup(true);
+          setTimeout(() => {
+            setShowSuccessPopup(false);
+          }, 3000);
+          
+          // Success - clear selection, exit selection mode, and refresh
+          setSelectedStudents(new Set());
+          setIsSelectionMode(false);
+          // If current page becomes empty after deletion, go to previous page
+          const remainingCount = filteredStudents.length - count;
+          if (remainingCount === 0 && currentPage > 1) {
+            setCurrentPage(currentPage - 1);
+          } else {
+            if (hasActiveFilters) {
+              await fetchAllStudents();
+            } else {
+              await fetchStudents(currentPage);
+            }
+          }
         }
+      } catch (err: any) {
+        alert('An error occurred during bulk deletion. Please try again.');
+        console.error('Bulk delete error:', err);
+      } finally {
+        setBulkDeleting(false);
       }
-    } catch (err: any) {
-      alert('An error occurred during bulk deletion. Please try again.');
-      console.error('Bulk delete error:', err);
-    } finally {
-      setBulkDeleting(false);
-    }
+    });
+    setShowConfirmModal(true);
   };
 
   const handleToggleSelectionMode = () => {
@@ -720,6 +756,74 @@ const StudentList: React.FC<StudentListProps> = ({ onStudentSelected, refreshTri
           onStudentCreated={handleStudentCreated}
           onStudentUpdated={handleStudentUpdated}
         />
+      )}
+
+      {/* Confirmation Modal */}
+      {showConfirmModal && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+          <div className="bg-white rounded-xl p-6 max-w-md w-full mx-4">
+            <div className="flex items-center space-x-3 mb-4">
+              <div className="p-2 bg-red-100 rounded-full">
+                <AlertTriangle className="h-6 w-6 text-red-600" />
+              </div>
+              <div>
+                <h3 className="text-lg font-semibold text-gray-900">Confirm Deletion</h3>
+                <p className="text-sm text-gray-600 mt-1">This action cannot be undone.</p>
+              </div>
+            </div>
+            <p className="text-gray-700 mb-6 ml-14">
+              {confirmMessage}
+            </p>
+            <div className="flex justify-end space-x-3">
+              <button
+                onClick={() => {
+                  setShowConfirmModal(false);
+                  setConfirmAction(null);
+                  setConfirmMessage('');
+                }}
+                className="px-4 py-2 text-gray-700 bg-gray-100 rounded-lg hover:bg-gray-200 transition-colors"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={() => {
+                  if (confirmAction) {
+                    confirmAction();
+                  }
+                }}
+                className="px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 transition-colors flex items-center space-x-2"
+              >
+                <Trash2 className="h-4 w-4" />
+                <span>Delete</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Success Popup */}
+      {showSuccessPopup && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+          <div className="bg-white rounded-lg p-6 max-w-sm mx-4 transform transition-all">
+            <div className="flex items-center justify-center w-12 h-12 bg-green-100 rounded-full mx-auto mb-4">
+              <CheckCircle className="h-6 w-6 text-green-600" />
+            </div>
+            <h3 className="text-lg font-semibold text-gray-900 text-center mb-2">
+              Student{deletedCount > 1 ? 's' : ''} Deleted Successfully!
+            </h3>
+            <p className="text-sm text-gray-600 text-center">
+              {deletedCount} student{deletedCount > 1 ? 's have' : ' has'} been deleted from the system.
+            </p>
+            <div className="mt-4 flex justify-center">
+              <button
+                onClick={() => setShowSuccessPopup(false)}
+                className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors"
+              >
+                OK
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

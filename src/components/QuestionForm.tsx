@@ -11,7 +11,7 @@ interface QuestionFormProps {
   selectedSubject: Subject;
   editingQuestion?: Question | null;
   onQuestionCreated: () => void;
-  onQuestionUpdated: () => void;
+  onQuestionUpdated: (updated?: Question) => void;
   onCancel: () => void;
 }
 
@@ -696,8 +696,9 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
       }
 
       if (editingQuestion) {
-        await adminAPI.updateQuestion(editingQuestion.id, questionData);
-        onQuestionUpdated();
+        const response = await adminAPI.updateQuestion(editingQuestion.id, questionData);
+        const updatedQuestion = (response as any)?.question as Question | undefined;
+        onQuestionUpdated(updatedQuestion);
       } else {
         const createResponse = await adminAPI.createQuestion(questionData);
         const createdId = (createResponse as { question?: { id: number } })?.question?.id;

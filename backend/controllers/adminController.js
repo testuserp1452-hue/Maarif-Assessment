@@ -2686,8 +2686,50 @@ export const getQuestionsBySubject = async (req, res) => {
       });
     }
 
+    // Group questions by ID to handle duplicates from LEFT JOIN with competencies
+    // The LEFT JOIN creates multiple rows per question (one per competency)
+    const questionsMap = new Map();
+    questions.forEach(q => {
+      if (!questionsMap.has(q.id)) {
+        questionsMap.set(q.id, q);
+      }
+    });
+
+    // Get unique question IDs
+    const questionIds = Array.from(questionsMap.keys());
+    
+    // Fetch all competencies for these questions in one query
+    let competenciesByQuestion = new Map();
+    if (questionIds.length > 0) {
+      const placeholders = questionIds.map(() => '?').join(',');
+      const competenciesQuery = `
+        SELECT 
+          qc.question_id,
+          c.id,
+          c.code,
+          c.name
+        FROM questions_competencies qc
+        JOIN competencies c ON qc.competency_id = c.id
+        WHERE qc.question_id IN (${placeholders})
+        ORDER BY qc.question_id, qc.weight DESC
+      `;
+      const allCompetencies = await executeQuery(competenciesQuery, questionIds);
+      
+      // Group competencies by question_id
+      allCompetencies.forEach(comp => {
+        if (!competenciesByQuestion.has(comp.question_id)) {
+          competenciesByQuestion.set(comp.question_id, []);
+        }
+        competenciesByQuestion.get(comp.question_id).push({
+          id: comp.id,
+          code: comp.code,
+          name: comp.name
+        });
+      });
+    }
+
     // Parse options JSON and transform field names
-    const formattedQuestions = questions.map(q => {
+    const formattedQuestions = Array.from(questionsMap.values()).map(q => {
       let parsedOptions = q.options;
       if (typeof q.options === 'string') {
         try {
@@ -2753,6 +2795,7 @@ export const getQuestionsBySubject = async (req, res) => {
         gradeName: q.grade_name,
         expectedTimeSec: q.expected_time_sec ?? 30,
         comp_code: q.code || null,
+        competencies: competenciesByQuestion.get(q.id) || [],
         maxTimeSec: q.max_time_sec ?? undefined,
         timeSource: q.time_source ?? undefined,
         lexile: q.lexile != null ? q.lexile : undefined
