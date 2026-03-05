@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { useLocation } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Subject, Question, AdminStats, School, Grade, Competency } from '../types';
 import { subjectsAPI, adminAPI, schoolsAPI, gradesAPI, studentsAPI } from '../services/api';
 import QuestionForm from '../components/QuestionForm';
@@ -32,10 +32,12 @@ import DistributionCharts from '../components/DistributionCharts';
 import GradeWisePerformance from '../components/GradeWisePerformance';
 import MonthlyTrends from '../components/MonthlyTrends';
 import GradeDistribution from '../components/GradeDistribution';
-import { Plus, BookOpen, Users, FileQuestion, BarChart3, TrendingUp, User, Settings, Building, GraduationCap, Clock, Target, Brain, Upload, Database, Activity, Zap, Key, FileText, ChevronDown, ChevronRight, AlertTriangle, ArrowDownRight } from 'lucide-react';
+import { Plus, BookOpen, Users, FileQuestion, BarChart3, TrendingUp, User, Settings, Building, GraduationCap, Clock, Target, Brain, Upload, Database, Activity, Zap, Key, FileText, ChevronDown, ChevronRight, AlertTriangle, ArrowDownRight, CheckCircle } from 'lucide-react';
 
 const AdminDashboard: React.FC = () => {
   const location = useLocation();
+  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [subjects, setSubjects] = useState<Subject[]>([]);
   const [selectedSubject, setSelectedSubject] = useState<Subject | null>(null);
   const [questions, setQuestions] = useState<Question[]>([]);
@@ -52,10 +54,32 @@ const AdminDashboard: React.FC = () => {
   const [selectedGradeFilter, setSelectedGradeFilter] = useState<number | null>(null);
   
   // Growth chart states
-  // Default to 'configs' (Assessments) as first tab, or use state from navigation
+  // Get activeTab from URL params, location state, or default to 'dashboard'
+  const getInitialTab = (): 'dashboard' | 'config' | 'reports' | 'students' | 'questions' | 'growth' | 'subjects' | 'schools' | 'grades' | 'configs' | 'competencies' | 'performance' | 'competency-analytics' | 'sso' => {
+    const tabFromUrl = searchParams.get('tab');
+    const tabFromState = (location.state as any)?.activeTab;
+    const validTabs = ['dashboard', 'config', 'reports', 'students', 'questions', 'growth', 'subjects', 'schools', 'grades', 'configs', 'competencies', 'performance', 'competency-analytics', 'sso'];
+    if (tabFromUrl && validTabs.includes(tabFromUrl)) {
+      return tabFromUrl as any;
+    }
+    if (tabFromState && validTabs.includes(tabFromState)) {
+      return tabFromState as any;
+    }
+    return 'dashboard';
+  };
+  
   const [activeTab, setActiveTab] = useState<'dashboard' | 'config' | 'reports' | 'students' | 'questions' | 'growth' | 'subjects' | 'schools' | 'grades' | 'configs' | 'competencies' | 'performance' | 'competency-analytics' | 'sso'>(
-    (location.state as any)?.activeTab || 'dashboard'
+    getInitialTab()
   );
+  
+  // Update URL when activeTab changes (but not on initial mount to avoid conflicts)
+  useEffect(() => {
+    const currentTab = searchParams.get('tab');
+    if (currentTab !== activeTab) {
+      setSearchParams({ tab: activeTab }, { replace: true });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab]);
   const [, setStudents] = useState<Array<{id: number, username: string, firstName?: string, lastName?: string}>>([]);
   const [selectedStudent, setSelectedStudent] = useState<number | null>(null);
   const [growthData, setGrowthData] = useState<any>(null);
@@ -64,6 +88,10 @@ const AdminDashboard: React.FC = () => {
   const [competencyScores, setCompetencyScores] = useState<any[]>([]);
   const [competencyGrowthData, setCompetencyGrowthData] = useState<any[]>([]);
   const [competencyLoading, setCompetencyLoading] = useState(false);
+
+  // Question update success popup state
+  const [questionUpdateChanges, setQuestionUpdateChanges] = useState<Array<{ label: string; before: string; after: string }>>([]);
+  const [showQuestionUpdatePopup, setShowQuestionUpdatePopup] = useState(false);
 
   // Cascading filter states for growth analysis
   const [schools, setSchools] = useState<School[]>([]);
@@ -120,12 +148,26 @@ const AdminDashboard: React.FC = () => {
     loadInitialData();
   }, []);
 
-  // Update active tab when location state changes
+  // Update active tab when location state changes (for programmatic navigation)
   useEffect(() => {
     if ((location.state as any)?.activeTab) {
-      setActiveTab((location.state as any).activeTab);
+      const newTab = (location.state as any).activeTab;
+      const validTabs = ['dashboard', 'config', 'reports', 'students', 'questions', 'growth', 'subjects', 'schools', 'grades', 'configs', 'competencies', 'performance', 'competency-analytics', 'sso'];
+      if (validTabs.includes(newTab)) {
+        setActiveTab(newTab);
+      }
     }
   }, [location.state]);
+  
+  // Ensure URL is set on initial mount if not present
+  useEffect(() => {
+    const tabFromUrl = searchParams.get('tab');
+    if (!tabFromUrl) {
+      // If no tab in URL, set it to current activeTab
+      setSearchParams({ tab: activeTab }, { replace: true });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     if (selectedSubject) {
@@ -288,14 +330,83 @@ const AdminDashboard: React.FC = () => {
     loadInitialData();
   };
 
-  const handleQuestionUpdated = async () => {
-    setEditingQuestion(null);
-    setShowQuestionForm(false);
-    if (selectedSubject) {
-      // Load questions for the current page to maintain pagination state
+  // Helper function to strip HTML tags and decode entities
+  const stripHtmlTags = (html: string | null | undefined): string => {
+    if (!html || typeof html !== 'string') return '—';
+    // Create a temporary div element to parse HTML
+    const tmp = document.createElement('div');
+    tmp.innerHTML = html;
+    // Get text content and clean up whitespace
+    return tmp.textContent || tmp.innerText || html.replace(/<[^>]*>/g, '').trim() || '—';
+  };
+
+  // Helper function to format value for display (strip HTML for text fields)
+  const formatValueForDisplay = (value: any, key: string): string => {
+    if (value === undefined || value === null || value === '') return '—';
+    
+    // Fields that may contain HTML
+    const htmlFields = ['questionText', 'feedbackCorrect', 'feedbackIncorrect', 'contentFocus'];
+    
+    if (htmlFields.includes(key) && typeof value === 'string') {
+      return stripHtmlTags(value);
+    }
+    
+    return String(value);
+  };
+
+  const handleQuestionUpdated = async (updatedQuestion?: Question) => {
+    if (updatedQuestion && editingQuestion) {
+      const before = editingQuestion;
+      const after = updatedQuestion;
+
+      // Fields to compare for change summary (only simple scalar fields)
+      const fields: Array<{ key: keyof Question; label: string }> = [
+        { key: 'questionText', label: 'Question Text' },
+        { key: 'questionType', label: 'Question Type' },
+        { key: 'gradeId', label: 'Grade' },
+        { key: 'difficultyLevel', label: 'Growth Metric Score' },
+        { key: 'dokLevel', label: 'DOK Level' },
+        { key: 'standard', label: 'Standard' },
+        { key: 'standardFocus', label: 'Standard Focus' },
+        { key: 'contentFocus', label: 'Content Focus' },
+        { key: 'feedbackCorrect', label: 'Feedback (Correct)' },
+        { key: 'feedbackIncorrect', label: 'Feedback (Incorrect)' },
+        { key: 'status', label: 'Status' },
+        { key: 'lexile', label: 'Lexile' },
+        { key: 'expectedTimeSec', label: 'Expected Time (sec)' },
+      ];
+
+      const changes: Array<{ label: string; before: string; after: string }> = [];
+
+      fields.forEach(({ key, label }) => {
+        const beforeVal = (before as any)[key];
+        const afterVal = (after as any)[key];
+        if (beforeVal !== afterVal) {
+          changes.push({
+            label,
+            before: formatValueForDisplay(beforeVal, key as string),
+            after: formatValueForDisplay(afterVal, key as string),
+          });
+        }
+      });
+
+      if (changes.length > 0) {
+        setQuestionUpdateChanges(changes);
+        setShowQuestionUpdatePopup(true);
+      }
+
+      // Optimistically update the question in the current list so UI reflects changes immediately
+      setQuestions(prev =>
+        prev.map(q => (q.id === after.id ? after : q))
+      );
+    } else if (selectedSubject) {
+      // Fallback: reload from server if we didn't get the updated payload
       await loadQuestionsWithGrade(selectedSubject.id, currentPage, selectedGradeFilter);
     }
-    // Also refresh initial data to update stats
+
+    setEditingQuestion(null);
+    setShowQuestionForm(false);
+    // Refresh stats in the background
     loadInitialData();
   };
 
@@ -1160,6 +1271,58 @@ const AdminDashboard: React.FC = () => {
             loadInitialData(); // Refresh stats
           }}
         />
+
+        {/* Question Update Success Popup */}
+        {showQuestionUpdatePopup && (
+          <div className="fixed inset-0 bg-black bg-opacity-40 flex items-center justify-center z-50">
+            <div className="bg-white rounded-xl shadow-xl p-6 max-w-lg w-full mx-4">
+              <div className="flex items-center mb-4">
+                <div className="p-2 bg-green-100 rounded-full mr-3">
+                  <CheckCircle className="h-5 w-5 text-green-600" />
+                </div>
+                <div>
+                  <h3 className="text-lg font-semibold text-gray-900">
+                    Question Updated Successfully
+                  </h3>
+                  <p className="text-sm text-gray-600">
+                    The following fields were changed:
+                  </p>
+                </div>
+              </div>
+              <div className="max-h-64 overflow-y-auto mb-4">
+                <ul className="space-y-3 text-sm text-gray-800">
+                  {questionUpdateChanges.map((change, idx) => (
+                    <li key={idx} className="border-b border-gray-100 pb-2 last:border-b-0">
+                      <div className="font-semibold text-gray-900 mb-1">{change.label}:</div>
+                      <div className="flex flex-col gap-1 pl-2">
+                        <div className="flex items-start gap-2">
+                          <span className="text-xs text-gray-400">Old:</span>
+                          <span className="text-gray-500 line-through text-xs flex-1 break-words">
+                            {change.before.length > 100 ? `${change.before.substring(0, 100)}...` : change.before}
+                          </span>
+                        </div>
+                        <div className="flex items-start gap-2">
+                          <span className="text-xs text-gray-400">New:</span>
+                          <span className="text-green-700 font-medium text-xs flex-1 break-words">
+                            {change.after.length > 100 ? `${change.after.substring(0, 100)}...` : change.after}
+                          </span>
+                        </div>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+              <div className="flex justify-end">
+                <button
+                  onClick={() => setShowQuestionUpdatePopup(false)}
+                  className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 text-sm"
+                >
+                  OK
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
           </div>
         </main>
       </div>

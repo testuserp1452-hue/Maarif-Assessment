@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { Question, Grade } from '../types';
+import { Question, Grade, Competency } from '../types';
 import { adminAPI, gradesAPI } from '../services/api';
-import { Edit, Trash2, AlertTriangle, Filter, ChevronLeft, ChevronRight, List, CheckCircle2, Type, FileText, ArrowLeftRight, Droplets, Search, X, CheckCircle, XCircle, Clock, Tag, BookOpen, RefreshCw, Loader2 } from 'lucide-react';
+import { Edit, Trash2, AlertTriangle, Filter, ChevronLeft, ChevronRight, List, CheckCircle2, Type, FileText, ArrowLeftRight, Droplets, Search, X, CheckCircle, XCircle, Clock, Tag, BookOpen, RefreshCw, Loader2, Target } from 'lucide-react';
+import CompetencySelectorModal from './CompetencySelectorModal';
 
 interface QuestionListProps {
   questions: Question[];
@@ -38,18 +39,32 @@ const QuestionList: React.FC<QuestionListProps> = ({
   const [allQuestions, setAllQuestions] = useState<Question[]>([]); // Store all questions when filters are active
   const [loadingAllQuestions, setLoadingAllQuestions] = useState(false);
   const [clientSidePage, setClientSidePage] = useState(1);
-  const [refreshing, setRefreshing] = useState(false);
   const questionsPerPage = 20;
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   
-  // Filter states - using arrays for multi-select
+  // Temporary filter states (for UI inputs) - these don't trigger filtering until Apply is clicked
+  const [tempSearchTerm, setTempSearchTerm] = useState('');
+  const [tempFilterQuestionType, setTempFilterQuestionType] = useState<string[]>([]);
+  const [tempFilterDokLevel, setTempFilterDokLevel] = useState<number | 'all'>('all');
+  const [tempFilterDifficulty, setTempFilterDifficulty] = useState<string | 'all'>('all');
+  const [tempFilterStatus, setTempFilterStatus] = useState<string>('all');
+  const [tempFilterCompetencies, setTempFilterCompetencies] = useState<Competency[]>([]);
+  const [tempFilterStandardFocus, setTempFilterStandardFocus] = useState<string>('');
+  const [tempFilterExpectedTimeMin, setTempFilterExpectedTimeMin] = useState<string>('');
+  const [tempFilterExpectedTimeMax, setTempFilterExpectedTimeMax] = useState<string>('');
+  const [tempFilterTimeSource, setTempFilterTimeSource] = useState<string | 'all'>('all');
+  const [tempFilterLexileMin, setTempFilterLexileMin] = useState<string>('');
+  const [tempFilterLexileMax, setTempFilterLexileMax] = useState<string>('');
+  const [showCompetencySelector, setShowCompetencySelector] = useState(false);
+
+  // Applied filter states (for actual filtering) - these trigger the filtering
   const [searchTerm, setSearchTerm] = useState('');
   const [filterQuestionType, setFilterQuestionType] = useState<string[]>([]);
   const [filterDokLevel, setFilterDokLevel] = useState<number | 'all'>('all');
   const [filterDifficulty, setFilterDifficulty] = useState<string | 'all'>('all'); // 'all' or difficulty range like '100-150'
   const [filterStatus, setFilterStatus] = useState<string>('all'); // '' = default (exclude Rejected), 'all' = show all, 'Draft'/'Operational' = filter by status
-  const [filterStandard, setFilterStandard] = useState<string>(''); // Standard code filter
+  const [filterCompetencies, setFilterCompetencies] = useState<Competency[]>([]); // Competency filter - array of selected competencies
   const [filterStandardFocus, setFilterStandardFocus] = useState<string>(''); // Standard focus filter
   const [filterExpectedTimeMin, setFilterExpectedTimeMin] = useState<string>(''); // Min expected time (seconds)
   const [filterExpectedTimeMax, setFilterExpectedTimeMax] = useState<string>(''); // Max expected time (seconds)
@@ -96,7 +111,40 @@ const QuestionList: React.FC<QuestionListProps> = ({
     return map;
   }, [questions, allQuestions]);
   // Check if filters are active
-  const hasActiveFilters = searchTerm || filterQuestionType.length > 0 || filterDokLevel !== 'all' || filterDifficulty !== 'all' || filterStatus !== '' || filterStandard !== '' || filterStandardFocus !== '' || filterExpectedTimeMin !== '' || filterExpectedTimeMax !== '' || filterTimeSource !== 'all' || filterLexileMin !== '' || filterLexileMax !== '';
+  // Check if filters are active (using applied filters)
+  const hasActiveFilters = searchTerm || filterQuestionType.length > 0 || filterDokLevel !== 'all' || filterDifficulty !== 'all' || filterStatus !== 'all' || filterCompetencies.length > 0 || filterStandardFocus !== '' || filterExpectedTimeMin !== '' || filterExpectedTimeMax !== '' || filterTimeSource !== 'all' || filterLexileMin !== '' || filterLexileMax !== '';
+
+  // Check if temporary filters differ from applied filters (to show Apply button)
+  const hasFilterChanges = 
+    tempSearchTerm !== searchTerm ||
+    JSON.stringify(tempFilterQuestionType.sort()) !== JSON.stringify(filterQuestionType.sort()) ||
+    tempFilterDokLevel !== filterDokLevel ||
+    tempFilterDifficulty !== filterDifficulty ||
+    tempFilterStatus !== filterStatus ||
+    JSON.stringify(tempFilterCompetencies.map(c => c.id).sort()) !== JSON.stringify(filterCompetencies.map(c => c.id).sort()) ||
+    tempFilterStandardFocus !== filterStandardFocus ||
+    tempFilterExpectedTimeMin !== filterExpectedTimeMin ||
+    tempFilterExpectedTimeMax !== filterExpectedTimeMax ||
+    tempFilterTimeSource !== filterTimeSource ||
+    tempFilterLexileMin !== filterLexileMin ||
+    tempFilterLexileMax !== filterLexileMax;
+
+  // Apply filters function - copies temporary states to applied states
+  const handleApplyFilters = () => {
+    setSearchTerm(tempSearchTerm);
+    setFilterQuestionType(tempFilterQuestionType);
+    setFilterDokLevel(tempFilterDokLevel);
+    setFilterDifficulty(tempFilterDifficulty);
+    setFilterStatus(tempFilterStatus);
+    setFilterCompetencies(tempFilterCompetencies);
+    setFilterStandardFocus(tempFilterStandardFocus);
+    setFilterExpectedTimeMin(tempFilterExpectedTimeMin);
+    setFilterExpectedTimeMax(tempFilterExpectedTimeMax);
+    setFilterTimeSource(tempFilterTimeSource);
+    setFilterLexileMin(tempFilterLexileMin);
+    setFilterLexileMax(tempFilterLexileMax);
+    setClientSidePage(1); // Reset to first page when applying filters
+  };
 
   const handleDelete = async (questionId: number) => {
     setDeleting(true);
@@ -563,33 +611,17 @@ const QuestionList: React.FC<QuestionListProps> = ({
     fetchGrades();
   }, []);
 
-  // Refresh questions with current filters
-  const handleRefresh = async () => {
-    if (!subjectId) return;
-    setRefreshing(true);
-    try {
-      if (hasActiveFilters) {
-        // Refresh with filters - fetch all questions again
-        await fetchAllQuestions();
-        setClientSidePage(1); // Reset to first page
-      } else {
-        // Refresh without filters - trigger parent refresh
-        await onDelete(); // This will trigger parent to refresh questions
-      }
-    } catch (error) {
-      console.error('Failed to refresh questions:', error);
-    } finally {
-      setRefreshing(false);
-    }
-  };
-
-  // Fetch all questions when filters are active (debounced for search term)
+  // Fetch all questions when filters are active - only when applied filters change
+  // Also refetch when grade changes to ensure accurate filtering
   useEffect(() => {
     if (hasActiveFilters && subjectId) {
+      // Clear allQuestions immediately when grade changes to prevent showing stale data
+      setAllQuestions([]);
+      setClientSidePage(1);
+      
       // Use a timeout to debounce search term changes
       const timeoutId = setTimeout(() => {
         fetchAllQuestions();
-        setClientSidePage(1); // Reset to first page when filters change
       }, searchTerm ? 500 : 0); // 500ms delay for search, immediate for other filters
       
       return () => clearTimeout(timeoutId);
@@ -597,13 +629,21 @@ const QuestionList: React.FC<QuestionListProps> = ({
       setAllQuestions([]);
       setClientSidePage(1);
     }
-  }, [hasActiveFilters, subjectId, selectedGrade, searchTerm, filterQuestionType, filterDokLevel, filterDifficulty, filterStatus, filterStandard, filterStandardFocus, filterExpectedTimeMin, filterExpectedTimeMax, filterTimeSource, filterLexileMin, filterLexileMax]);
+  }, [hasActiveFilters, subjectId, selectedGrade, searchTerm, filterQuestionType, filterDokLevel, filterDifficulty, filterStatus, filterCompetencies, filterStandardFocus, filterExpectedTimeMin, filterExpectedTimeMax, filterTimeSource, filterLexileMin, filterLexileMax]);
 
   // Filter questions based on selected filters
   // Use allQuestions when filters are active, otherwise use questions (current page)
   const questionsToFilter = hasActiveFilters ? allQuestions : questions;
   
   const filteredQuestions = questionsToFilter.filter((question) => {
+    // Grade Filter - Apply FIRST to filter by grade immediately (works for both filtered and unfiltered scenarios)
+    // This ensures accuracy even if parent component hasn't refetched questions yet
+    if (selectedGrade !== null) {
+      if (question.gradeId !== selectedGrade) {
+        return false;
+      }
+    }
+
     // Search Filter - Comprehensive search across all question properties and tags
     if (searchTerm) {
       const searchLower = searchTerm.toLowerCase().trim();
@@ -707,24 +747,42 @@ const QuestionList: React.FC<QuestionListProps> = ({
     }
 
     // Status Filter
-    if (filterStatus && filterStatus !== 'all') {
-      // Specific status filter (Draft only)
+    if (filterStatus === 'all') {
+      // Show all statuses (no filtering)
+      // But still exclude Rejected by default
       const questionStatus = question.status || 'Operational';
-      if (questionStatus !== filterStatus) {
+      if (questionStatus === 'Rejected') {
         return false;
       }
-    } else if (!filterStatus) {
-      // Default: only show Operational (exclude Draft and Rejected)
+    } else if (filterStatus === '') {
+      // Empty string means "Operational Only" - exclude Draft and Rejected
       const questionStatus = question.status || 'Operational';
       if (questionStatus !== 'Operational') {
         return false;
       }
+    } else {
+      // Specific status filter (e.g., 'Draft')
+      const questionStatus = question.status || 'Operational';
+      if (questionStatus !== filterStatus) {
+        return false;
+      }
     }
 
-    // Standard Filter
-    if (filterStandard) {
-      const questionStandard = question.standard || '';
-      if (!questionStandard.toLowerCase().includes(filterStandard.toLowerCase())) {
+    // Competency Filter - Filter by selected competencies
+    // Questions are tagged with competencies, so we check if the question has at least one of the selected competencies
+    if (filterCompetencies.length > 0) {
+      // Get competency IDs from the question's competencies array
+      const questionCompetencyIds = question.competencies?.map(c => c.id).filter(id => id != null && id > 0) || [];
+      const filterCompetencyIds = filterCompetencies.map(c => c.id).filter(id => id != null && id > 0);
+      
+      // If question has no competencies, exclude it when competency filter is active
+      if (questionCompetencyIds.length === 0) {
+        return false;
+      }
+      
+      // Check if question has at least one of the selected competencies
+      const hasMatchingCompetency = filterCompetencyIds.some(filterId => questionCompetencyIds.includes(filterId));
+      if (!hasMatchingCompetency) {
         return false;
       }
     }
@@ -806,7 +864,20 @@ const QuestionList: React.FC<QuestionListProps> = ({
     );
   }
 
-  const displayQuestions = hasActiveFilters ? paginatedFilteredQuestions : (filteredQuestions.length > 0 ? filteredQuestions : questions);
+  // Deduplicate questions by ID to prevent duplicate key warnings
+  const getUniqueQuestions = (questionsList: Question[]) => {
+    const seen = new Set<number>();
+    return questionsList.filter((q) => {
+      if (q.id && !seen.has(q.id)) {
+        seen.add(q.id);
+        return true;
+      }
+      return false;
+    });
+  };
+
+  const displayQuestionsRaw = hasActiveFilters ? paginatedFilteredQuestions : (filteredQuestions.length > 0 ? filteredQuestions : questions);
+  const displayQuestions = getUniqueQuestions(displayQuestionsRaw);
   const displayTotal = hasActiveFilters ? filteredQuestions.length : totalQuestions;
 
   return (
@@ -912,8 +983,8 @@ const QuestionList: React.FC<QuestionListProps> = ({
             <input
               ref={searchInputRef}
               type="text"
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
+              value={tempSearchTerm}
+              onChange={(e) => setTempSearchTerm(e.target.value)}
               onBlur={(e) => {
                 // Maintain focus if user is still typing
                 if (e.relatedTarget !== null) {
@@ -926,9 +997,9 @@ const QuestionList: React.FC<QuestionListProps> = ({
               autoFocus={false}
             />
             <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-gray-400" />
-            {searchTerm && (
+            {tempSearchTerm && (
               <button
-                onClick={() => setSearchTerm('')}
+                onClick={() => setTempSearchTerm('')}
                 className="absolute right-3 top-1/2 transform -translate-y-1/2 text-gray-400 hover:text-gray-600"
               >
                 <X className="h-4 w-4" />
@@ -939,21 +1010,11 @@ const QuestionList: React.FC<QuestionListProps> = ({
 
         {/* Filters Section */}
         <div className="bg-gray-50 border border-gray-200 rounded-lg p-4 mb-6 space-y-4">
-          <div className="flex items-center justify-between mb-3">
+          <div className="flex items-center mb-3">
             <div className="flex items-center space-x-2">
               <Filter className="h-4 w-4 text-gray-600" />
               <h3 className="text-sm font-semibold text-gray-700">Additional Filters</h3>
             </div>
-            <button
-              type="button"
-              onClick={handleRefresh}
-              disabled={refreshing}
-              className="flex items-center space-x-2 px-3 py-2 bg-blue-600 text-white text-sm font-medium rounded-lg hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-              title="Refresh questions with current filters"
-            >
-              <RefreshCw className={`h-4 w-4 ${refreshing ? 'animate-spin' : ''}`} />
-              <span>{refreshing ? 'Refreshing...' : 'Refresh'}</span>
-            </button>
           </div>
           
           <div className="space-y-4">
@@ -973,16 +1034,16 @@ const QuestionList: React.FC<QuestionListProps> = ({
                   { value: 'MultipleSelect', label: 'Multiple Select', icon: List }
                 ].map((type) => {
                   const Icon = type.icon;
-                  const isSelected = filterQuestionType.includes(type.value);
+                  const isSelected = tempFilterQuestionType.includes(type.value);
                   return (
                     <button
                       key={type.value}
                       type="button"
                       onClick={() => {
                         if (isSelected) {
-                          setFilterQuestionType(filterQuestionType.filter(t => t !== type.value));
+                          setTempFilterQuestionType(tempFilterQuestionType.filter(t => t !== type.value));
                         } else {
-                          setFilterQuestionType([...filterQuestionType, type.value]);
+                          setTempFilterQuestionType([...tempFilterQuestionType, type.value]);
                         }
                       }}
                       className={`flex flex-col items-center justify-center p-3 border-2 rounded-lg transition-all cursor-pointer ${
@@ -1009,8 +1070,8 @@ const QuestionList: React.FC<QuestionListProps> = ({
                   DOK Level
                 </label>
                 <select
-                  value={filterDokLevel}
-                  onChange={(e) => setFilterDokLevel(e.target.value === 'all' ? 'all' : Number(e.target.value))}
+                  value={tempFilterDokLevel}
+                  onChange={(e) => setTempFilterDokLevel(e.target.value === 'all' ? 'all' : Number(e.target.value))}
                   className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                 >
                   <option value="all">All Levels</option>
@@ -1027,8 +1088,8 @@ const QuestionList: React.FC<QuestionListProps> = ({
                   Growth Metric Difficulty
                 </label>
                 <select
-                  value={filterDifficulty}
-                  onChange={(e) => setFilterDifficulty(e.target.value === 'all' ? 'all' : e.target.value)}
+                  value={tempFilterDifficulty}
+                  onChange={(e) => setTempFilterDifficulty(e.target.value === 'all' ? 'all' : e.target.value)}
                   className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                 >
                   <option value="all">All Ranges</option>
@@ -1046,8 +1107,8 @@ const QuestionList: React.FC<QuestionListProps> = ({
                   Status
                 </label>
                 <select
-                  value={filterStatus}
-                  onChange={(e) => setFilterStatus(e.target.value)}
+                  value={tempFilterStatus}
+                  onChange={(e) => setTempFilterStatus(e.target.value)}
                   className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                 >
                   <option value="all">All Statuses</option>
@@ -1059,21 +1120,49 @@ const QuestionList: React.FC<QuestionListProps> = ({
 
             {/* Advanced Filters - Standard, Standard Focus, Time, Competencies */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-4 border-t border-gray-200">
-              {/* Standard Filter */}
+              {/* Competency Filter */}
               <div>
                 <label className="block text-xs font-medium text-gray-700 mb-2">
                   <div className="flex items-center space-x-1">
-                    <BookOpen className="h-3 w-3" />
-                    <span>Standard Code</span>
+                    <Target className="h-3 w-3" />
+                    <span>Competencies</span>
                   </div>
                 </label>
-                <input
-                  type="text"
-                  value={filterStandard}
-                  onChange={(e) => setFilterStandard(e.target.value)}
-                  placeholder="e.g., CCSS.ELA-LITERACY.RL.4.1"
-                  className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-                />
+                <button
+                  type="button"
+                  onClick={() => setShowCompetencySelector(true)}
+                  className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white text-left flex items-center justify-between hover:bg-gray-50"
+                >
+                  <span className={tempFilterCompetencies.length > 0 ? 'text-gray-900' : 'text-gray-500'}>
+                    {tempFilterCompetencies.length > 0 
+                      ? `${tempFilterCompetencies.length} competenc${tempFilterCompetencies.length === 1 ? 'y' : 'ies'} selected`
+                      : 'Select competencies'
+                    }
+                  </span>
+                  <Target className="h-4 w-4 text-gray-400" />
+                </button>
+                {tempFilterCompetencies.length > 0 && (
+                  <div className="mt-2 flex flex-wrap gap-1">
+                    {tempFilterCompetencies.map((comp) => (
+                      <span
+                        key={comp.id}
+                        className="inline-flex items-center px-2 py-1 rounded text-xs font-medium bg-blue-100 text-blue-800"
+                      >
+                        {comp.code}
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setTempFilterCompetencies(tempFilterCompetencies.filter(c => c.id !== comp.id));
+                          }}
+                          className="ml-1 hover:text-blue-900"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
               </div>
 
               {/* Standard Focus Filter */}
@@ -1086,8 +1175,8 @@ const QuestionList: React.FC<QuestionListProps> = ({
                 </label>
                 <input
                   type="text"
-                  value={filterStandardFocus}
-                  onChange={(e) => setFilterStandardFocus(e.target.value)}
+                  value={tempFilterStandardFocus}
+                  onChange={(e) => setTempFilterStandardFocus(e.target.value)}
                   placeholder="e.g., evidence, inference, modeling"
                   className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                 />
@@ -1105,8 +1194,8 @@ const QuestionList: React.FC<QuestionListProps> = ({
                   <input
                     type="number"
                     min="1"
-                    value={filterExpectedTimeMin}
-                    onChange={(e) => setFilterExpectedTimeMin(e.target.value)}
+                    value={tempFilterExpectedTimeMin}
+                    onChange={(e) => setTempFilterExpectedTimeMin(e.target.value)}
                     placeholder="Min"
                     className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                   />
@@ -1114,8 +1203,8 @@ const QuestionList: React.FC<QuestionListProps> = ({
                   <input
                     type="number"
                     min="1"
-                    value={filterExpectedTimeMax}
-                    onChange={(e) => setFilterExpectedTimeMax(e.target.value)}
+                    value={tempFilterExpectedTimeMax}
+                    onChange={(e) => setTempFilterExpectedTimeMax(e.target.value)}
                     placeholder="Max"
                     className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                   />
@@ -1128,8 +1217,8 @@ const QuestionList: React.FC<QuestionListProps> = ({
                   Time Source
                 </label>
                 <select
-                  value={filterTimeSource}
-                  onChange={(e) => setFilterTimeSource(e.target.value)}
+                  value={tempFilterTimeSource}
+                  onChange={(e) => setTempFilterTimeSource(e.target.value)}
                   className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                 >
                   <option value="all">All Sources</option>
@@ -1151,8 +1240,8 @@ const QuestionList: React.FC<QuestionListProps> = ({
                       type="number"
                       min={0}
                       max={2000}
-                      value={filterLexileMin}
-                      onChange={(e) => setFilterLexileMin(e.target.value)}
+                      value={tempFilterLexileMin}
+                      onChange={(e) => setTempFilterLexileMin(e.target.value)}
                       placeholder="Min"
                       className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                     />
@@ -1165,8 +1254,8 @@ const QuestionList: React.FC<QuestionListProps> = ({
                       type="number"
                       min={0}
                       max={2000}
-                      value={filterLexileMax}
-                      onChange={(e) => setFilterLexileMax(e.target.value)}
+                      value={tempFilterLexileMax}
+                      onChange={(e) => setTempFilterLexileMax(e.target.value)}
                       placeholder="Max"
                       className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                     />
@@ -1177,31 +1266,55 @@ const QuestionList: React.FC<QuestionListProps> = ({
             </div>
           </div>
 
-          {/* Clear Filters Button */}
-          {(searchTerm || filterQuestionType.length > 0 || filterDokLevel !== 'all' || filterDifficulty !== 'all' || filterStatus !== '' || filterLexileMin !== '' || filterLexileMax !== '') && (
-            <div className="pt-2 border-t border-gray-200">
+          {/* Clear Filters Button and Apply Filters Button */}
+          <div className="pt-2 border-t border-gray-200 flex items-center justify-between">
+            <div>
+              {(searchTerm || filterQuestionType.length > 0 || filterDokLevel !== 'all' || filterDifficulty !== 'all' || filterStatus !== 'all' || filterLexileMin !== '' || filterLexileMax !== '' || filterCompetencies.length > 0 || filterStandardFocus !== '' || filterExpectedTimeMin !== '' || filterExpectedTimeMax !== '' || filterTimeSource !== 'all') && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchTerm('');
+                    setFilterQuestionType([]);
+                    setFilterDokLevel('all');
+                    setFilterDifficulty('all');
+                    setFilterStatus('all');
+                    setFilterCompetencies([]);
+                    setFilterStandardFocus('');
+                    setFilterExpectedTimeMin('');
+                    setFilterExpectedTimeMax('');
+                    setFilterTimeSource('all');
+                    setFilterLexileMin('');
+                    setFilterLexileMax('');
+                    // Also clear temporary filters
+                    setTempSearchTerm('');
+                    setTempFilterQuestionType([]);
+                    setTempFilterDokLevel('all');
+                    setTempFilterDifficulty('all');
+                    setTempFilterStatus('all');
+                    setTempFilterCompetencies([]);
+                    setTempFilterStandardFocus('');
+                    setTempFilterExpectedTimeMin('');
+                    setTempFilterExpectedTimeMax('');
+                    setTempFilterTimeSource('all');
+                    setTempFilterLexileMin('');
+                    setTempFilterLexileMax('');
+                  }}
+                  className="text-xs text-blue-600 hover:text-blue-700 font-medium"
+                >
+                  Clear All Filters
+                </button>
+              )}
+            </div>
+            {hasFilterChanges && (
               <button
                 type="button"
-                onClick={() => {
-                  setSearchTerm('');
-                  setFilterQuestionType([]);
-                  setFilterDokLevel('all');
-                  setFilterDifficulty('all');
-                  setFilterStatus('');
-                  setFilterStandard('');
-                  setFilterStandardFocus('');
-                  setFilterExpectedTimeMin('');
-                  setFilterExpectedTimeMax('');
-                  setFilterTimeSource('all');
-                  setFilterLexileMin('');
-                  setFilterLexileMax('');
-                }}
-                className="text-xs text-blue-600 hover:text-blue-700 font-medium"
+                onClick={handleApplyFilters}
+                className="flex items-center space-x-2 px-4 py-2 bg-blue-600 text-white text-sm font-medium rounded-lg hover:bg-blue-700 transition-colors shadow-sm"
               >
-                Clear All Filters
+                <span>Apply Filters</span>
               </button>
-            </div>
-          )}
+            )}
+          </div>
         </div>
         <div className="space-y-4">
           {/* Show loading indicator when fetching all questions */}
@@ -1234,6 +1347,27 @@ const QuestionList: React.FC<QuestionListProps> = ({
                     setFilterQuestionType([]);
                     setFilterDokLevel('all');
                     setFilterDifficulty('all');
+                    setFilterStatus('all');
+                    setFilterCompetencies([]);
+                    setFilterStandardFocus('');
+                    setFilterExpectedTimeMin('');
+                    setFilterExpectedTimeMax('');
+                    setFilterTimeSource('all');
+                    setFilterLexileMin('');
+                    setFilterLexileMax('');
+                    // Also clear temporary filters
+                    setTempSearchTerm('');
+                    setTempFilterQuestionType([]);
+                    setTempFilterDokLevel('all');
+                    setTempFilterDifficulty('all');
+                    setTempFilterStatus('all');
+                    setTempFilterCompetencies([]);
+                    setTempFilterStandardFocus('');
+                    setTempFilterExpectedTimeMin('');
+                    setTempFilterExpectedTimeMax('');
+                    setTempFilterTimeSource('all');
+                    setTempFilterLexileMin('');
+                    setTempFilterLexileMax('');
                     if (selectedGrade) {
                       onGradeChange(null);
                     }
@@ -1281,11 +1415,13 @@ const QuestionList: React.FC<QuestionListProps> = ({
                   )}
                 </div>
               )}
-            {displayQuestions.map((question: Question) => {
+            {displayQuestions.map((question: Question, index: number) => {
               const isDraft = question.status === 'Draft';
+              // Use a combination of id and index to ensure unique keys even if there are duplicate IDs
+              const uniqueKey = question.id ? `question-${question.id}-${index}` : `question-${index}`;
               return (
                 <div
-                  key={question.id}
+                  key={uniqueKey}
                   className="border border-gray-200 rounded-lg p-4 hover:shadow-sm transition-shadow"
                 >
               <div className="flex items-start justify-between mb-3">
@@ -1326,8 +1462,8 @@ const QuestionList: React.FC<QuestionListProps> = ({
                         {getQuestionTypeName(question.questionType)}
                       </span>
                     )}
-                    {/* Show DOK Level for Short Answer and Essay questions */}
-                    {(question.questionType === 'ShortAnswer' || question.questionType === 'Essay') && question.dokLevel && (
+                    {/* Show DOK Level for any question that has dokLevel */}
+                    {question.dokLevel != null && (
                       <span className="px-3 py-1 rounded-full text-xs font-medium bg-indigo-100 text-indigo-800">
                         DOK {question.dokLevel}
                       </span>
@@ -1902,6 +2038,17 @@ const QuestionList: React.FC<QuestionListProps> = ({
           </div>
         </div>
       )}
+
+      {/* Competency Selector Modal */}
+      <CompetencySelectorModal
+        isOpen={showCompetencySelector}
+        onClose={() => setShowCompetencySelector(false)}
+        onSelect={(competencies) => {
+          setTempFilterCompetencies(competencies);
+          setShowCompetencySelector(false);
+        }}
+        selectedCompetencies={tempFilterCompetencies}
+      />
     </div>
   );
 };
