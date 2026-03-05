@@ -8,7 +8,10 @@ import {
   CartesianGrid,
   Tooltip,
   ResponsiveContainer,
-  ReferenceLine
+  ReferenceLine,
+  BarChart as RechartsBarChart,
+  Bar,
+  Cell
 } from 'recharts';
 import { DetailedAssessmentResults, CompetencyScore, CompetencyGrowthData, DashboardData, Subject } from '../types';
 import { getScoreInterpretation, getScalePosition, getFrameworkLine, SCORE_CALCULATION_LINE } from '../utils/scoreInterpretation';
@@ -30,7 +33,6 @@ import {
   Calendar,
   BarChart3,
   BarChart,
-  LineChart,
   Brain,
   Eye,
   Search,
@@ -58,7 +60,7 @@ const ResultsPage: React.FC = () => {
   } | null>(null);
   const [analysisLoading, setAnalysisLoading] = useState(false);
   const [aiImprovementMessage, setAiImprovementMessage] = useState<{ icon: string; message: string } | null>(null);
-  const [activeTab, setActiveTab] = useState<'assessment' | 'overall' | 'competency' | 'lexile'>('assessment');
+  const [activeTab, setActiveTab] = useState<'assessment' | 'competency' | 'lexile'>('assessment');
   const [lexileProgression, setLexileProgression] = useState<{
     progression: Array<{ questionOrder: number; lexileAfter: number; thetaAfter: number; questionLexile: number; isCorrect: number }>;
     estimatedLexile: number | null;
@@ -78,6 +80,8 @@ const ResultsPage: React.FC = () => {
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [subjects, setSubjects] = useState<Subject[]>([]);
   const competencyDataFetched = useRef(false);
+  const [dokView, setDokView] = useState<'bars' | 'chart'>('bars');
+  const [compView, setCompView] = useState<'cards' | 'chart'>('cards');
   
   // Search and filter states
   const [searchQuery, setSearchQuery] = useState('');
@@ -305,9 +309,9 @@ const ResultsPage: React.FC = () => {
     }
   };
 
-  // Fetch growth data when switching to overall tab
+  // Fetch growth data when on assessment tab (chart is shown in Assessment report) or overall tab
   useEffect(() => {
-    if (activeTab === 'overall' && results && !growthData && !growthLoading) {
+    if (activeTab === 'assessment' && results && !growthData && !growthLoading) {
       setGrowthLoading(true);
       // Import the API function dynamically to avoid circular dependencies
       import('../services/api').then(({ studentAPI }) => {
@@ -862,9 +866,9 @@ const ResultsPage: React.FC = () => {
         <main className={`flex-1 transition-all duration-300 ${sidebarOpen ? 'ml-64' : 'ml-20'}`}>
           <div className="w-full px-6 py-6">
         
-        {/* Results Hero — score, band, framework, scale (reference: maarif-portal.html) */}
+        {/* Results Hero — match maarif-portal: badges, score, band, scale with band labels, growth chip */}
         <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden mb-6 relative">
-          <div className="absolute top-0 right-0 w-48 h-48 rounded-full bg-blue-50 -translate-y-1/2 translate-x-1/2 pointer-events-none" aria-hidden />
+          <div className="absolute top-0 right-0 w-48 h-48 rounded-full bg-blue-50/80 -translate-y-1/2 translate-x-1/2 pointer-events-none" aria-hidden />
           <div className="p-6 sm:p-8 relative">
             <button
               onClick={() => navigate('/dashboard')}
@@ -878,42 +882,72 @@ const ResultsPage: React.FC = () => {
               const interp = getScoreInterpretation(score);
               const scalePct = getScalePosition(score);
               const frameworkLine = getFrameworkLine(results.assessment.subjectName);
+              const dateTaken = (results.assessment as any).dateTaken || (results.assessment as any).date_taken;
+              const dateStr = dateTaken ? new Date(dateTaken).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : null;
               return (
                 <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-6">
                   <div className="flex-1">
-                    <p className="text-xs font-semibold uppercase tracking-wider text-gray-500 mb-2">
-                      {results.assessment.subjectName} — {results.assessment.period} {results.assessment.year} Assessment
-                    </p>
-                    <div className="text-5xl sm:text-6xl font-serif font-bold text-gray-900 tracking-tight">{score}</div>
-                    <div className="flex flex-wrap items-center gap-2 mt-3">
-                      <span
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold"
-                        style={{ backgroundColor: `${interp.color}20`, color: interp.color }}
-                      >
-                        <span style={{ width: 6, height: 6, borderRadius: '50%', backgroundColor: interp.color }} />
-                        {interp.label}
+                    <div className="flex flex-wrap items-center gap-2 mb-2">
+                      <span className="text-xs font-semibold uppercase tracking-wider text-gray-500">
+                        {results.assessment.subjectName} — {results.assessment.period} {results.assessment.year}
                       </span>
-                      <span className="text-sm text-gray-600">{interp.description}</span>
+                      {dateStr && (
+                        <span className="text-[11px] text-gray-500 bg-gray-100 border border-gray-200 px-2 py-0.5 rounded-full">
+                          Taken: {dateStr}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-baseline gap-3">
+                      <div className="text-5xl sm:text-6xl font-serif font-bold text-gray-900 tracking-tight" style={{ letterSpacing: '-0.02em' }}>{score}</div>
+                      {(() => {
+                        const pillColor = interp.bandId === 'developing' ? '#c75e00' : interp.bandId === 'beginning' ? '#c2185b' : interp.bandId === 'approaching' ? '#0277bd' : interp.bandId === 'proficient' ? '#2e7d32' : '#6a1b9a';
+                        const pillBg = interp.bandId === 'developing' ? 'rgba(199, 94, 0, 0.18)' : `${interp.color}20`;
+                        return (
+                          <span
+                            className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-sm font-bold"
+                            style={{ backgroundColor: pillBg, color: pillColor }}
+                          >
+                            <span style={{ width: 8, height: 8, borderRadius: '50%', backgroundColor: pillColor }} />
+                            {interp.label}
+                          </span>
+                        );
+                      })()}
+                    </div>
+                    <div
+                      className="mt-2 rounded-md px-3 py-2 text-sm leading-snug border border-opacity-40 w-fit"
+                      style={{
+                        backgroundColor: interp.bandId === 'developing' ? 'rgba(199, 94, 0, 0.06)' : interp.bandId === 'beginning' ? 'rgba(194, 24, 91, 0.06)' : interp.bandId === 'approaching' ? 'rgba(2, 119, 189, 0.06)' : interp.bandId === 'proficient' ? 'rgba(46, 125, 50, 0.06)' : 'rgba(106, 27, 154, 0.06)',
+                        borderColor: interp.bandId === 'developing' ? 'rgba(199, 94, 0, 0.2)' : interp.bandId === 'beginning' ? 'rgba(194, 24, 91, 0.2)' : interp.bandId === 'approaching' ? 'rgba(2, 119, 189, 0.2)' : interp.bandId === 'proficient' ? 'rgba(46, 125, 50, 0.2)' : 'rgba(106, 27, 154, 0.2)',
+                        color: interp.bandId === 'developing' ? '#b45300' : interp.bandId === 'beginning' ? '#ad1457' : interp.bandId === 'approaching' ? '#01579b' : interp.bandId === 'proficient' ? '#1b5e20' : '#4a148c'
+                      }}
+                    >
+                      {interp.description}
                     </div>
                     <div className="flex items-center gap-1.5 mt-2 text-sm text-gray-500">
                       <span className="w-1.5 h-1.5 rounded-full bg-blue-500 flex-shrink-0" />
                       {frameworkLine}
                     </div>
-                    <p className="text-xs text-gray-500 mt-1">{SCORE_CALCULATION_LINE}</p>
                   </div>
                   <div className="flex-shrink-0">
-                    <div className="w-56 h-2 rounded-full bg-gray-200 overflow-visible relative" style={{ background: 'linear-gradient(to right, #f06292 0%, #f06292 10%, #ffb74d 10%, #ffb74d 30%, #4fc3f7 30%, #4fc3f7 50%, #81c784 50%, #81c784 76%, #ab47bc 76%, #ab47bc 100%)' }}>
+                    <div className="text-[11px] text-gray-500 mb-2">Score scale</div>
+                    <div className="w-[210px] h-2 rounded overflow-visible relative" style={{ background: 'linear-gradient(to right, #f06292 0%, #f06292 20%, #ffb74d 20%, #ffb74d 40%, #4fc3f7 40%, #4fc3f7 60%, #81c784 60%, #81c784 80%, #ab47bc 80%, #ab47bc 100%)' }}>
                       <div
-                        className="absolute top-1/2 -translate-y-1/2 w-4 h-4 rounded-full border-2 border-gray-900 bg-white shadow"
-                        style={{ left: `${scalePct}%`, transform: 'translate(-50%, -50%)', color: interp.color }}
+                        className="absolute top-1/2 -translate-y-1/2 w-4 h-4 rounded-full bg-white border-2 border-gray-900 shadow-sm"
+                        style={{ left: `${scalePct}%`, transform: 'translate(-50%, -50%)', boxShadow: `0 0 0 2px ${interp.color}` }}
                       />
                     </div>
-                    <div className="flex justify-between mt-1 text-[10px] text-gray-500 font-mono">
-                      <span>100</span>
-                      <span>200</span>
-                      <span>300</span>
-                      <span>350</span>
+                    <div className="flex justify-between w-[210px] mt-1.5 text-[10px] text-gray-500 font-mono">
+                      <span><span className="block">100</span><span className="text-[9px] text-pink-500">Beg.</span></span>
+                      <span><span className="block">200</span><span className="text-[9px] text-blue-400">App.</span></span>
+                      <span><span className="block">300</span><span className="text-[9px] text-green-500">Prof.</span></span>
+                      <span><span className="block">350</span><span className="text-[9px] text-purple-500">Adv.</span></span>
                     </div>
+                    {ritChange && (
+                      <div className={`mt-3 inline-flex items-center gap-1 px-2 py-1 rounded-full text-xs font-semibold ${ritChange.isPositive ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>
+                        {ritChange.isPositive ? <TrendingUp className="h-3.5 w-3.5" /> : <TrendingDown className="h-3.5 w-3.5" />}
+                        {ritChange.isPositive ? '+' : ''}{ritChange.value} from {results.previousAssessment?.period || 'last'}
+                      </div>
+                    )}
                   </div>
                 </div>
               );
@@ -921,70 +955,44 @@ const ResultsPage: React.FC = () => {
           </div>
         </div>
 
-        {/* Message banner — constructive or celebrate */}
-        {(() => {
-          const interp = getScoreInterpretation(results.statistics.currentRIT);
-          const isCelebrate = interp.isProficientOrAbove;
-          return (
-            <div
-              className={`rounded-lg px-4 py-3.5 text-sm leading-relaxed mb-6 ${
-                isCelebrate
-                  ? 'bg-green-50 border border-green-200 text-green-800'
-                  : 'bg-amber-50 border border-amber-200 text-amber-800'
-              }`}
-            >
-              {isCelebrate
-                ? `Outstanding! You've met grade-level expectations in ${results.assessment.subjectName}. Your hard work is showing — keep going!`
-                : interp.message}
-            </div>
-          );
-        })()}
-
-        {/* Stat chips — correct, total, time */}
-        <div className="grid grid-cols-3 gap-4 mb-6">
-          <div className="bg-gray-50 border border-gray-200 rounded-lg p-4">
-            <div className="text-2xl font-serif font-semibold text-gray-900">{results.statistics.correctAnswers}</div>
-            <div className="text-xs text-gray-500 mt-0.5">Correct answers</div>
+        {/* Stat chips — 4-col like reference (Correct, Incorrect, Total, Time) */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-6">
+          <div className="bg-gray-50 border border-gray-200 rounded-lg px-4 py-3 bg-green-50">
+            <div className="font-serif text-2xl font-semibold text-gray-900">{results.statistics.correctAnswers}</div>
+            <div className="text-[11px] text-gray-500 mt-0.5">Correct answers</div>
           </div>
-          <div className="bg-gray-50 border border-gray-200 rounded-lg p-4">
-            <div className="text-2xl font-serif font-semibold text-gray-900">{results.statistics.totalQuestions}</div>
-            <div className="text-xs text-gray-500 mt-0.5">Total questions</div>
+          <div className="bg-gray-50 border border-gray-200 rounded-lg px-4 py-3 bg-red-50">
+            <div className="font-serif text-2xl font-semibold text-gray-900">{results.statistics.incorrectAnswers}</div>
+            <div className="text-[11px] text-gray-500 mt-0.5">Incorrect answers</div>
           </div>
-          <div className="bg-gray-50 border border-gray-200 rounded-lg p-4">
-            <div className="text-2xl font-serif font-semibold text-gray-900">{results.assessment.duration}m</div>
-            <div className="text-xs text-gray-500 mt-0.5">Time taken</div>
+          <div className="bg-gray-50 border border-gray-200 rounded-lg px-4 py-3 bg-yellow-50">
+            <div className="font-serif text-2xl font-semibold text-gray-900">{results.statistics.totalQuestions}</div>
+            <div className="text-[11px] text-gray-500 mt-0.5">Total questions</div>
+          </div>
+          <div className="bg-gray-50 border border-gray-200 rounded-lg px-4 py-3 bg-purple-50">
+            <div className="font-serif text-2xl font-semibold text-gray-900">{results.assessment.duration}m</div>
+            <div className="text-[11px] text-gray-500 mt-0.5">Time taken</div>
           </div>
         </div>
 
-        {/* Learning profile / archetype + AI recommendation (kept, compact) */}
+        {/* AI Learning Profile — reference: card with left border accent */}
         {(results.assessment.archetype || aiImprovementMessage) && (
-          <div className="bg-amber-50/50 border border-amber-200 rounded-xl p-6 mb-6">
-            <div className="flex items-start gap-4">
-              {results.assessment.archetype && (
-                <div className="flex-shrink-0">
-                  <div className="w-10 h-10 rounded-lg bg-amber-500 flex items-center justify-center">
-                    <Star className="h-5 w-5 text-white" fill="white" />
-                  </div>
-                </div>
-              )}
-              <div className="flex-1 min-w-0">
-                {results.assessment.archetype && (
-                  <>
-                    <h3 className="text-xs font-semibold uppercase tracking-wide text-gray-500 mb-1">Learning profile</h3>
-                    <p className="text-lg font-bold text-gray-900">{results.assessment.archetype}</p>
-                    {results.assessment.archetypeDescription && (
-                      <p className="text-sm text-gray-700 mt-1">{results.assessment.archetypeDescription}</p>
-                    )}
-                  </>
-                )}
-                {aiImprovementMessage && (
-                  <div className="mt-3 pt-3 border-t border-amber-200">
-                    <p className="text-xs font-semibold text-amber-700 mb-1">AI recommendation</p>
-                    <p className="text-sm text-gray-800">{aiImprovementMessage.message}</p>
-                  </div>
-                )}
-              </div>
+          <div className="bg-white border border-gray-200 rounded-xl p-5 mb-6 border-l-4 border-l-purple-500">
+            <div className="flex items-center gap-2 mb-2">
+              <Star className="h-4 w-4 text-purple-500" />
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-purple-600">AI Learning Profile</span>
             </div>
+            {results.assessment.archetype && (
+              <p className="text-sm font-medium text-gray-900">{results.assessment.archetype}</p>
+            )}
+            {results.assessment.archetypeDescription && (
+              <p className="text-sm text-gray-600 leading-relaxed mt-1">{results.assessment.archetypeDescription}</p>
+            )}
+            {aiImprovementMessage && (
+              <p className={`text-sm mt-2 ${results.assessment.archetype || results.assessment.archetypeDescription ? 'pt-3 border-t border-gray-100' : ''} text-gray-800`}>
+                {aiImprovementMessage.message}
+              </p>
+            )}
           </div>
         )}
 
@@ -1002,19 +1010,6 @@ const ResultsPage: React.FC = () => {
               <div className="flex items-center justify-center space-x-2">
                 <BarChart className="h-4 w-4" />
                 <span>ASSESSMENT REPORT</span>
-              </div>
-            </button>
-            <button
-              onClick={() => setActiveTab('overall')}
-              className={`flex-1 px-6 py-3 text-sm font-medium rounded-lg transition-colors ${
-                activeTab === 'overall'
-                  ? 'bg-green-100 text-green-800'
-                  : 'text-gray-600 hover:text-gray-900 hover:bg-gray-50'
-              }`}
-            >
-              <div className="flex items-center justify-center space-x-2">
-                <LineChart className="h-4 w-4" />
-                <span>OVERALL REPORT</span>
               </div>
             </button>
             <button
@@ -1051,7 +1046,38 @@ const ResultsPage: React.FC = () => {
         {/* Assessment Report Tab Content */}
         {activeTab === 'assessment' && (
           <>
-            {/* DOK breakdown — from responses with dokLevel */}
+            {/* Lexile summary (English only) — reference: card with Lexile value, range, View full report */}
+            {/english|ela|reading|language/i.test(results.assessment.subjectName || '') && results.statistics.estimatedLexile != null && (
+              <div className="bg-white border border-blue-200 rounded-xl p-6 mb-6 bg-gradient-to-br from-blue-50/40 to-white">
+                <div className="flex flex-wrap items-start justify-between gap-4">
+                  <div>
+                    <div className="flex items-center gap-2 mb-2">
+                      <BookOpen className="h-5 w-5 text-blue-600" />
+                      <span className="text-[11px] font-semibold uppercase tracking-wider text-gray-500">Lexile Reading Level</span>
+                    </div>
+                    <div className="flex items-baseline gap-3 flex-wrap">
+                      <span className="font-serif text-4xl font-semibold text-blue-600">{Math.round(results.statistics.estimatedLexile)}L</span>
+                      {results.statistics.estimatedLexileLow != null && results.statistics.estimatedLexileHigh != null && (
+                        <span className="text-sm text-gray-500">Range: {Math.round(results.statistics.estimatedLexileLow)}L – {Math.round(results.statistics.estimatedLexileHigh)}L</span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1.5 mt-2 text-sm text-gray-500">
+                      <span className="w-1.5 h-1.5 rounded-full bg-blue-500 flex-shrink-0" />
+                      {getFrameworkLine(results.assessment.subjectName)}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('lexile')}
+                    className="shrink-0 px-4 py-2 rounded-lg border border-blue-300 bg-blue-50 text-blue-700 font-semibold text-sm hover:bg-blue-100 transition-colors"
+                  >
+                    View full Lexile Report →
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* DOK breakdown — from responses with dokLevel; Bars / Chart toggle */}
             {(() => {
               const withDok = results.responses.filter((r: any) => r.dokLevel != null && r.dokLevel >= 1 && r.dokLevel <= 4);
               if (withDok.length === 0) return null;
@@ -1060,202 +1086,193 @@ const ResultsPage: React.FC = () => {
                 const set = withDok.filter((r: any) => r.dokLevel === level);
                 const correct = set.filter((r: any) => r.isCorrect).length;
                 const pct = set.length > 0 ? Math.round((correct / set.length) * 100) : 0;
-                return { level, label: `DOK ${level} — ${dokNames[level]}`, total: set.length, correct, pct };
+                return { level, label: `DOK ${level} — ${dokNames[level]}`, shortLabel: dokNames[level], total: set.length, correct, pct };
               }).filter(d => d.total > 0);
               if (dokStats.length === 0) return null;
               const colors: Record<number, string> = { 1: '#81c784', 2: '#4fc3f7', 3: '#ffb74d', 4: '#f06292' };
+              const best = dokStats.reduce((a, b) => (a.pct >= b.pct ? a : b));
+              const worst = dokStats.reduce((a, b) => (a.pct <= b.pct ? a : b));
+              const takeaway = dokStats.length === 0 ? '' : `Strongest at ${best.label} (${best.pct}%). ${worst.level >= 3 ? `DOK ${worst.level} (${worst.shortLabel}) is ${worst.pct}% — consider more practice in strategic and extended thinking to move toward Advanced.` : 'Keep reinforcing skills across all levels.'}`;
               return (
                 <div className="bg-white rounded-xl border border-gray-200 p-6 mb-6">
-                  <h3 className="text-xs font-semibold uppercase tracking-wider text-gray-500 mb-4">Depth of Knowledge (DOK) breakdown</h3>
-                  <div className="space-y-3">
-                    {dokStats.map(({ level, label, pct }) => (
-                      <div key={level} className="flex items-center gap-3">
-                        <div className="w-32 text-sm text-gray-600 flex-shrink-0">{label}</div>
-                        <div className="flex-1 h-2.5 bg-gray-100 rounded-full overflow-hidden">
-                          <div
-                            className="h-full rounded-full transition-all duration-500"
-                            style={{ width: `${pct}%`, backgroundColor: colors[level] }}
-                          />
-                        </div>
-                        <div className="w-9 text-right font-mono text-sm font-semibold" style={{ color: colors[level] }}>{pct}%</div>
-                      </div>
-                    ))}
+                  <div className="flex items-center justify-between flex-wrap gap-2 mb-4">
+                    <h3 className="text-[11px] font-semibold uppercase tracking-wider text-gray-500">Depth of Knowledge (DOK) Breakdown</h3>
+                    <div className="flex gap-1">
+                      <button type="button" onClick={() => setDokView('bars')} className={`px-2.5 py-1.5 rounded-lg text-xs font-medium border ${dokView === 'bars' ? 'bg-gray-100 border-gray-300 text-gray-800' : 'border-gray-200 text-gray-500 hover:text-gray-700'}`}>Bars</button>
+                      <button type="button" onClick={() => setDokView('chart')} className={`px-2.5 py-1.5 rounded-lg text-xs font-medium border ${dokView === 'chart' ? 'bg-gray-100 border-gray-300 text-gray-800' : 'border-gray-200 text-gray-500 hover:text-gray-700'}`}>Chart</button>
+                    </div>
                   </div>
-                  <p className="mt-3 text-sm text-gray-600 bg-gray-50 rounded-lg px-3 py-2">
-                    Strongest at recall and skill-level questions. More practice in strategic and extended thinking will help you reach Advanced.
-                  </p>
+                  {dokView === 'bars' && (
+                    <div className="space-y-2.5">
+                      {dokStats.map(({ level, label, pct }) => (
+                        <div key={level} className="flex items-center gap-3">
+                          <div className="w-[130px] text-xs text-gray-500 flex-shrink-0">{label}</div>
+                          <div className="flex-1 h-2.5 bg-gray-100 rounded-full overflow-hidden">
+                            <div className="h-full rounded-full transition-all duration-500" style={{ width: `${pct}%`, backgroundColor: colors[level] }} />
+                          </div>
+                          <div className="w-9 text-right font-mono text-xs font-semibold" style={{ color: colors[level] }}>{pct}%</div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {dokView === 'chart' && (
+                    <div className="h-[140px] w-full">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <RechartsBarChart data={dokStats.map(d => ({ name: `DOK ${d.level}`, short: d.shortLabel, pct: d.pct, level: d.level }))} margin={{ top: 24, right: 12, left: 12, bottom: 24 }} layout="vertical" barCategoryGap="12%">
+                          <XAxis type="number" domain={[0, 100]} hide />
+                          <YAxis type="category" dataKey="short" width={56} tick={{ fontSize: 10 }} />
+                          <Bar dataKey="pct" radius={[0, 4, 4, 0]} label={{ position: 'top', formatter: (v: unknown) => `${Number(v)}%`, fontSize: 11 }}>
+                            {(dokStats as { level: number }[]).map((_, i) => (
+                              <Cell key={i} fill={colors[dokStats[i].level]} />
+                            ))}
+                          </Bar>
+                        </RechartsBarChart>
+                      </ResponsiveContainer>
+                    </div>
+                  )}
+                  <div className="mt-4 flex gap-2 items-start text-sm bg-gray-50 rounded-lg px-3 py-2.5">
+                    <span className="text-amber-600 shrink-0">Takeaway:</span>
+                    <span className="text-gray-600">{takeaway}</span>
+                  </div>
                 </div>
               );
             })()}
 
-            {/* Standards-level performance — from responses with standard */}
-            {(() => {
-              const withStandard = results.responses.filter((r: any) => r.standard && String(r.standard).trim());
-              if (withStandard.length === 0) return null;
-              const byStandard: Record<string, { correct: number; total: number; name?: string; code?: string }> = {};
-              withStandard.forEach((r: any) => {
-                const std = String(r.standard).trim();
-                if (!byStandard[std]) byStandard[std] = { correct: 0, total: 0 };
-                byStandard[std].total += 1;
-                if (r.isCorrect) byStandard[std].correct += 1;
-                if (r.competencyName && !byStandard[std].name) byStandard[std].name = r.competencyName;
-                if (r.competencyCode && !byStandard[std].code) byStandard[std].code = r.competencyCode;
-              });
-              const rows = Object.entries(byStandard).map(([std, { correct, total, name, code }]) => {
-                const pct = total > 0 ? Math.round((correct / total) * 100) : 0;
-                const band = pct >= 90 ? 'Mastered' : pct >= 70 ? 'Proficient' : pct >= 50 ? 'Developing' : 'Beginning';
-                const action = pct >= 90 ? 'Enrichment' : pct >= 70 ? 'Maintain' : pct >= 50 ? 'Reinforce with practice' : 'Priority for instruction';
-                return { standard: std, attempted: total, pct, band, action, competencyName: name, competencyCode: code };
-              });
-              if (rows.length === 0) return null;
+            {/* Standards-level performance — ONLY from questions_competencies + competencies (never from questions.standard) */}
+            {results.standardsLevelPerformance && results.standardsLevelPerformance.length > 0 && (() => {
+              const bandColor: Record<string, string> = { Beginning: '#f06292', Developing: '#ffb74d', Approaching: '#4fc3f7', Proficient: '#81c784', Mastered: '#81c784', Advanced: '#ab47bc' };
+              const rows = results.standardsLevelPerformance;
               return (
                 <div className="bg-white rounded-xl border border-gray-200 p-6 mb-6 overflow-x-auto">
-                  <h3 className="text-xs font-semibold uppercase tracking-wider text-gray-500 mb-4">Standards-level performance</h3>
-                  <table className="w-full text-sm">
+                  <h3 className="text-[11px] font-semibold uppercase tracking-wider text-gray-500 mb-4">Standards-Level Performance</h3>
+                  <p className="text-xs text-gray-500 mb-3">Based only on competencies linked via questions_competencies (CCSS ELA / framework). Parent rows show roll-up of child performance. The questions.standard field is not used.</p>
+                  <table className="w-full text-sm border-collapse">
                     <thead>
                       <tr className="border-b border-gray-200">
-                        <th className="text-left py-2 px-3 font-semibold text-gray-600">Standard / competency</th>
-                        <th className="text-left py-2 px-3 font-semibold text-gray-600">Attempted</th>
-                        <th className="text-left py-2 px-3 font-semibold text-gray-600">Score</th>
-                        <th className="text-left py-2 px-3 font-semibold text-gray-600">Band</th>
-                        <th className="text-left py-2 px-3 font-semibold text-gray-600">Suggested action</th>
+                        <th className="text-left py-2 px-3 text-[10px] font-semibold uppercase tracking-wider text-gray-500">Competency</th>
+                        <th className="text-left py-2 px-3 text-[10px] font-semibold uppercase tracking-wider text-gray-500">Attempted</th>
+                        <th className="text-left py-2 px-3 text-[10px] font-semibold uppercase tracking-wider text-gray-500">Score</th>
+                        <th className="text-left py-2 px-3 text-[10px] font-semibold uppercase tracking-wider text-gray-500">Band</th>
+                        <th className="text-left py-2 px-3 text-[10px] font-semibold uppercase tracking-wider text-gray-500">Suggested Action</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {rows.map((row, i) => (
-                        <tr key={i} className="border-b border-gray-100 hover:bg-gray-50">
-                          <td className="py-2.5 px-3 bg-gray-50 rounded-sm">
-                            <div className="font-medium text-gray-900">{row.competencyName || row.standard}</div>
-                            {row.competencyName && (row.competencyCode || row.standard) && (
-                              <div className="font-mono text-xs text-gray-500 mt-0.5">{row.competencyCode || row.standard}</div>
-                            )}
-                          </td>
-                          <td className="py-2.5 px-3">{row.attempted}</td>
-                          <td className="py-2.5 px-3 font-mono font-semibold">{row.pct}%</td>
-                          <td className="py-2.5 px-3">
-                            <span className="inline-flex px-2 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-800">
-                              {row.band}
-                            </span>
-                          </td>
-                          <td className="py-2.5 px-3 text-gray-600">{row.action}</td>
-                        </tr>
-                      ))}
+                      {rows.map((row: any, i: number) => {
+                        const name = row.name && String(row.name).trim();
+                        const code = row.code && String(row.code).trim();
+                        const showCodeSeparately = code && name !== code;
+                        return (
+                          <tr
+                            key={row.competencyId + (row.isParentRow ? '-parent' : '') + i}
+                            className={`border-b border-gray-100 hover:bg-gray-50/50 ${row.isParentRow ? 'bg-gray-50/70 font-medium' : ''} ${row.parentId && !row.isParentRow ? 'bg-white' : ''}`}
+                          >
+                            <td className="py-2.5 px-3">
+                              <div className={row.parentId && !row.isParentRow ? 'pl-6 border-l-2 border-gray-200' : ''}>
+                                <span className="font-medium text-gray-900">{name || code || '—'}</span>
+                                {showCodeSeparately && <span className="ml-1.5 font-mono text-[11px] bg-gray-100 px-1.5 py-0.5 rounded text-blue-600">{code}</span>}
+                                {row.isParentRow && <span className="ml-1.5 text-[10px] text-gray-400">(roll-up)</span>}
+                              </div>
+                            </td>
+                            <td className="py-2.5 px-3">{row.attempted}</td>
+                            <td className="py-2.5 px-3 font-mono font-semibold text-gray-900">{row.pct}%</td>
+                            <td className="py-2.5 px-3">
+                              <span className="inline-flex px-2 py-0.5 rounded-full text-[11px] font-semibold" style={{ backgroundColor: `${bandColor[row.band] || '#e5e7eb'}20`, color: bandColor[row.band] || '#374151' }}>
+                                {row.band}
+                              </span>
+                            </td>
+                            <td className="py-2.5 px-3 text-gray-500 text-xs">{row.suggestedAction}</td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
               );
             })()}
 
-            {/* Performance Statistics Cards */}
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-6">
-            <div className="bg-white rounded-xl border border-gray-200 p-6 hover:shadow-md transition-shadow">
-              <div className="flex items-center space-x-3 mb-3">
-                <div className="p-2 bg-emerald-100 rounded-lg">
-                  <CheckCircle className="h-6 w-6 text-emerald-600" />
-                </div>
-                <div>
-                  <div className="text-2xl font-bold text-emerald-900">{results.statistics.correctAnswers}</div>
-                  <div className="text-sm text-emerald-700">Correct</div>
-                </div>
-              </div>
-              <div className="text-emerald-800">
-                <div className="text-lg font-semibold">{results.statistics.accuracy}% Accuracy</div>
-              </div>
-            </div>
-
-            <div className="bg-white rounded-xl border border-gray-200 p-6 hover:shadow-md transition-shadow">
-              <div className="flex items-center space-x-3 mb-3">
-                <div className="p-2 bg-red-100 rounded-lg">
-                  <XCircle className="h-6 w-6 text-red-600" />
-                </div>
-                <div>
-                  <div className="text-2xl font-bold text-red-900">{results.statistics.incorrectAnswers}</div>
-                  <div className="text-sm text-red-700">Incorrect</div>
-                </div>
-              </div>
-              <div className="text-red-800">
-                <div className="text-lg font-semibold">Need Improvement</div>
-              </div>
-            </div>
-
-            <div className="bg-white rounded-xl border border-gray-200 p-6 hover:shadow-md transition-shadow">
-              <div className="flex items-center space-x-3 mb-3">
-                <div className="p-2 bg-blue-100 rounded-lg">
-                  <Target className="h-6 w-6 text-blue-600" />
-                </div>
-                <div>
-                  <div className="text-2xl font-bold text-blue-900">{results.statistics.totalQuestions}</div>
-                  <div className="text-sm text-blue-700">Total Questions</div>
-                </div>
-              </div>
-              <div className="text-blue-800">
-                <div className="text-lg font-semibold">Adaptive Test</div>
-              </div>
-            </div>
-
-            <div className="bg-white rounded-xl border border-gray-200 p-6 hover:shadow-md transition-shadow">
-              <div className="flex items-center space-x-3 mb-3">
-                <div className="p-2 bg-purple-100 rounded-lg">
-                  <Clock className="h-6 w-6 text-purple-600" />
-                </div>
-                <div>
-                  <div className="text-2xl font-bold text-purple-900">{results.assessment.duration}</div>
-                  <div className="text-sm text-purple-700">Minutes</div>
-                </div>
-              </div>
-              <div className="text-purple-800">
-                <div className="text-lg font-semibold">Time Taken</div>
-                <div className="text-sm">~{Math.round(results.assessment.duration / results.statistics.totalQuestions * 10) / 10} min/question</div>
-              </div>
-            </div>
-          </div>
-
-        {/* Competency Summary (if available) */}
+        {/* Competency Summary — Cards / Chart toggle (reference) */}
         {results.competencyScores && results.competencyScores.length > 0 && (
-          <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-6 mb-8">
-            <h3 className="text-lg font-semibold text-gray-900 mb-4 flex items-center space-x-2">
-              <Brain className="h-5 w-5 text-purple-600" />
-              <span>Competency Summary</span>
-            </h3>
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {results.competencyScores.slice(0, 6).map((score) => (
-                <div key={score.id} className="bg-gray-50 p-4 rounded-lg border">
-                  <div className="flex items-center justify-between mb-2">
-                    <h4 className="font-medium text-gray-900 text-sm">{score.competencyName}</h4>
-                    <div className={`px-2 py-1 rounded-full text-xs font-medium ${
-                      score.feedbackType === 'strong' ? 'bg-green-100 text-green-800' :
-                      score.feedbackType === 'neutral' ? 'bg-yellow-100 text-yellow-800' :
-                      'bg-red-100 text-red-800'
-                    }`}>
-                      {score.finalScore}%
-                    </div>
-                  </div>
-                  <p className="text-xs text-gray-600 line-clamp-2">{score.feedbackText}</p>
-                </div>
-              ))}
+          <div className="bg-white rounded-xl border border-gray-200 p-6 mb-6">
+            <div className="flex items-center justify-between flex-wrap gap-2 mb-4">
+              <h3 className="text-[11px] font-semibold uppercase tracking-wider text-gray-500">Competency Summary</h3>
+              <div className="flex gap-1">
+                <button type="button" onClick={() => setCompView('cards')} className={`px-2.5 py-1.5 rounded-lg text-xs font-medium border ${compView === 'cards' ? 'bg-gray-100 border-gray-300 text-gray-800' : 'border-gray-200 text-gray-500 hover:text-gray-700'}`}>Cards</button>
+                <button type="button" onClick={() => setCompView('chart')} className={`px-2.5 py-1.5 rounded-lg text-xs font-medium border ${compView === 'chart' ? 'bg-gray-100 border-gray-300 text-gray-800' : 'border-gray-200 text-gray-500 hover:text-gray-700'}`}>Chart</button>
+              </div>
             </div>
+            {compView === 'cards' && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {results.competencyScores.slice(0, 6).map((score) => {
+                  const bandColor = score.feedbackType === 'strong' ? '#81c784' : score.feedbackType === 'neutral' ? '#4fc3f7' : '#f06292';
+                  return (
+                    <div key={score.id} className="bg-gray-50 border border-gray-200 rounded-lg p-3.5">
+                      <div className="text-[11px] font-semibold text-gray-500 uppercase tracking-wide mb-1.5">{score.competencyName}</div>
+                      <div className="flex items-center justify-between">
+                        <span className="font-serif text-2xl font-semibold text-gray-900">{score.finalScore}%</span>
+                        <span className="inline-flex px-2 py-0.5 rounded-full text-[10px] font-semibold" style={{ backgroundColor: `${bandColor}20`, color: bandColor }}>
+                          {score.feedbackType === 'strong' ? 'Proficient' : score.feedbackType === 'neutral' ? 'Approaching' : 'Developing'}
+                        </span>
+                      </div>
+                      <div className="h-1.5 bg-gray-200 rounded-full mt-2 overflow-hidden">
+                        <div className="h-full rounded-full transition-all" style={{ width: `${score.finalScore}%`, backgroundColor: bandColor }} />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+            {compView === 'chart' && (
+              <div className="h-[180px] w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <RechartsBarChart data={results.competencyScores.slice(0, 6).map(s => ({ name: s.competencyName, pct: s.finalScore, fill: s.feedbackType === 'strong' ? '#81c784' : s.feedbackType === 'neutral' ? '#4fc3f7' : '#f06292' }))} margin={{ top: 16, right: 12, left: 12, bottom: 32 }}>
+                    <XAxis dataKey="name" tick={{ fontSize: 10 }} angle={-25} textAnchor="end" height={48} />
+                    <YAxis type="number" domain={[0, 100]} tick={{ fontSize: 10 }} width={28} />
+                    <Bar dataKey="pct" radius={[4, 4, 0, 0]} fill="#4fc3f7">
+                      {results.competencyScores.slice(0, 6).map((s, i) => (
+                        <Cell key={i} fill={s.feedbackType === 'strong' ? '#81c784' : s.feedbackType === 'neutral' ? '#4fc3f7' : '#f06292'} />
+                      ))}
+                    </Bar>
+                  </RechartsBarChart>
+                </ResponsiveContainer>
+              </div>
+            )}
             <div className="mt-4 text-center">
-              <button
-                onClick={() => setActiveTab('competency')}
-                className="text-purple-600 hover:text-purple-700 text-sm font-medium"
-              >
+              <button type="button" onClick={() => setActiveTab('competency')} className="text-purple-600 hover:text-purple-700 text-sm font-medium">
                 View Detailed Competency Analysis →
               </button>
             </div>
           </div>
         )}
 
-        {/* Difficulty Progression Chart / Performance Progression Chart */}
-        <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6 mb-8">
-          <div className="mb-6">
-            <h3 className="text-lg font-bold text-gray-900 mb-2 flex items-center space-x-2 uppercase">
-              <TrendingUp className="h-5 w-5 text-blue-600" />
-              <span>Difficulty Progression</span>
-            </h3>
-            <p className="text-sm text-gray-600">
-              Track how question difficulty adapted based on your performance
-            </p>
-          </div>
+            {/* Next Steps — when not in top band (reference) */}
+            {(() => {
+              const interp = getScoreInterpretation(results.statistics.currentRIT);
+              if (interp.isProficientOrAbove) return null;
+              const weakestComp = results.competencyScores && results.competencyScores.length > 0
+                ? results.competencyScores.reduce((a, b) => (a.finalScore <= b.finalScore ? a : b))
+                : null;
+              return (
+                <div className="bg-amber-50/80 border border-amber-200 rounded-xl p-5 mb-6">
+                  <div className="flex items-center gap-2 mb-2">
+                    <Target className="h-4 w-4 text-amber-600" />
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-amber-700">Next Steps</span>
+                  </div>
+                  <p className="text-sm text-gray-700 leading-relaxed mb-3">
+                    {weakestComp
+                      ? <>Focus on <strong className="text-gray-900">{weakestComp.competencyName}</strong> in your next practice — it&apos;s your lowest competency at {weakestComp.finalScore}%. Even 10 minutes of daily practice can show visible progress by your next assessment.</>
+                      : interp.description}
+                  </p>
+                  <button type="button" className="px-4 py-2 rounded-lg bg-amber-100 border border-amber-300 text-amber-800 font-semibold text-sm hover:bg-amber-200 transition-colors">
+                    → Go to Instructional Areas
+                  </button>
+                </div>
+              );
+            })()}
+
+        {/* Difficulty Progression Chart */}
+        <div className="bg-white rounded-xl border border-gray-200 p-6 mb-6">
+          <h3 className="text-[11px] font-semibold uppercase tracking-wider text-gray-500 mb-2">Difficulty Progression</h3>
+          <p className="text-xs text-gray-500 mb-4">Track how question difficulty adapted based on your performance</p>
           <DifficultyProgressionChart
             data={results.difficultyProgression}
             currentRIT={results.statistics.currentRIT}
@@ -1266,11 +1283,8 @@ const ResultsPage: React.FC = () => {
 
         {/* Previous Assessment Comparison */}
         {results.previousAssessment && (
-          <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6 mb-8">
-            <h3 className="text-lg font-bold text-gray-900 mb-6 flex items-center space-x-2 uppercase">
-              <BarChart3 className="h-5 w-5 text-blue-600" />
-              <span>Progress Comparison</span>
-            </h3>
+          <div className="bg-white rounded-xl border border-gray-200 p-6 mb-6">
+            <h3 className="text-[11px] font-semibold uppercase tracking-wider text-gray-500 mb-4">Progress Comparison</h3>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
               <div className="bg-gradient-to-br from-gray-50 to-gray-100 p-6 rounded-xl border-2 border-gray-200">
                 <div className="flex items-center justify-between mb-4">
@@ -1337,12 +1351,9 @@ const ResultsPage: React.FC = () => {
           </div>
         )}
 
-        {/* Question-by-Question Breakdown */}
-        <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6 mb-8">
-          <h3 className="text-lg font-bold text-gray-900 mb-6 flex items-center space-x-2 uppercase">
-            <BookOpen className="h-5 w-5 text-blue-600" />
-            <span>Question Analysis</span>
-          </h3>
+        {/* Question-by-Question Breakdown — retained current design per user */}
+        <div className="bg-white rounded-xl border border-gray-200 p-6 mb-8">
+          <h3 className="text-[11px] font-semibold uppercase tracking-wider text-gray-500 mb-4">Question-by-Question Analysis</h3>
           <div className="space-y-6">
             {results.responses.map((response, index) => (
               <div key={index} className="bg-white rounded-lg border-2 border-gray-200 overflow-hidden hover:shadow-md transition-shadow">
@@ -1602,6 +1613,19 @@ const ResultsPage: React.FC = () => {
           </div>
         </div>
 
+        {/* Growth Over Time — in Assessment report only, above Performance Analysis */}
+        {growthLoading ? (
+          <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-8 mb-6">
+            <div className="flex items-center justify-center h-64">
+              <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600" />
+            </div>
+          </div>
+        ) : growthData ? (
+          <div className="mb-6">
+            <GrowthOverTimeChart data={growthData} userRole="student" />
+          </div>
+        ) : null}
+
         {/* Performance Analysis Section */}
         <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6 mb-8">
           <h3 className="text-lg font-bold text-gray-900 mb-6 flex items-center space-x-2 uppercase">
@@ -1701,75 +1725,6 @@ const ResultsPage: React.FC = () => {
           </button>
         </div>
           </>
-        )}
-
-        {/* Overall Report Tab Content */}
-        {activeTab === 'overall' && (
-          <div className="space-y-8">
-            {growthLoading ? (
-              <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-8">
-                <div className="flex items-center justify-center h-64">
-                  <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600"></div>
-                </div>
-              </div>
-            ) : growthData ? (
-              <>
-                {/* Growth Chart */}
-                <GrowthOverTimeChart data={growthData} userRole="student" />
-                
-                {/* Competency Growth Summary */}
-                {competencyGrowthData.length > 0 && (
-                  <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-6">
-                    <h3 className="text-lg font-semibold text-gray-900 mb-4 flex items-center space-x-2">
-                      <Brain className="h-5 w-5 text-purple-600" />
-                      <span>Competency Growth Overview</span>
-                    </h3>
-                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                      {competencyGrowthData.slice(0, 6).map((competency) => (
-                        <div key={competency.competencyId} className="bg-gray-50 p-4 rounded-lg border">
-                          <div className="flex items-center justify-between mb-2">
-                            <h4 className="font-medium text-gray-900 text-sm">{competency.competencyName}</h4>
-                            <div className={`px-2 py-1 rounded-full text-xs font-medium ${
-                              competency.growthTrend === 'improving' ? 'bg-green-100 text-green-800' :
-                              competency.growthTrend === 'declining' ? 'bg-red-100 text-red-800' :
-                              'bg-blue-100 text-blue-800'
-                            }`}>
-                              {competency.averageScore}%
-                            </div>
-                          </div>
-                          <div className="flex items-center space-x-2 mb-2">
-                            {competency.growthTrend === 'improving' ? (
-                              <TrendingUp className="h-4 w-4 text-green-600" />
-                            ) : competency.growthTrend === 'declining' ? (
-                              <TrendingDown className="h-4 w-4 text-red-600" />
-                            ) : (
-                              <Target className="h-4 w-4 text-blue-600" />
-                            )}
-                            <span className="text-xs text-gray-600 capitalize">{competency.growthTrend}</span>
-                          </div>
-                          <p className="text-xs text-gray-600 line-clamp-2">{competency.overallFeedback}</p>
-                        </div>
-                      ))}
-                    </div>
-                    <div className="mt-4 text-center">
-                      <button
-                        onClick={() => setActiveTab('competency')}
-                        className="text-purple-600 hover:text-purple-700 text-sm font-medium"
-                      >
-                        View Detailed Competency Analysis →
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </>
-            ) : (
-              <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-8">
-                <div className="text-center">
-                  <p className="text-gray-600">Unable to load growth data.</p>
-                </div>
-              </div>
-            )}
-          </div>
         )}
 
         {/* Competency Analysis Tab Content */}

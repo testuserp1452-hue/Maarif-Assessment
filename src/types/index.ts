@@ -323,6 +323,8 @@ export interface DetailedAssessmentResults {
   };
   responses: AssessmentResult[];
   difficultyProgression: DifficultyProgression[];
+  /** Standards-level performance from questions_competencies (all competencies per question, with parent roll-up). */
+  standardsLevelPerformance?: StandardsLevelRow[];
   previousAssessment: {
     ritScore: number;
     dateTaken: string;
@@ -330,6 +332,19 @@ export interface DetailedAssessmentResults {
     year: number;
   } | null;
   competencyScores?: CompetencyScore[];
+}
+
+export interface StandardsLevelRow {
+  competencyId: number;
+  parentId: number | null;
+  code: string;
+  name: string;
+  attempted: number;
+  correct: number;
+  pct: number;
+  band: string;
+  suggestedAction: string;
+  isParentRow: boolean;
 }
 
 export interface DashboardData {

@@ -2,6 +2,102 @@ import { executeQuery } from '../config/database.js';
 import { gradeAnswerWithAI, generateQuestionDescription, generatePerformanceAnalysis, generateCompetencyRecommendations, generateCompetencyFeedback, generateStudentArchetype } from '../utils/geminiService.js';
 import { computeAndSaveEstimatedLexile, getLexileProgression } from '../utils/lexileEstimation.js';
 
+/**
+ * Build standards-level performance from questions_competencies + competencies (all competencies per question).
+ * Includes parent roll-up: parents get aggregate of their children so child low scores affect parent.
+ * @param {number} assessmentId
+ * @returns {Promise<Array<{ competencyId, parentId, code, name, attempted, correct, pct, band, suggestedAction, isParentRow }>>}
+ */
+async function getStandardsLevelPerformance(assessmentId) {
+  const band = (pct) => pct >= 90 ? 'Mastered' : pct >= 70 ? 'Proficient' : pct >= 50 ? 'Developing' : 'Beginning';
+  const action = (pct) => pct >= 90 ? 'Enrichment' : pct >= 70 ? 'Maintain' : pct >= 50 ? 'Reinforce with practice' : 'Priority for instruction';
+
+  const perCompetency = await executeQuery(`
+    SELECT c.id AS competency_id, c.parent_id, c.code, c.name,
+      COUNT(*) AS attempted,
+      SUM(CASE WHEN ar.is_correct = 1 THEN 1 ELSE 0 END) AS correct
+    FROM assessment_responses ar
+    JOIN questions q ON ar.question_id = q.id
+    JOIN questions_competencies qc ON qc.question_id = q.id
+    JOIN competencies c ON c.id = qc.competency_id
+    WHERE ar.assessment_id = ?
+    GROUP BY c.id, c.parent_id, c.code, c.name
+  `, [assessmentId]);
+
+  if (perCompetency.length === 0) return [];
+
+  const directRows = perCompetency.map(row => {
+    const pct = row.attempted > 0 ? Math.round((row.correct / row.attempted) * 100) : 0;
+    return {
+      competencyId: row.competency_id,
+      parentId: row.parent_id || null,
+      code: row.code,
+      name: row.name,
+      attempted: row.attempted,
+      correct: row.correct,
+      pct,
+      band: band(pct),
+      suggestedAction: action(pct),
+      isParentRow: false
+    };
+  });
+
+  const competencyIdsInResult = new Set(perCompetency.map(r => r.competency_id));
+  const parentIds = new Set(perCompetency.map(r => r.parent_id).filter(id => id != null && Number(id) !== 0));
+
+  const responseData = await executeQuery(`
+    SELECT ar.id AS response_id, ar.question_id, ar.is_correct
+    FROM assessment_responses ar
+    WHERE ar.assessment_id = ?
+  `, [assessmentId]);
+
+  const parentRows = [];
+  for (const pid of parentIds) {
+    if (competencyIdsInResult.has(pid)) continue;
+    const questionIdsForParent = await executeQuery(`
+      SELECT DISTINCT qc.question_id
+      FROM questions_competencies qc
+      JOIN competencies c ON c.id = qc.competency_id
+      WHERE (c.id = ? OR c.parent_id = ?)
+        AND qc.question_id IN (SELECT question_id FROM assessment_responses WHERE assessment_id = ?)
+    `, [pid, pid, assessmentId]);
+    const qids = new Set(questionIdsForParent.map(r => r.question_id));
+    if (qids.size === 0) continue;
+    const responsesForParent = responseData.filter(r => qids.has(r.question_id));
+    const attempted = responsesForParent.length;
+    const correct = responsesForParent.filter(r => r.is_correct === 1).length;
+    const pct = attempted > 0 ? Math.round((correct / attempted) * 100) : 0;
+    const parentInfo = await executeQuery('SELECT id, parent_id, code, name FROM competencies WHERE id = ?', [pid]);
+    if (parentInfo.length === 0) continue;
+    const p = parentInfo[0];
+    parentRows.push({
+      competencyId: p.id,
+      parentId: p.parent_id || null,
+      code: p.code,
+      name: p.name,
+      attempted,
+      correct,
+      pct,
+      band: band(pct),
+      suggestedAction: action(pct),
+      isParentRow: true
+    });
+  }
+
+  const allRows = [...directRows, ...parentRows];
+  allRows.sort((a, b) => {
+    const aTop = !a.parentId || a.parentId === 0;
+    const bTop = !b.parentId || b.parentId === 0;
+    if (aTop && !bTop) return -1;
+    if (!aTop && bTop) return 1;
+    if (a.parentId !== b.parentId) return (a.parentId || 0) - (b.parentId || 0);
+    if (a.isParentRow && !b.isParentRow) return -1;
+    if (!a.isParentRow && b.isParentRow) return 1;
+    return a.competencyId - b.competencyId;
+  });
+  return allRows;
+}
+
 // Seeded random number generator for deterministic shuffling
 function seededRandom(seed) {
   let value = seed;
@@ -1828,6 +1924,8 @@ export const getAssessmentResults = async (req, res) => {
       isCorrect: response.is_correct
     }));
 
+    const standardsLevelPerformance = await getStandardsLevelPerformance(assessmentId);
+
     res.json({
       assessment: {
         id: assessment.id,
@@ -1854,6 +1952,7 @@ export const getAssessmentResults = async (req, res) => {
       },
       responses: formattedResponses,
       difficultyProgression: difficultyProgression,
+      standardsLevelPerformance,
       previousAssessment: previousAssessment.length > 0 ? {
         ritScore: previousAssessment[0].rit_score,
         dateTaken: previousAssessment[0].date_taken,
@@ -2316,6 +2415,7 @@ export const getLatestAssessmentDetails = async (req, res) => {
       },
       responses: formattedResponses,
       difficultyProgression: difficultyProgression,
+      standardsLevelPerformance: await getStandardsLevelPerformance(assessmentId),
       previousAssessment: previousAssessment.length > 0 ? {
         ritScore: previousAssessment[0].rit_score,
         dateTaken: previousAssessment[0].date_taken,
