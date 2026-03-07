@@ -1,5 +1,5 @@
 import { executeQuery } from '../config/database.js';
-import { gradeAnswerWithAI, generateQuestionDescription, generatePerformanceAnalysis, generateCompetencyRecommendations, generateCompetencyFeedback, generateStudentArchetype } from '../utils/geminiService.js';
+import { gradeAnswerWithAI, generateQuestionDescription, generatePerformanceAnalysis, generateCompetencyRecommendations, generateCompetencyFeedback, generateCompetencyInterpretation, generateStudentArchetype } from '../utils/geminiService.js';
 import { computeAndSaveEstimatedLexile, getLexileProgression } from '../utils/lexileEstimation.js';
 
 /**
@@ -2774,11 +2774,12 @@ export const getCompetencyScores = async (req, res) => {
       });
     }
 
-    // Get competency scores for this assessment
+    // Get competency scores for this assessment (include parent_id for hierarchy)
     let competencyScores = await executeQuery(`
       SELECT 
         scs.id,
         scs.competency_id as competencyId,
+        c.parent_id as parentId,
         c.code as competencyCode,
         c.name as competencyName,
         scs.questions_attempted as questionsAttempted,
@@ -2803,6 +2804,7 @@ export const getCompetencyScores = async (req, res) => {
         SELECT 
           acb.id,
           acb.competency_id as competencyId,
+          c.parent_id as parentId,
           c.code as competencyCode,
           c.name as competencyName,
           acb.questions_attempted as questionsAttempted,
@@ -2829,6 +2831,44 @@ export const getCompetencyScores = async (req, res) => {
 
       console.log(`Found ${breakdownScores.length} competency scores in assessment_competency_breakdown for assessment ${assessmentId}`);
       competencyScores = breakdownScores;
+    }
+
+    // Load stored short interpretations (so we don't re-call AI on refresh)
+    let stored = [];
+    try {
+      stored = await executeQuery(
+        'SELECT competency_id as competencyId, interpretation FROM competency_interpretations WHERE assessment_id = ?',
+        [assessmentId]
+      );
+    } catch (e) {
+      // Table might not exist yet (migration not run)
+    }
+    const interpretationByCompetency = {};
+    for (const row of stored) interpretationByCompetency[row.competencyId] = row.interpretation;
+
+    for (const score of competencyScores) {
+      let text = interpretationByCompetency[score.competencyId];
+      if (text && text.trim()) {
+        score.feedbackText = text;
+        continue;
+      }
+      // Generate once and store for this assessment+competency
+      try {
+        text = await generateCompetencyInterpretation({
+          competencyCode: score.competencyCode || '',
+          competencyName: score.competencyName || '',
+          finalScore: Number(score.finalScore) || 0
+        });
+        score.feedbackText = text;
+        await executeQuery(
+          'INSERT INTO competency_interpretations (assessment_id, competency_id, interpretation) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE interpretation = VALUES(interpretation)',
+          [assessmentId, score.competencyId, text]
+        );
+        interpretationByCompetency[score.competencyId] = text;
+      } catch (err) {
+        console.error('Error generating/storing interpretation for competency', score.competencyId, err);
+        if (!score.feedbackText) score.feedbackText = '';
+      }
     }
 
     res.json(competencyScores);
@@ -3285,6 +3325,7 @@ export const generateCompetencyRecommendationsEndpoint = async (req, res) => {
         SELECT 
           acb.id,
           acb.competency_id as competencyId,
+          c.parent_id as parentId,
           c.code as competencyCode,
           c.name as competencyName,
           acb.questions_attempted as questionsAttempted,
@@ -3401,6 +3442,7 @@ export const generateCompetencyFeedbackEndpoint = async (req, res) => {
         SELECT 
           acb.id,
           acb.competency_id as competencyId,
+          c.parent_id as parentId,
           c.code as competencyCode,
           c.name as competencyName,
           acb.questions_attempted as questionsAttempted,

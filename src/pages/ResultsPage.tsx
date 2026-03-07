@@ -13,7 +13,7 @@ import {
   Bar,
   Cell
 } from 'recharts';
-import { DetailedAssessmentResults, CompetencyScore, CompetencyGrowthData, DashboardData, Subject } from '../types';
+import { DetailedAssessmentResults, CompetencyScore, CompetencyGrowthData, DashboardData, Subject, StandardsLevelRow } from '../types';
 import { getScoreInterpretation, getScalePosition, getFrameworkLine, SCORE_CALCULATION_LINE } from '../utils/scoreInterpretation';
 import Navigation from '../components/Navigation';
 import StudentSidebar from '../components/StudentSidebar';
@@ -46,6 +46,24 @@ import {
   Star,
   AlertCircle
 } from 'lucide-react';
+
+type StandardsLevelTreeNode = { item: StandardsLevelRow; children: StandardsLevelTreeNode[] };
+function buildStandardsLevelTree(rows: StandardsLevelRow[]): StandardsLevelTreeNode[] {
+  if (!rows || rows.length === 0) return [];
+  const byId = new Map<number, StandardsLevelTreeNode>();
+  rows.forEach(r => byId.set(r.competencyId, { item: r, children: [] }));
+  const roots: StandardsLevelTreeNode[] = [];
+  rows.forEach(r => {
+    const node = byId.get(r.competencyId)!;
+    const parentId = r.parentId ?? 0;
+    if (!parentId || !byId.has(parentId)) roots.push(node);
+    else byId.get(parentId)!.children.push(node);
+  });
+  const sortByCode = (nodes: StandardsLevelTreeNode[]) => nodes.sort((a, b) => (a.item.code || '').localeCompare(b.item.code || ''));
+  sortByCode(roots);
+  roots.forEach(r => { if (r.children.length) sortByCode(r.children); });
+  return roots;
+}
 
 const ResultsPage: React.FC = () => {
   const location = useLocation();
@@ -80,6 +98,7 @@ const ResultsPage: React.FC = () => {
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [subjects, setSubjects] = useState<Subject[]>([]);
   const competencyDataFetched = useRef(false);
+  const lastCompetencyAssessmentId = useRef<number | null>(null);
   const [dokView, setDokView] = useState<'bars' | 'chart'>('bars');
   const [compView, setCompView] = useState<'cards' | 'chart'>('cards');
   
@@ -89,6 +108,19 @@ const ResultsPage: React.FC = () => {
   const [selectedAssessment, setSelectedAssessment] = useState<string>('all');
   const [currentPage, setCurrentPage] = useState(1);
   const itemsPerPage = 10;
+  const [standardsLevelExpanded, setStandardsLevelExpanded] = useState<Set<number>>(() => new Set());
+  const standardsLevelExpandedInitialized = useRef(false);
+
+  const standardsLevelTree = React.useMemo(
+    () => buildStandardsLevelTree(results?.standardsLevelPerformance || []),
+    [results?.standardsLevelPerformance]
+  );
+  useEffect(() => {
+    if (standardsLevelTree.length > 0 && !standardsLevelExpandedInitialized.current) {
+      standardsLevelExpandedInitialized.current = true;
+      setStandardsLevelExpanded(new Set(standardsLevelTree.map(n => n.item.competencyId)));
+    }
+  }, [standardsLevelTree.length]);
 
   useEffect(() => {
     // Check if we have detailed results or basic results
@@ -341,46 +373,38 @@ const ResultsPage: React.FC = () => {
     }
   }, [activeTab, results, growthData, growthLoading]);
 
-  // Fetch competency data when switching to competency tab
+  // Fetch competency scores when results load so Assessment report has data (Performance Distribution, Competency Report, Overview)
   useEffect(() => {
-    if (activeTab === 'competency' && results && !competencyLoading && !competencyDataFetched.current) {
-      setCompetencyLoading(true);
+    const assessmentId = results?.assessment?.id;
+    if (!assessmentId) return;
+    if (lastCompetencyAssessmentId.current === assessmentId) return;
+
+    lastCompetencyAssessmentId.current = assessmentId;
+    setCompetencyScores([]);
+    setCompetencyLoading(true);
+    studentAPI.getCompetencyScores(assessmentId)
+      .then((data) => {
+        setCompetencyScores(Array.isArray(data) ? data : []);
+      })
+      .catch((err) => {
+        console.error('Error fetching competency scores for assessment report:', err);
+        setCompetencyScores([]);
+      })
+      .finally(() => setCompetencyLoading(false));
+  }, [results?.assessment?.id]);
+
+  // Fetch competency growth data when switching to competency tab
+  useEffect(() => {
+    if (activeTab === 'competency' && results && !competencyDataFetched.current) {
       competencyDataFetched.current = true;
-      
-      import('../services/api').then(({ studentAPI }) => {
-        const promises = [];
-        
-        // Fetch current assessment competency scores
-        if (results.assessment.id) {
-          promises.push(
-            studentAPI.getCompetencyScores(results.assessment.id)
-              .then(data => setCompetencyScores(data))
-              .catch(error => {
-                console.error('Error fetching competency scores:', error);
-                setCompetencyScores([]);
-              })
-          );
-        }
-        
-        // Fetch competency growth data using the actual subject ID from results
-        const competencySubjectId = results.assessment?.subjectId;
-        if (competencySubjectId) {
-          promises.push(
-            studentAPI.getCompetencyGrowth(competencySubjectId)
-              .then(data => setCompetencyGrowthData(data))
-              .catch(error => {
-                console.error('Error fetching competency growth:', error);
-                setCompetencyGrowthData([]);
-              })
-          );
-        }
-        
-        Promise.all(promises).finally(() => {
-          setCompetencyLoading(false);
-        });
-      });
+      const competencySubjectId = results.assessment?.subjectId;
+      if (competencySubjectId) {
+        studentAPI.getCompetencyGrowth(competencySubjectId)
+          .then((data) => setCompetencyGrowthData(data))
+          .catch(() => setCompetencyGrowthData([]));
+      }
     }
-  }, [activeTab, results, competencyLoading]);
+  }, [activeTab, results]);
 
   // Fetch Lexile progression when switching to Lexile tab
   useEffect(() => {
@@ -937,10 +961,11 @@ const ResultsPage: React.FC = () => {
                       />
                     </div>
                     <div className="flex justify-between w-[210px] mt-1.5 text-[10px] text-gray-500 font-mono">
-                      <span><span className="block">100</span><span className="text-[9px] text-pink-500">Beg.</span></span>
-                      <span><span className="block">200</span><span className="text-[9px] text-blue-400">App.</span></span>
-                      <span><span className="block">300</span><span className="text-[9px] text-green-500">Prof.</span></span>
-                      <span><span className="block">350</span><span className="text-[9px] text-purple-500">Adv.</span></span>
+                      <span><span className="block">100-150</span><span className="text-[9px] text-pink-500">Beg.</span></span>
+                      <span><span className="block">151-200</span><span className="text-[9px] text-orange-500">Dev.</span></span>
+                      <span><span className="block">201-250</span><span className="text-[9px] text-blue-400">App.</span></span>
+                      <span><span className="block">251-300</span><span className="text-[9px] text-green-500">Prof.</span></span>
+                      <span><span className="block">301-350</span><span className="text-[9px] text-purple-500">Adv.</span></span>
                     </div>
                     {ritChange && (
                       <div className={`mt-3 inline-flex items-center gap-1 px-2 py-1 rounded-full text-xs font-semibold ${ritChange.isPositive ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>
@@ -1044,7 +1069,9 @@ const ResultsPage: React.FC = () => {
         </div>
 
         {/* Assessment Report Tab Content */}
-        {activeTab === 'assessment' && (
+        {activeTab === 'assessment' && (() => {
+          const assessmentCompetencies = (results?.competencyScores?.length ? results.competencyScores : competencyScores) || [];
+          return (
           <>
             {/* Lexile summary (English only) — reference: card with Lexile value, range, View full report */}
             {/english|ela|reading|language/i.test(results.assessment.subjectName || '') && results.statistics.estimatedLexile != null && (
@@ -1074,6 +1101,14 @@ const ResultsPage: React.FC = () => {
                     View full Lexile Report →
                   </button>
                 </div>
+              </div>
+            )}
+
+            {/* Competency data loading — show when fetching for Assessment report */}
+            {competencyLoading && assessmentCompetencies.length === 0 && (
+              <div className="bg-white rounded-xl border border-gray-200 p-8 mb-6 flex items-center justify-center gap-3">
+                <div className="animate-spin rounded-full h-8 w-8 border-2 border-blue-600 border-t-transparent" />
+                <span className="text-gray-600">Loading competency reports…</span>
               </div>
             )}
 
@@ -1138,14 +1173,63 @@ const ResultsPage: React.FC = () => {
               );
             })()}
 
-            {/* Standards-level performance — ONLY from questions_competencies + competencies (never from questions.standard) */}
-            {results.standardsLevelPerformance && results.standardsLevelPerformance.length > 0 && (() => {
+            {/* Standards-level performance — hierarchical with expand/collapse (same schema as Competency Overview) */}
+            {results.standardsLevelPerformance && results.standardsLevelPerformance.length > 0 && standardsLevelTree.length > 0 && (() => {
               const bandColor: Record<string, string> = { Beginning: '#f06292', Developing: '#ffb74d', Approaching: '#4fc3f7', Proficient: '#81c784', Mastered: '#81c784', Advanced: '#ab47bc' };
-              const rows = results.standardsLevelPerformance;
+              const toggleExpanded = (id: number) => {
+                setStandardsLevelExpanded(prev => {
+                  const next = new Set(prev);
+                  if (next.has(id)) next.delete(id);
+                  else next.add(id);
+                  return next;
+                });
+              };
+              const renderRow = (node: StandardsLevelTreeNode, depth: number, rowIndex: { current: number }): React.ReactNode => {
+                const row = node.item;
+                const name = row.name && String(row.name).trim();
+                const code = row.code && String(row.code).trim();
+                const hasChildren = node.children.length > 0;
+                const isExpanded = standardsLevelExpanded.has(row.competencyId);
+                const isEven = rowIndex.current++ % 2 === 0;
+                return (
+                  <React.Fragment key={row.competencyId + (row.isParentRow ? '-parent' : '')}>
+                    <tr className={`border-b border-gray-100 hover:bg-gray-50/50 ${row.isParentRow ? 'bg-gray-50/70 font-medium' : ''} ${isEven ? 'bg-white' : 'bg-gray-50/30'}`}>
+                      <td className="py-2.5 px-3 align-middle">
+                        <div className="flex items-center gap-1" style={{ paddingLeft: depth * 20 }}>
+                          {hasChildren ? (
+                            <button type="button" onClick={() => toggleExpanded(row.competencyId)} className="p-0.5 rounded hover:bg-gray-200 text-gray-600" aria-label={isExpanded ? 'Collapse' : 'Expand'}>
+                              {isExpanded ? <ChevronDown className="h-4 w-4 shrink-0" /> : <ChevronRight className="h-4 w-4 shrink-0" />}
+                            </button>
+                          ) : (
+                            <span className="w-5 inline-block" />
+                          )}
+                          <span className="font-medium text-gray-900">{name || code || '—'}</span>
+                          {code && name !== code && (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-gray-200 text-gray-700">
+                              {code}
+                            </span>
+                          )}
+                          {row.isParentRow && <span className="ml-1.5 text-[10px] text-gray-400">(roll-up)</span>}
+                        </div>
+                      </td>
+                      <td className="py-2.5 px-3 align-middle">{row.attempted}</td>
+                      <td className="py-2.5 px-3 font-mono font-semibold text-gray-900 align-middle">{row.pct}%</td>
+                      <td className="py-2.5 px-3 align-middle">
+                        <span className="inline-flex px-2 py-0.5 rounded-full text-[11px] font-semibold" style={{ backgroundColor: `${bandColor[row.band] || '#e5e7eb'}20`, color: bandColor[row.band] || '#374151' }}>
+                          {row.band}
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-3 text-gray-500 text-xs align-middle">{row.suggestedAction}</td>
+                    </tr>
+                    {hasChildren && isExpanded && node.children.map(child => renderRow(child, depth + 1, rowIndex))}
+                  </React.Fragment>
+                );
+              };
+              const rowIndex = { current: 0 };
               return (
                 <div className="bg-white rounded-xl border border-gray-200 p-6 mb-6 overflow-x-auto">
                   <h3 className="text-[11px] font-semibold uppercase tracking-wider text-gray-500 mb-4">Standards-Level Performance</h3>
-                  <p className="text-xs text-gray-500 mb-3">Based only on competencies linked via questions_competencies (CCSS ELA / framework). Parent rows show roll-up of child performance. The questions.standard field is not used.</p>
+                  <p className="text-[10px] text-gray-400 mb-3">Based only on competencies linked via question competencies (CCSS ELA / framework). Parent rows show roll-up of child performance.</p>
                   <table className="w-full text-sm border-collapse">
                     <thead>
                       <tr className="border-b border-gray-200">
@@ -1157,33 +1241,7 @@ const ResultsPage: React.FC = () => {
                       </tr>
                     </thead>
                     <tbody>
-                      {rows.map((row: any, i: number) => {
-                        const name = row.name && String(row.name).trim();
-                        const code = row.code && String(row.code).trim();
-                        const showCodeSeparately = code && name !== code;
-                        return (
-                          <tr
-                            key={row.competencyId + (row.isParentRow ? '-parent' : '') + i}
-                            className={`border-b border-gray-100 hover:bg-gray-50/50 ${row.isParentRow ? 'bg-gray-50/70 font-medium' : ''} ${row.parentId && !row.isParentRow ? 'bg-white' : ''}`}
-                          >
-                            <td className="py-2.5 px-3">
-                              <div className={row.parentId && !row.isParentRow ? 'pl-6 border-l-2 border-gray-200' : ''}>
-                                <span className="font-medium text-gray-900">{name || code || '—'}</span>
-                                {showCodeSeparately && <span className="ml-1.5 font-mono text-[11px] bg-gray-100 px-1.5 py-0.5 rounded text-blue-600">{code}</span>}
-                                {row.isParentRow && <span className="ml-1.5 text-[10px] text-gray-400">(roll-up)</span>}
-                              </div>
-                            </td>
-                            <td className="py-2.5 px-3">{row.attempted}</td>
-                            <td className="py-2.5 px-3 font-mono font-semibold text-gray-900">{row.pct}%</td>
-                            <td className="py-2.5 px-3">
-                              <span className="inline-flex px-2 py-0.5 rounded-full text-[11px] font-semibold" style={{ backgroundColor: `${bandColor[row.band] || '#e5e7eb'}20`, color: bandColor[row.band] || '#374151' }}>
-                                {row.band}
-                              </span>
-                            </td>
-                            <td className="py-2.5 px-3 text-gray-500 text-xs">{row.suggestedAction}</td>
-                          </tr>
-                        );
-                      })}
+                      {standardsLevelTree.map(node => renderRow(node, 0, rowIndex))}
                     </tbody>
                   </table>
                 </div>
@@ -1191,7 +1249,7 @@ const ResultsPage: React.FC = () => {
             })()}
 
         {/* Competency Summary — Cards / Chart toggle (reference) */}
-        {results.competencyScores && results.competencyScores.length > 0 && (
+        {assessmentCompetencies.length > 0 && (
           <div className="bg-white rounded-xl border border-gray-200 p-6 mb-6">
             <div className="flex items-center justify-between flex-wrap gap-2 mb-4">
               <h3 className="text-[11px] font-semibold uppercase tracking-wider text-gray-500">Competency Summary</h3>
@@ -1202,7 +1260,7 @@ const ResultsPage: React.FC = () => {
             </div>
             {compView === 'cards' && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {results.competencyScores.slice(0, 6).map((score) => {
+                {assessmentCompetencies.slice(0, 6).map((score) => {
                   const bandColor = score.feedbackType === 'strong' ? '#81c784' : score.feedbackType === 'neutral' ? '#4fc3f7' : '#f06292';
                   return (
                     <div key={score.id} className="bg-gray-50 border border-gray-200 rounded-lg p-3.5">
@@ -1224,11 +1282,11 @@ const ResultsPage: React.FC = () => {
             {compView === 'chart' && (
               <div className="h-[180px] w-full">
                 <ResponsiveContainer width="100%" height="100%">
-                  <RechartsBarChart data={results.competencyScores.slice(0, 6).map(s => ({ name: s.competencyName, pct: s.finalScore, fill: s.feedbackType === 'strong' ? '#81c784' : s.feedbackType === 'neutral' ? '#4fc3f7' : '#f06292' }))} margin={{ top: 16, right: 12, left: 12, bottom: 32 }}>
+                  <RechartsBarChart data={assessmentCompetencies.slice(0, 6).map(s => ({ name: s.competencyName, pct: s.finalScore, fill: s.feedbackType === 'strong' ? '#81c784' : s.feedbackType === 'neutral' ? '#4fc3f7' : '#f06292' }))} margin={{ top: 16, right: 12, left: 12, bottom: 32 }}>
                     <XAxis dataKey="name" tick={{ fontSize: 10 }} angle={-25} textAnchor="end" height={48} />
                     <YAxis type="number" domain={[0, 100]} tick={{ fontSize: 10 }} width={28} />
                     <Bar dataKey="pct" radius={[4, 4, 0, 0]} fill="#4fc3f7">
-                      {results.competencyScores.slice(0, 6).map((s, i) => (
+                      {assessmentCompetencies.slice(0, 6).map((s, i) => (
                         <Cell key={i} fill={s.feedbackType === 'strong' ? '#81c784' : s.feedbackType === 'neutral' ? '#4fc3f7' : '#f06292'} />
                       ))}
                     </Bar>
@@ -1248,8 +1306,8 @@ const ResultsPage: React.FC = () => {
             {(() => {
               const interp = getScoreInterpretation(results.statistics.currentRIT);
               if (interp.isProficientOrAbove) return null;
-              const weakestComp = results.competencyScores && results.competencyScores.length > 0
-                ? results.competencyScores.reduce((a, b) => (a.finalScore <= b.finalScore ? a : b))
+              const weakestComp = assessmentCompetencies.length > 0
+                ? assessmentCompetencies.reduce((a, b) => (a.finalScore <= b.finalScore ? a : b))
                 : null;
               return (
                 <div className="bg-amber-50/80 border border-amber-200 rounded-xl p-5 mb-6">
@@ -1262,9 +1320,6 @@ const ResultsPage: React.FC = () => {
                       ? <>Focus on <strong className="text-gray-900">{weakestComp.competencyName}</strong> in your next practice — it&apos;s your lowest competency at {weakestComp.finalScore}%. Even 10 minutes of daily practice can show visible progress by your next assessment.</>
                       : interp.description}
                   </p>
-                  <button type="button" className="px-4 py-2 rounded-lg bg-amber-100 border border-amber-300 text-amber-800 font-semibold text-sm hover:bg-amber-200 transition-colors">
-                    → Go to Instructional Areas
-                  </button>
                 </div>
               );
             })()}
@@ -1725,7 +1780,8 @@ const ResultsPage: React.FC = () => {
           </button>
         </div>
           </>
-        )}
+          );
+        })()}
 
         {/* Competency Analysis Tab Content */}
         {activeTab === 'competency' && (

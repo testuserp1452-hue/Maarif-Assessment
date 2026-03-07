@@ -377,6 +377,7 @@ export interface AssignmentDurationInfo {
 export interface CompetencyScore {
   id: number;
   competencyId: number;
+  parentId?: number | null;
   competencyCode: string;
   competencyName: string;
   questionsAttempted: number;

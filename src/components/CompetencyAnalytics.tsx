@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, LineChart, Line, PieChart, Pie, Cell } from 'recharts';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell } from 'recharts';
 import { 
   Brain, 
   TrendingUp, 
@@ -9,8 +9,28 @@ import {
   AlertTriangle, 
   Star,
   Award,
-  Lightbulb
+  Lightbulb,
+  ChevronRight,
+  ChevronDown
 } from 'lucide-react';
+
+type CompetencyTreeNode = { item: CompetencyScore; children: CompetencyTreeNode[] };
+function buildCompetencyTree(scores: CompetencyScore[]): CompetencyTreeNode[] {
+  if (scores.length === 0) return [];
+  const byId = new Map<number, CompetencyTreeNode>();
+  scores.forEach(s => byId.set(s.competencyId, { item: s, children: [] }));
+  const roots: CompetencyTreeNode[] = [];
+  scores.forEach(s => {
+    const node = byId.get(s.competencyId)!;
+    const parentId = s.parentId ?? 0;
+    if (!parentId || !byId.has(parentId)) roots.push(node);
+    else byId.get(parentId)!.children.push(node);
+  });
+  const sortByCode = (nodes: CompetencyTreeNode[]) => nodes.sort((a, b) => (a.item.competencyCode || '').localeCompare(b.item.competencyCode || ''));
+  sortByCode(roots);
+  roots.forEach(r => { if (r.children.length) sortByCode(r.children); });
+  return roots;
+}
 import { CompetencyScore, CompetencyGrowthData } from '../types';
 import { studentAPI } from '../services/api';
 
@@ -46,8 +66,15 @@ const CompetencyAnalytics: React.FC<CompetencyAnalyticsProps> = ({
   const [recommendations, setRecommendations] = useState<CompetencyRecommendations | null>(null);
   const [recommendationsLoading, setRecommendationsLoading] = useState(false);
   const [hasFetched, setHasFetched] = useState(false);
-  const [competencyFeedbacks, setCompetencyFeedbacks] = useState<Record<number, { feedback: string; loading: boolean }>>({});
-
+  const [competencyOverviewExpanded, setCompetencyOverviewExpanded] = useState<Set<number>>(() => new Set());
+  const competencyExpandedInitialized = useRef(false);
+  const competencyTree = useMemo(() => buildCompetencyTree(currentScores), [currentScores]);
+  useEffect(() => {
+    if (competencyTree.length > 0 && !competencyExpandedInitialized.current) {
+      competencyExpandedInitialized.current = true;
+      setCompetencyOverviewExpanded(new Set(competencyTree.map(n => n.item.competencyId)));
+    }
+  }, [competencyTree.length]);
   useEffect(() => {
     // Only fetch once when assessmentId is available and we have scores
     if (assessmentId && currentScores.length > 0 && !hasFetched && !recommendationsLoading) {
@@ -55,44 +82,6 @@ const CompetencyAnalytics: React.FC<CompetencyAnalyticsProps> = ({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [assessmentId, currentScores.length]);
-
-  // Fetch AI-generated feedback for each competency
-  useEffect(() => {
-    if (assessmentId && currentScores.length > 0) {
-      currentScores.forEach((score) => {
-        // Only fetch if we haven't already fetched for this competency
-        if (!competencyFeedbacks[score.competencyId] && !competencyFeedbacks[score.competencyId]?.loading) {
-          fetchCompetencyFeedback(score.competencyId);
-        }
-      });
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [assessmentId, currentScores]);
-
-  const fetchCompetencyFeedback = async (competencyId: number) => {
-    if (!assessmentId) return;
-
-    // Mark as loading
-    setCompetencyFeedbacks(prev => ({
-      ...prev,
-      [competencyId]: { feedback: '', loading: true }
-    }));
-
-    try {
-      const data = await studentAPI.getCompetencyFeedback(assessmentId, competencyId);
-      setCompetencyFeedbacks(prev => ({
-        ...prev,
-        [competencyId]: { feedback: data.feedback, loading: false }
-      }));
-    } catch (error) {
-      console.error(`Failed to fetch feedback for competency ${competencyId}:`, error);
-      // Keep existing feedback or set empty
-      setCompetencyFeedbacks(prev => ({
-        ...prev,
-        [competencyId]: { feedback: '', loading: false }
-      }));
-    }
-  };
 
   const fetchCompetencyRecommendations = async () => {
     if (!assessmentId || hasFetched || currentScores.length === 0) {
@@ -166,381 +155,156 @@ const CompetencyAnalytics: React.FC<CompetencyAnalyticsProps> = ({
   };
 
   // Get earned competencies (strong performance - typically >= 80% or feedbackType === 'strong')
-  const chartData = currentScores.map(score => ({
-    name: score.competencyName,
-    score: Number(score.finalScore) || 0,
-    attempted: Number(score.questionsAttempted) || 0,
-    correct: Number(score.questionsCorrect) || 0,
-    accuracy: Number(score.questionsAttempted) > 0 ? (Number(score.questionsCorrect) / Number(score.questionsAttempted)) * 100 : 0
-  }));
-
-  const pieData = currentScores.map(score => ({
-    name: score.competencyName,
-    value: Number(score.finalScore) || 0,
-    color: score.feedbackType === 'strong' ? '#10B981' : 
-           score.feedbackType === 'neutral' ? '#F59E0B' : '#EF4444'
-  }));
-
-  // Debug logging
-  console.log('Current Scores:', currentScores);
-  console.log('Pie Data:', pieData);
-  console.log('Pie Data Values:', pieData.map(item => ({ name: item.name, value: item.value, type: typeof item.value })));
+  const sorted = [...currentScores].sort((a, b) => (Number(b.finalScore) || 0) - (Number(a.finalScore) || 0));
+  const top3 = sorted.slice(0, 3);
+  const bottom3 = sorted.slice(-3).reverse();
+  const byId = [...currentScores].sort((a, b) => a.competencyId - b.competencyId);
+  const truncate = (str: string, max: number) => (str.length > max ? str.slice(0, max) + '...' : str);
+  const barData = byId.map((s, i) => {
+    const pct = Number(s.finalScore) || 0;
+    const fullName = s.competencyName || s.competencyCode || `C${i + 1}`;
+    const barColor = pct >= 75 ? '#5DADE2' : pct >= 50 ? '#E6B800' : '#FF6B81';
+    return {
+      code: s.competencyCode || `C${i + 1}`,
+      name: truncate(fullName, 15),
+      fullName,
+      pct,
+      fill: barColor
+    };
+  });
 
   return (
     <div className="space-y-6">
-      {/* Competency Overview Header */}
-      <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-6">
-        <div className="flex items-center space-x-3 mb-4">
-          <div className="p-2 bg-purple-100 rounded-lg">
-            <Brain className="h-6 w-6 text-purple-600" />
-          </div>
-          <div>
-            <h3 className="text-lg font-semibold text-gray-900">Competency Analysis</h3>
-            <p className="text-sm text-gray-600">
-              Detailed breakdown of your performance across different skill areas
-            </p>
+      {/* Competency Report — bar chart + Top 3 / Bottom 3 (screenshot style) */}
+      {currentScores.length > 0 && (
+        <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
+          <h3 className="text-lg font-bold text-gray-900 mb-4">Competency Report</h3>
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <div className="lg:col-span-2 min-w-0">
+              <h4 className="text-base font-semibold text-gray-900 mb-3">Competency Bar Chart</h4>
+              <div className="h-[520px]" style={{ contain: 'layout paint' }}>
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={barData} margin={{ top: 20, right: 12, left: 12, bottom: 64 }} barCategoryGap="2%">
+                    <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" horizontal={true} vertical={false} />
+                    <XAxis dataKey="name" height={72} interval={0} tick={{ fontSize: 9 }} angle={-90} textAnchor="end" tickMargin={4} />
+                    <YAxis type="number" domain={[0, 100]} tick={{ fontSize: 11 }} width={32} />
+                    <Bar dataKey="pct" radius={[4, 4, 0, 0]} barSize={36} isAnimationActive={false} label={{ position: 'top', fontSize: 11, fontWeight: 'bold', fill: '#374151', formatter: (v: unknown) => `${v != null ? v : 0}%` }}>
+                      {barData.map((d, i) => (
+                        <Cell key={i} fill={d.fill} />
+                      ))}
+                    </Bar>
+                    <Tooltip formatter={(v: number) => [`${v}%`, 'Score']} contentStyle={{ borderRadius: 8 }} labelFormatter={(_, payload) => (payload?.[0]?.payload?.fullName ?? _)} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </div>
+            <div className="space-y-5">
+              <div className="bg-gray-100/80 rounded-xl p-5 border border-gray-200">
+                <h4 className="text-base font-bold text-gray-900 mb-4">Top 3 Competencies</h4>
+                <div className="grid grid-cols-3 gap-4 items-start">
+                  {top3.map((s) => (
+                    <div key={s.competencyId} className="flex flex-col items-center text-center min-w-0">
+                      <div className="relative w-20 h-20 mb-3 flex-shrink-0">
+                        <svg className="w-20 h-20 -rotate-90" viewBox="0 0 36 36">
+                          <path className="text-gray-200" stroke="currentColor" strokeWidth="4" fill="none" d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" />
+                          <path className="text-emerald-500" stroke="currentColor" strokeWidth="4" strokeDasharray={`${Number(s.finalScore) || 0}, ${100 - (Number(s.finalScore) || 0)}`} fill="none" strokeLinecap="round" d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" />
+                        </svg>
+                        <span className="absolute inset-0 flex items-center justify-center text-xs font-bold text-gray-900">{s.finalScore}%</span>
+                      </div>
+                      <span className="text-xs text-gray-600 leading-tight mb-0.5">{s.competencyName}</span>
+                      <span className="text-[10px] font-semibold text-gray-700">{s.competencyCode || `C${s.competencyId}`}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+              <div className="bg-gray-100/80 rounded-xl p-5 border border-gray-200">
+                <h4 className="text-base font-bold text-gray-900 mb-4">Bottom 3 Competencies</h4>
+                <div className="grid grid-cols-3 gap-4 items-start">
+                  {bottom3.map((s) => (
+                    <div key={s.competencyId} className="flex flex-col items-center text-center min-w-0">
+                      <div className="relative w-20 h-20 mb-3 flex-shrink-0">
+                        <svg className="w-20 h-20 -rotate-90" viewBox="0 0 36 36">
+                          <path className="text-gray-200" stroke="currentColor" strokeWidth="4" fill="none" d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" />
+                          <path className="text-red-500" stroke="currentColor" strokeWidth="4" strokeDasharray={`${Number(s.finalScore) || 0}, ${100 - (Number(s.finalScore) || 0)}`} fill="none" strokeLinecap="round" d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" />
+                        </svg>
+                        <span className="absolute inset-0 flex items-center justify-center text-xs font-bold text-gray-900">{s.finalScore}%</span>
+                      </div>
+                      <span className="text-xs text-gray-600 leading-tight mb-0.5">{s.competencyName}</span>
+                      <span className="text-[10px] font-semibold text-gray-700">{s.competencyCode || `C${s.competencyId}`}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
           </div>
         </div>
+      )}
 
-        {/* Summary Stats */}
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
-          <div className="bg-emerald-50 p-4 rounded-lg border border-emerald-200">
-            <div className="flex items-center space-x-2">
-              <CheckCircle className="h-5 w-5 text-emerald-600" />
-              <span className="text-sm font-medium text-emerald-700">Strong Areas</span>
-            </div>
-            <div className="text-2xl font-bold text-emerald-900 mt-1">
-              {currentScores.filter(s => s.feedbackType === 'strong').length}
-            </div>
-          </div>
-
-          <div className="bg-yellow-50 p-4 rounded-lg border border-yellow-200">
-            <div className="flex items-center space-x-2">
-              <Target className="h-5 w-5 text-yellow-600" />
-              <span className="text-sm font-medium text-yellow-700">Developing</span>
-            </div>
-            <div className="text-2xl font-bold text-yellow-900 mt-1">
-              {currentScores.filter(s => s.feedbackType === 'neutral').length}
-            </div>
-          </div>
-
-          <div className="bg-red-50 p-4 rounded-lg border border-red-200">
-            <div className="flex items-center space-x-2">
-              <AlertTriangle className="h-5 w-5 text-red-600" />
-              <span className="text-sm font-medium text-red-700">Need Support</span>
-            </div>
-            <div className="text-2xl font-bold text-red-900 mt-1">
-              {currentScores.filter(s => s.feedbackType === 'growth').length}
-            </div>
-          </div>
-
-          <div className="bg-blue-50 p-4 rounded-lg border border-blue-200">
-            <div className="flex items-center space-x-2">
-              <Star className="h-5 w-5 text-blue-600" />
-              <span className="text-sm font-medium text-blue-700">Average Score</span>
-            </div>
-            <div className="text-2xl font-bold text-blue-900 mt-1">
-              {currentScores.length > 0 
-                ? `${Math.round(currentScores.reduce((sum, s) => sum + (Number(s.finalScore) || 0), 0) / currentScores.length)}%`
-                : '0%'}
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Competency Performance Chart */}
-      <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6 mb-6">
-        <div className="mb-6">
-          <h4 className="text-lg font-semibold text-gray-900 mb-2 flex items-center space-x-2">
-            <BarChart className="h-5 w-5 text-purple-600" />
-            <span>Competency Performance Overview</span>
-          </h4>
-          <p className="text-sm text-gray-600">Performance scores across different competencies</p>
-        </div>
-        <div className="h-96">
-          <ResponsiveContainer width="100%" height="100%">
-            <BarChart 
-              data={chartData}
-              margin={{ top: 20, right: 30, left: 20, bottom: 80 }}
-            >
-              <CartesianGrid strokeDasharray="3 3" stroke="#E5E7EB" />
-              <XAxis 
-                dataKey="name" 
-                angle={-45} 
-                textAnchor="end" 
-                height={100}
-                tick={{ fontSize: 12, fill: '#6B7280' }}
-                interval={0}
-              />
-              <YAxis 
-                domain={[0, 100]}
-                tick={{ fontSize: 12, fill: '#6B7280' }}
-                tickCount={5}
-                label={{ value: 'Score (%)', angle: -90, position: 'insideLeft', style: { textAnchor: 'middle', fill: '#6B7280' } }}
-              />
-              <Tooltip 
-                contentStyle={{
-                  backgroundColor: 'white',
-                  border: '1px solid #E5E7EB',
-                  borderRadius: '8px',
-                  boxShadow: '0 4px 6px -1px rgba(0, 0, 0, 0.1)',
-                  padding: '12px'
-                }}
-                formatter={(value: any, name: string) => [
-                  `${value}%`, 
-                  name === 'score' ? 'Final Score' : 
-                  name === 'accuracy' ? 'Accuracy' : name
-                ]}
-                labelStyle={{ fontWeight: 600, marginBottom: '4px', color: '#111827' }}
-              />
-              <Bar 
-                dataKey="score" 
-                fill="#8B5CF6" 
-                name="Final Score"
-                radius={[8, 8, 0, 0]}
-                stroke="#7C3AED"
-                strokeWidth={1}
-              />
-            </BarChart>
-          </ResponsiveContainer>
-        </div>
-      </div>
-
-      {/* Competency Distribution Pie Chart */}
-      <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6 mb-6">
-        <div className="mb-6">
-          <h4 className="text-lg font-semibold text-gray-900 mb-2 flex items-center space-x-2">
-            <PieChart className="h-5 w-5 text-purple-600" />
-            <span>Performance Distribution</span>
-          </h4>
-          <p className="text-sm text-gray-600">Distribution of performance across competency categories</p>
-        </div>
-        <div className="h-[400px] flex items-center justify-center">
-          {pieData.length > 0 ? (
-            <ResponsiveContainer width="100%" height="100%">
-              <PieChart>
-                <Pie
-                  data={pieData}
-                  cx="50%"
-                  cy="50%"
-                  innerRadius={60}
-                  outerRadius={120}
-                  paddingAngle={3}
-                  dataKey="value"
-                  label={({ name, value, percent }) => {
-                    // Show label if value is greater than 0
-                    if (value > 0) {
-                      // Format percentage to show 2 decimal places if needed, otherwise whole number
-                      const displayValue = value % 1 === 0 ? value : value.toFixed(2);
-                      return `${displayValue}%`;   
-                    }
-                    return '';
-                  }}
-                  labelLine={{
-                    stroke: '#6B7280',
-                    strokeWidth: 1.5,
-                    length: 15,
-                    lengthType: 'straight'
-                  }}
-                >
-                  {pieData.map((entry, index) => {
-                    // Use vibrant color palette similar to examples (light blue, red, purple, dark blue, pink)
-                    const colors = [
-                      '#60A5FA', // Light Blue
-                      '#EF4444', // Red
-                      '#A78BFA', // Purple
-                      '#3B82F6', // Dark Blue
-                      '#EC4899', // Pink/Magenta
-                      '#10B981', // Green
-                      '#F59E0B', // Amber
-                      '#6366F1'  // Indigo
-                    ];
-                    // Use light gray for zero values, otherwise use color from entry or palette
-                    const fillColor = entry.value > 0 
-                      ? (entry.color || colors[index % colors.length]) 
-                      : '#E5E7EB';
+      {/* Competency Overview — tabular format (screenshot style) */}
+      {currentScores.length > 0 && competencyTree.length > 0 && (
+        <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
+          <h3 className="text-lg font-bold text-gray-900 p-4 pb-2">Competency Overview</h3>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="bg-gray-600 text-white">
+                  <th className="text-left py-3 px-4 font-semibold">Competency</th>
+                  <th className="text-center py-3 px-4 font-semibold">Score %</th>
+                  <th className="text-left py-3 px-4 font-semibold">Interpretation</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(() => {
+                  const toggleExpanded = (id: number) => {
+                    setCompetencyOverviewExpanded(prev => {
+                      const next = new Set(prev);
+                      if (next.has(id)) next.delete(id);
+                      else next.add(id);
+                      return next;
+                    });
+                  };
+                  const renderRow = (node: CompetencyTreeNode, depth: number, rowIndex: { current: number }): React.ReactNode => {
+                    const s = node.item;
+                    const score = Number(s.finalScore) ?? 0;
+                    const scoreBg = score >= 75 ? 'bg-green-600 text-white' : score >= 50 ? 'bg-amber-500 text-white' : 'bg-rose-400 text-white';
+                    const hasChildren = node.children.length > 0;
+                    const isExpanded = competencyOverviewExpanded.has(s.competencyId);
+                    const isEven = rowIndex.current++ % 2 === 0;
                     return (
-                      <Cell 
-                        key={`cell-${index}`} 
-                        fill={fillColor}
-                        stroke="#FFFFFF"
-                        strokeWidth={3}
-                      />
-                    );
-                  })}
-                </Pie>
-                <Tooltip 
-                  contentStyle={{
-                    backgroundColor: 'white',
-                    border: '1px solid #E5E7EB',
-                    borderRadius: '8px',
-                    boxShadow: '0 4px 6px -1px rgba(0, 0, 0, 0.1)',
-                    padding: '12px'
-                  }}
-                  formatter={(value: any, name: string, props: any) => {
-                    const total = pieData.reduce((sum, item) => sum + item.value, 0);
-                    const percent = total > 0 ? ((value / total) * 100).toFixed(2) : '0';
-                    const displayValue = value % 1 === 0 ? value : parseFloat(value).toFixed(2);
-                    return [
-                      `${displayValue}% (${percent}% of total)`, 
-                      props.payload.name || 'Competency'
-                    ];
-                  }}
-                  labelStyle={{ fontWeight: 600, marginBottom: '4px', color: '#111827' }}
-                />
-                <Legend 
-                  verticalAlign="bottom"
-                  height={60}
-                  iconType="square"
-                  wrapperStyle={{ paddingTop: '20px' }}
-                  content={(props) => {
-                    const { payload } = props;
-                    if (!payload || payload.length === 0) return null;
-                    
-                    return (
-                      <div className="flex flex-wrap justify-center gap-x-6 gap-y-2 mt-4">
-                        {payload.map((entry: any, index: number) => {
-                          const data = entry.payload;
-                          const displayValue = data.value > 0 
-                            ? (data.value % 1 === 0 ? data.value : parseFloat(data.value).toFixed(2))
-                            : '0';
-                          return (
-                            <div key={index} className="flex items-center space-x-2">
-                              <div 
-                                className="w-3.5 h-3.5 rounded-sm flex-shrink-0"
-                                style={{ backgroundColor: entry.color || '#E5E7EB' }}
-                              />
-                              <span className="text-sm font-medium text-gray-700 whitespace-nowrap">
-                                {data.name}: {displayValue}%
+                      <React.Fragment key={s.competencyId}>
+                        <tr className={isEven ? 'bg-white' : 'bg-gray-50/50'} style={{ borderBottom: '1px solid #f3f4f6' }}>
+                          <td className="py-3 px-4 text-gray-800 align-middle">
+                            <div className="flex items-center gap-1" style={{ paddingLeft: depth * 20 }}>
+                              {hasChildren ? (
+                                <button type="button" onClick={() => toggleExpanded(s.competencyId)} className="p-0.5 rounded hover:bg-gray-200 text-gray-600" aria-label={isExpanded ? 'Collapse' : 'Expand'}>
+                                  {isExpanded ? <ChevronDown className="h-4 w-4 shrink-0" /> : <ChevronRight className="h-4 w-4 shrink-0" />}
+                                </button>
+                              ) : (
+                                <span className="w-5 inline-block" />
+                              )}
+                              <span className="font-medium text-gray-900">{s.competencyName}</span>
+                              {' '}
+                              <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-gray-200 text-gray-700">
+                                {s.competencyCode || `C${s.competencyId}`}
                               </span>
                             </div>
-                          );
-                        })}
-                      </div>
+                          </td>
+                          <td className="py-3 px-4 text-center align-middle">
+                            <span className={`inline-block px-3 py-1 rounded-full font-medium ${scoreBg}`}>
+                              {s.finalScore}%
+                            </span>
+                          </td>
+                          <td className="py-3 px-4 text-gray-700 align-middle">{s.feedbackText || '—'}</td>
+                        </tr>
+                        {hasChildren && isExpanded && node.children.map(child => renderRow(child, depth + 1, rowIndex))}
+                      </React.Fragment>
                     );
-                  }}
-                />
-              </PieChart>
-            </ResponsiveContainer>
-          ) : (
-            <div className="flex items-center justify-center h-full">
-              <div className="text-center">
-                <div className="text-gray-400 mb-2">
-                  <PieChart className="h-12 w-12 mx-auto" />
-                </div>
-                <p className="text-gray-600">No performance data available for pie chart</p>
-              </div>
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Individual Competency Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        {currentScores.map((score) => (
-          <div key={score.id} className={`bg-white rounded-xl shadow-sm border p-6 ${getFeedbackColor(score.feedbackType)}`}>
-            <div className="flex items-start justify-between mb-4">
-              <div className="flex items-center space-x-3">
-                {getFeedbackIcon(score.feedbackType)}
-                <div>
-                  <h5 className="font-semibold text-gray-900">{score.competencyName}</h5>
-                  <p className="text-sm text-gray-600">{score.competencyCode}</p>
-                </div>
-              </div>
-              <div className="text-right">
-                <div className="text-2xl font-bold text-gray-900">{score.finalScore}%</div>
-                <div className="text-sm text-gray-600">Final Score</div>
-              </div>
-            </div>
-
-            <div className="space-y-3">
-              {/* Performance Stats */}
-              <div className="grid grid-cols-2 gap-4">
-                <div className="bg-white bg-opacity-50 p-3 rounded-lg">
-                  <div className="text-sm text-gray-600">Questions</div>
-                  <div className="text-lg font-semibold text-gray-900">
-                    {score.questionsCorrect}/{score.questionsAttempted}
-                  </div>
-                </div>
-                <div className="bg-white bg-opacity-50 p-3 rounded-lg">
-                  <div className="text-sm text-gray-600">Accuracy</div>
-                  <div className="text-lg font-semibold text-gray-900">
-                    {score.questionsAttempted > 0 ? Math.round((score.questionsCorrect / score.questionsAttempted) * 100) : 0}%
-                  </div>
-                </div>
-              </div>
-
-              {/* Feedback */}
-              <div className="bg-white bg-opacity-50 p-4 rounded-lg">
-                <div className="flex items-start space-x-2">
-                  <Lightbulb className="h-4 w-4 text-yellow-600 mt-0.5 flex-shrink-0" />
-                  <div className="flex-1">
-                    <div className="text-sm font-medium text-gray-900 mb-1">Personalized Feedback</div>
-                    {competencyFeedbacks[score.competencyId]?.loading ? (
-                      <div className="flex items-center space-x-2 text-sm text-gray-600">
-                        <div className="animate-spin rounded-full h-3 w-3 border-b-2 border-yellow-600"></div>
-                        <span>Generating AI feedback...</span>
-                      </div>
-                    ) : competencyFeedbacks[score.competencyId]?.feedback ? (
-                      <div className="text-sm text-gray-700 leading-relaxed bg-blue-50 p-2 rounded border border-blue-200">
-                        {competencyFeedbacks[score.competencyId].feedback}
-                      </div>
-                    ) : (
-                      <div className="text-sm text-gray-700 leading-relaxed">
-                        {score.feedbackText || `${score.competencyName} ${score.feedbackType === 'strong' ? 'Growth Achieved' : score.feedbackType === 'neutral' ? 'Growth Developing' : 'Growth Needed'}`}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              {/* Growth Indicator (if available) */}
-              {growthData && growthData.find(g => g.competencyId === score.competencyId) && (
-                <div className="bg-white bg-opacity-50 p-3 rounded-lg">
-                  <div className="flex items-center space-x-2">
-                    {getGrowthIcon(growthData.find(g => g.competencyId === score.competencyId)?.growthTrend || 'stable')}
-                    <span className="text-sm font-medium text-gray-900">
-                      {growthData.find(g => g.competencyId === score.competencyId)?.growthTrend === 'improving' ? 'Improving' :
-                       growthData.find(g => g.competencyId === score.competencyId)?.growthTrend === 'declining' ? 'Needs Attention' :
-                       'Stable Performance'}
-                    </span>
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
-        ))}
-      </div>
-
-      {/* Growth Tracking (if available) */}
-      {growthData && growthData.length > 0 && (
-        <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-6">
-          <h4 className="text-lg font-semibold text-gray-900 mb-4 flex items-center space-x-2">
-            <TrendingUp className="h-5 w-5 text-green-600" />
-            <span>Competency Growth Over Time</span>
-          </h4>
-          <div className="h-80">
-            <ResponsiveContainer width="100%" height="100%">
-              <LineChart>
-                <CartesianGrid strokeDasharray="3 3" />
-                <XAxis dataKey="assessmentPeriod" />
-                <YAxis domain={[0, 100]} />
-                <Tooltip formatter={(value: any) => [`${value}%`, 'Score']} />
-                <Legend />
-                {growthData.map((competency, index) => (
-                  <Line
-                    key={competency.competencyId}
-                    type="monotone"
-                    dataKey="finalScore"
-                    data={competency.scores}
-                    stroke={['#8B5CF6', '#3B82F6', '#10B981', '#F59E0B', '#EF4444'][index % 5]}
-                    name={competency.competencyName}
-                    strokeWidth={2}
-                    dot={{ r: 4 }}
-                  />
-                ))}
-              </LineChart>
-            </ResponsiveContainer>
+                  };
+                  const rowIndex = { current: 0 };
+                  return competencyTree.map(node => renderRow(node, 0, rowIndex));
+                })()}
+              </tbody>
+            </table>
           </div>
         </div>
       )}
