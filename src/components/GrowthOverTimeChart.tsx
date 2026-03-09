@@ -484,33 +484,6 @@ const GrowthOverTimeChart: React.FC<GrowthOverTimeChartProps> = ({ data, userRol
               </div>
             )
           )}
-          {/* Student Legend */}
-          {studentIds.length > 0 ? (
-            // Multiple students - show legend for each with student names
-            studentIds.map((studentId, idx) => {
-              const studentName = studentNamesMap[studentId] || `Student ${idx + 1}`;
-              return (
-                <div key={`legend-student-${studentId}`} className="flex items-center space-x-2">
-                  <div 
-                    className="w-4 h-1" 
-                    style={{ 
-                      backgroundColor: studentColors[idx % studentColors.length],
-                      borderColor: studentColors[idx % studentColors.length]
-                    }}
-                  ></div>
-                  <span className="text-sm text-gray-600">{studentName}</span>
-                </div>
-              );
-            })
-          ) : (
-            // Single student without studentId - show single legend
-            data.studentScores && data.studentScores.length > 0 && data.studentScores.every((s: any) => !s.studentId) && (
-              <div className="flex items-center space-x-2">
-                <div className="w-4 h-1 bg-blue-400"></div>
-                <span className="text-sm text-gray-600">Student</span>
-              </div>
-            )
-          )}
           {data.classAverages && data.classAverages.length > 0 && (
             <div className="flex items-center space-x-2">
               <div className="w-4 h-1 bg-gray-500 border-dashed border border-gray-500"></div>
