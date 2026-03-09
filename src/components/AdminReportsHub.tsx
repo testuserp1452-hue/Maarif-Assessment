@@ -10,8 +10,6 @@ import {
   Target,
   Layers,
   BookMarked,
-  TrendingUp,
-  Users,
   ChevronDown,
   ChevronRight,
 } from 'lucide-react';
@@ -126,6 +124,7 @@ type ReportSection =
 /** Report sub-views from the admin Reports sidebar (HTML design): Overview, Competencies, DOK, Lexile, Growth, Student Analysis */
 type ReportSubSection = 'overview' | 'competencies' | 'dok' | 'lexile' | 'growth' | 'student-analysis';
 
+// Growth Metric and Student Analysis hidden from sidebar for now
 const REPORT_NAV_SECTIONS: { label: string; items: { id: ReportSubSection; icon: React.ReactNode; label: string }[] }[] = [
   {
     label: 'Reports',
@@ -134,13 +133,6 @@ const REPORT_NAV_SECTIONS: { label: string; items: { id: ReportSubSection; icon:
       { id: 'competencies', icon: <Target className="h-4 w-4" />, label: 'Competencies' },
       { id: 'dok', icon: <Layers className="h-4 w-4" />, label: 'DOK Levels' },
       { id: 'lexile', icon: <BookMarked className="h-4 w-4" />, label: 'Lexile Level' },
-      { id: 'growth', icon: <TrendingUp className="h-4 w-4" />, label: 'Growth Metric' },
-    ],
-  },
-  {
-    label: 'Students',
-    items: [
-      { id: 'student-analysis', icon: <Users className="h-4 w-4" />, label: 'Student Analysis' },
     ],
   },
 ];
