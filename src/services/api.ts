@@ -354,7 +354,10 @@ export const adminAPI = {
       filters.gradeIds.forEach(id => params.append('gradeIds', id.toString()));
     }
     if (filters?.year) params.append('year', filters.year.toString());
-    const response = await api.get(`/admin/analytics/subject-performance?${params}`);
+    params.append('_t', Date.now().toString());
+    const response = await api.get(`/admin/analytics/subject-performance?${params}`, {
+      headers: { 'Cache-Control': 'no-cache', Pragma: 'no-cache' }
+    });
     return response.data;
   },
   
@@ -393,7 +396,84 @@ export const adminAPI = {
     });
     return response.data;
   },
-  
+
+  postCompetencyChartSummary: async (payload: { mode?: 'schools' | 'grades' | 'single'; entityAName: string; entityBName?: string; competencies: Array<{ code: string; name?: string; pctA: number; pctB?: number }> }) => {
+    const response = await api.post<{ summary: string }>('/admin/analytics/competency-summary', payload);
+    return response.data;
+  },
+
+  getDokReport: async (filters?: { schoolId?: number; schoolIds?: number[]; gradeId?: number; subjectId?: number }) => {
+    const params = new URLSearchParams();
+    if (filters?.schoolId) params.append('schoolId', filters.schoolId.toString());
+    if (filters?.schoolIds?.length) filters.schoolIds.forEach(id => params.append('schoolIds', id.toString()));
+    if (filters?.gradeId) params.append('gradeId', filters.gradeId.toString());
+    if (filters?.subjectId) params.append('subjectId', filters.subjectId.toString());
+    params.append('_t', Date.now().toString());
+    const response = await api.get<{
+      dokLevels: Array<{ dokLevel: number; total: number; correct: number; pct: number }>;
+      dokBySchool?: Array<{ schoolId: number; schoolName: string; dokLevels: Array<{ dokLevel: number; total: number; correct: number; pct: number }> }>;
+    }>(`/admin/analytics/dok-report?${params}`, {
+      headers: { 'Cache-Control': 'no-cache, no-store, must-revalidate', Pragma: 'no-cache', Expires: '0' }
+    });
+    return response.data;
+  },
+
+  postDokChartSummary: async (payload: { mode?: 'schools' | 'single'; entityAName: string; entityBName?: string; dokLevels: Array<{ level?: number; dokLevel?: number; name?: string; pctA: number; pctB?: number }> }) => {
+    const response = await api.post<{ summary: string }>('/admin/analytics/dok-summary', payload);
+    return response.data;
+  },
+
+  getDifficultyBandReport: async (filters?: { schoolId?: number; schoolIds?: number[]; gradeId?: number; gradeIds?: number[]; subjectId?: number }) => {
+    const params = new URLSearchParams();
+    if (filters?.schoolId) params.append('schoolId', filters.schoolId.toString());
+    if (filters?.schoolIds?.length) filters.schoolIds.forEach(id => params.append('schoolIds', id.toString()));
+    if (filters?.gradeId) params.append('gradeId', filters.gradeId.toString());
+    if (filters?.gradeIds?.length) filters.gradeIds.forEach(id => params.append('gradeIds', id.toString()));
+    if (filters?.subjectId) params.append('subjectId', filters.subjectId.toString());
+    params.append('_t', Date.now().toString());
+    const response = await api.get<{
+      bands: Array<{ band: string; total: number; correct: number; pct: number }>;
+      bandsBySchool?: Array<{ schoolId: number; schoolName: string; bands: Array<{ band: string; total: number; correct: number; pct: number }> }>;
+      bandsByGrade?: Array<{ gradeId: number; gradeName: string; bands: Array<{ band: string; total: number; correct: number; pct: number }> }>;
+    }>(`/admin/analytics/difficulty-band-report?${params}`, {
+      headers: { 'Cache-Control': 'no-cache, no-store, must-revalidate', Pragma: 'no-cache', Expires: '0' }
+    });
+    return response.data;
+  },
+
+  getLexileDistribution: async (filters?: { schoolId?: number; schoolIds?: number[]; gradeId?: number; subjectId?: number }) => {
+    const params = new URLSearchParams();
+    if (filters?.schoolId) params.append('schoolId', filters.schoolId.toString());
+    if (filters?.schoolIds?.length) filters.schoolIds.forEach(id => params.append('schoolIds', id.toString()));
+    if (filters?.gradeId) params.append('gradeId', filters.gradeId.toString());
+    if (filters?.subjectId) params.append('subjectId', filters.subjectId.toString());
+    params.append('_t', Date.now().toString());
+    const response = await api.get<{
+      lexile: { n: number; median: number | null; p25: number | null; p75: number | null; atBenchmarkPct: number | null; benchmarkMin?: number; benchmarkMax?: number; gradeLevel?: number } | null;
+      lexileBySchool?: Array<{ schoolId: number; schoolName: string; n: number; median: number | null; p25: number | null; p75: number | null; atBenchmarkPct: number | null }>;
+      gradeLevel?: number | null;
+      benchmarkMin?: number | null;
+      benchmarkMax?: number | null;
+      message?: string;
+    }>(`/admin/analytics/lexile-distribution?${params}`, {
+      headers: { 'Cache-Control': 'no-cache, no-store, must-revalidate', Pragma: 'no-cache', Expires: '0' }
+    });
+    return response.data;
+  },
+
+  postLexileChartSummary: async (payload: {
+    mode?: 'schools' | 'single';
+    entityAName: string;
+    entityBName?: string;
+    single?: { median: number; p25: number; p75: number; atBenchmarkPct?: number | null };
+    schools?: Array<{ schoolName: string; n: number; median: number | null; p25: number | null; p75: number | null; atBenchmarkPct: number | null }>;
+    benchmarkMin?: number;
+    benchmarkMax?: number;
+  }) => {
+    const response = await api.post<{ summary: string }>('/admin/analytics/lexile-summary', payload);
+    return response.data;
+  },
+
   getCompetencyGrowth: async (filters?: { schoolId?: number; gradeId?: number; subjectId?: number; competencyId?: number }) => {
     const params = new URLSearchParams();
     if (filters?.schoolId) params.append('schoolId', filters.schoolId.toString());

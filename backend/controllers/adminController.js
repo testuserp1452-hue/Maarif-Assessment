@@ -1,8 +1,8 @@
 import { executeQuery } from '../config/database.js';
 import bcrypt from 'bcryptjs';
 import { convertImagePlaceholders } from '../utils/imagePlaceholder.js';
-import { generateQuestions as generateQuestionsAI, checkQuestionAlignmentBatch, remediateQuestion, refactorDuplicateQuestion } from '../utils/geminiService.js';
-import { computeAndSaveEstimatedLexile, getLexileProgression } from '../utils/lexileEstimation.js';
+import { generateQuestions as generateQuestionsAI, checkQuestionAlignmentBatch, remediateQuestion, refactorDuplicateQuestion, generateCompetencyChartSummary, generateDokChartSummary, generateLexileChartSummary } from '../utils/geminiService.js';
+import { computeAndSaveEstimatedLexile, getLexileProgression, getLexileBenchmarkForGrade } from '../utils/lexileEstimation.js';
 
 // Seeded random number generator for deterministic shuffling (for option shuffling)
 function seededRandom(seed) {
@@ -3634,6 +3634,8 @@ export const getSubjectPerformanceDashboard = async (req, res) => {
     let districtPerformance = [];
     let schoolBreakdown = [];
     let subjectBandDistribution = [];
+    let schoolProficientPlus = [];
+    let districtProficientPlus = null;
     let growthRates = [];
     let yearTrends = [];
 
@@ -3798,6 +3800,86 @@ export const getSubjectPerformanceDashboard = async (req, res) => {
         }
         
         console.log('Final schoolBreakdown length:', schoolBreakdown.length);
+      }
+
+      // Per-school Proficient+ rate: % of students whose average RIT (across their assessments) is >= 251 (aligned with band distribution)
+      try {
+        if (schoolsToBreakdown.length > 0) {
+          for (const schoolId of schoolsToBreakdown) {
+            let schoolWhereClause = 'WHERE a.rit_score IS NOT NULL AND u.school_id = ?';
+            let schoolParams = [schoolId];
+            if (selectedGrades.length === 1) {
+              schoolWhereClause += ' AND u.grade_id = ?';
+              schoolParams.push(selectedGrades[0]);
+            } else if (selectedGrades.length > 1) {
+              schoolWhereClause += ` AND u.grade_id IN (${selectedGrades.map(() => '?').join(',')})`;
+              schoolParams.push(...selectedGrades);
+            }
+            if (year) {
+              schoolWhereClause += ' AND (a.year = ? OR YEAR(a.created_at) = ?)';
+              schoolParams.push(year, year);
+            }
+            const pp = await executeQuery(`
+              SELECT
+                COUNT(*) as total_students,
+                SUM(CASE WHEN avg_rit >= 251 THEN 1 ELSE 0 END) as proficient_plus_students
+              FROM (
+                SELECT a.student_id, AVG(a.rit_score) as avg_rit
+                FROM assessments a
+                JOIN users u ON a.student_id = u.id
+                ${schoolWhereClause}
+                GROUP BY a.student_id
+              ) per_student
+            `, schoolParams);
+            const row = pp[0] || {};
+            const total = Number(row.total_students ?? 0);
+            const profPlus = Number(row.proficient_plus_students ?? 0);
+            const schoolName = (await executeQuery('SELECT name FROM schools WHERE id = ?', [schoolId]))[0]?.name || `School ${schoolId}`;
+            schoolProficientPlus.push({
+              schoolId: Number(schoolId),
+              schoolName,
+              studentCount: total,
+              proficientPlusPct: total > 0 ? Math.round((profPlus / total) * 100) : 0
+            });
+          }
+        }
+
+        let districtWhereClause = 'WHERE a.rit_score IS NOT NULL';
+        let districtPpParams = [];
+        if (selectedGrades.length === 1) {
+          districtWhereClause += ' AND u.grade_id = ?';
+          districtPpParams.push(selectedGrades[0]);
+        } else if (selectedGrades.length > 1) {
+          districtWhereClause += ` AND u.grade_id IN (${selectedGrades.map(() => '?').join(',')})`;
+          districtPpParams.push(...selectedGrades);
+        }
+        if (year) {
+          districtWhereClause += ' AND (a.year = ? OR YEAR(a.created_at) = ?)';
+          districtPpParams.push(year, year);
+        }
+        const dpp = await executeQuery(`
+          SELECT
+            COUNT(*) as total_students,
+            SUM(CASE WHEN avg_rit >= 251 THEN 1 ELSE 0 END) as proficient_plus_students
+          FROM (
+            SELECT a.student_id, AVG(a.rit_score) as avg_rit
+            FROM assessments a
+            JOIN users u ON a.student_id = u.id
+            ${districtWhereClause}
+            GROUP BY a.student_id
+          ) per_student
+        `, districtPpParams);
+        const dRow = dpp[0] || {};
+        const dTotal = Number(dRow.total_students ?? 0);
+        if (dTotal > 0) {
+          const dProf = Number(dRow.proficient_plus_students ?? 0);
+          districtProficientPlus = {
+            studentCount: dTotal,
+            proficientPlusPct: Math.round((dProf / dTotal) * 100)
+          };
+        }
+      } catch (proficientErr) {
+        console.error('Error computing school/district Proficient+:', proficientErr);
       }
       
       console.log('Found', subjectPerformance.length, 'subjects with performance data');
@@ -4008,6 +4090,8 @@ export const getSubjectPerformanceDashboard = async (req, res) => {
       districtPerformance: districtPerformance || [],
       schoolBreakdown: schoolBreakdown || [],
       subjectBandDistribution: subjectBandDistribution || [],
+      schoolProficientPlus: schoolProficientPlus || [],
+      districtProficientPlus: districtProficientPlus,
       growthRates: growthRates || [],
       yearTrends: yearTrends || []
     };
@@ -4017,6 +4101,8 @@ export const getSubjectPerformanceDashboard = async (req, res) => {
       districtPerformance: responseData.districtPerformance.length,
       schoolBreakdown: responseData.schoolBreakdown.length,
       subjectBandDistribution: responseData.subjectBandDistribution.length,
+      schoolProficientPlus: responseData.schoolProficientPlus.length,
+      districtProficientPlus: responseData.districtProficientPlus ? 'set' : 'null',
       growthRates: responseData.growthRates.length,
       yearTrends: responseData.yearTrends.length
     });
@@ -4037,6 +4123,8 @@ export const getSubjectPerformanceDashboard = async (req, res) => {
       districtPerformance: [],
       schoolBreakdown: [],
       subjectBandDistribution: [],
+      schoolProficientPlus: [],
+      districtProficientPlus: null,
       growthRates: [],
       yearTrends: [],
       error: 'Failed to fetch data',
@@ -4284,6 +4372,65 @@ export const getCompetencyMasteryReport = async (req, res) => {
       ORDER BY g.display_name
     `, filteredParams);
 
+    // When 2+ schools selected, also return per-school competency mastery for comparison view
+    let competencyMasteryBySchool = [];
+    if (selectedSchools.length >= 2) {
+      const baseSubquery = `
+        SELECT scs1.competency_id, scs1.student_id, scs1.final_score
+        FROM student_competency_scores scs1
+        LEFT JOIN users u ON scs1.student_id = u.id
+        LEFT JOIN assessments a ON scs1.assessment_id = a.id
+        LEFT JOIN competencies c ON scs1.competency_id = c.id
+        WHERE scs1.final_score IS NOT NULL
+          AND u.school_id = ?
+          ${gradeId ? 'AND (u.grade_id = ? OR u.grade_id IS NULL)' : ''}
+          ${subjectId ? 'AND (a.subject_id = ? OR a.subject_id IS NULL)' : ''}
+          ${year ? 'AND (a.year = ? OR a.year IS NULL)' : ''}
+          AND scs1.id = (
+            SELECT scs2.id
+            FROM student_competency_scores scs2
+            WHERE scs2.competency_id = scs1.competency_id
+              AND scs2.student_id = scs1.student_id
+              AND scs2.final_score IS NOT NULL
+            ORDER BY COALESCE(scs2.date_calculated, '1970-01-01') DESC, scs2.id DESC
+            LIMIT 1
+          )
+      `;
+      const schoolRows = await executeQuery(
+        'SELECT id, name FROM schools WHERE id IN (' + selectedSchools.map(() => '?').join(',') + ')',
+        selectedSchools
+      );
+      const schoolNameMap = Object.fromEntries(schoolRows.map(r => [r.id, r.name || `School ${r.id}`]));
+      for (const sid of selectedSchools) {
+        const schoolParams = [sid];
+        if (gradeId) schoolParams.push(gradeId);
+        if (subjectId) schoolParams.push(subjectId);
+        if (year) { schoolParams.push(year); schoolParams.push(year); }
+        const perSchoolParams = schoolParams.filter(p => p !== undefined && p !== null);
+        const rows = await executeQuery(`
+          SELECT
+            c.id as competency_id,
+            c.code as competency_code,
+            c.name as competency_name,
+            AVG(latest_scores.final_score) as average_score,
+            COUNT(DISTINCT latest_scores.student_id) as student_count,
+            SUM(CASE WHEN latest_scores.final_score >= 70 THEN 1 ELSE 0 END) as proficient_count,
+            SUM(CASE WHEN latest_scores.final_score >= 50 AND latest_scores.final_score < 70 THEN 1 ELSE 0 END) as developing_count,
+            SUM(CASE WHEN latest_scores.final_score < 50 THEN 1 ELSE 0 END) as struggling_count,
+            ROUND(STDDEV(latest_scores.final_score), 2) as standard_deviation
+          FROM ( ${baseSubquery} ) latest_scores
+          JOIN competencies c ON latest_scores.competency_id = c.id
+          GROUP BY c.id, c.code, c.name
+          HAVING AVG(latest_scores.final_score) != 0
+        `, perSchoolParams);
+        competencyMasteryBySchool.push({
+          schoolId: sid,
+          schoolName: schoolNameMap[sid] || `School ${sid}`,
+          competencyMastery: rows
+        });
+      }
+    }
+
     // Debug: Check what competencies exist
     const competencyCheck = await executeQuery(`
       SELECT id, code, name FROM competencies ORDER BY id
@@ -4304,11 +4451,546 @@ export const getCompetencyMasteryReport = async (req, res) => {
     res.json({
       competencyMastery,
       schoolCompetencyMastery,
-      gradeCompetencyMastery
+      gradeCompetencyMastery,
+      competencyMasteryBySchool: competencyMasteryBySchool.length ? competencyMasteryBySchool : undefined
     });
   } catch (error) {
     console.error('Error in getCompetencyMasteryReport:', error);
     res.status(500).json({ error: 'Failed to fetch competency mastery data' });
+  }
+};
+
+export const postCompetencyChartSummary = async (req, res) => {
+  try {
+    const { mode, entityAName, entityBName, competencies } = req.body || {};
+    if (!entityAName || !Array.isArray(competencies) || competencies.length === 0) {
+      return res.status(400).json({ error: 'Missing entityAName or competencies' });
+    }
+    const summary = await generateCompetencyChartSummary({
+      mode: mode || (entityBName ? 'schools' : 'single'),
+      entityAName: String(entityAName),
+      entityBName: entityBName ? String(entityBName) : undefined,
+      competencies: competencies.map(c => ({
+        code: c.code || '',
+        name: c.name || c.code || '',
+        pctA: Number(c.pctA) || 0,
+        pctB: c.pctB != null ? Number(c.pctB) : undefined
+      }))
+    });
+    res.json({ summary: summary || '' });
+  } catch (error) {
+    console.error('Error in postCompetencyChartSummary:', error);
+    res.status(500).json({ error: 'Failed to generate competency summary', summary: '' });
+  }
+};
+
+// DOK (Depth of Knowledge) report: % correct by DOK level (1–4), optionally by school for 2-school comparison
+export const getDokReport = async (req, res) => {
+  try {
+    const { schoolId, gradeId, subjectId } = req.query;
+    let selectedSchools = [];
+    if (req.query.schoolIds) {
+      const raw = Array.isArray(req.query.schoolIds) ? req.query.schoolIds : [req.query.schoolIds];
+      selectedSchools = raw.map(id => parseInt(id)).filter(id => !isNaN(id));
+    } else if (schoolId) {
+      selectedSchools = [parseInt(schoolId)].filter(id => !isNaN(id));
+    }
+
+    let schoolFilterSql = '';
+    let schoolFilterParams = [];
+    if (selectedSchools.length === 1) {
+      schoolFilterSql = 'AND (u.school_id = ? OR u.school_id IS NULL)';
+      schoolFilterParams = [selectedSchools[0]];
+    } else if (selectedSchools.length > 1) {
+      const placeholders = selectedSchools.map(() => '?').join(',');
+      schoolFilterSql = `AND u.school_id IN (${placeholders})`;
+      schoolFilterParams = [...selectedSchools];
+    }
+
+    const params = [...schoolFilterParams];
+    if (gradeId) params.push(gradeId);
+    if (subjectId) params.push(subjectId);
+    const filteredParams = params.filter(p => p !== undefined && p !== null);
+
+    // Aggregate: % correct per DOK level (1–4) for selected schools/grades
+    const dokLevels = await executeQuery(`
+      SELECT
+        COALESCE(q.dok_level, 0) AS dok_level,
+        COUNT(*) AS total,
+        SUM(CASE WHEN ar.is_correct = 1 THEN 1 ELSE 0 END) AS correct
+      FROM assessment_responses ar
+      JOIN assessments a ON ar.assessment_id = a.id
+      JOIN users u ON a.student_id = u.id
+      JOIN questions q ON ar.question_id = q.id
+      WHERE q.dok_level IS NOT NULL AND q.dok_level BETWEEN 1 AND 4
+        ${schoolFilterSql}
+        ${gradeId ? 'AND (u.grade_id = ? OR u.grade_id IS NULL)' : ''}
+        ${subjectId ? 'AND (a.subject_id = ? OR a.subject_id IS NULL)' : ''}
+      GROUP BY q.dok_level
+      ORDER BY q.dok_level
+    `, filteredParams);
+
+    const dokLevelsFormatted = [1, 2, 3, 4].map(level => {
+      const row = dokLevels.find(r => Number(r.dok_level) === level);
+      const total = row ? Number(row.total) : 0;
+      const correct = row ? Number(row.correct) : 0;
+      const pct = total > 0 ? Math.round((correct / total) * 100) : 0;
+      return { dokLevel: level, total, correct, pct };
+    });
+
+    // When 2+ schools, also return per-school DOK for comparison
+    let dokBySchool = [];
+    if (selectedSchools.length >= 2) {
+      const schoolRows = await executeQuery(
+        'SELECT id, name FROM schools WHERE id IN (' + selectedSchools.map(() => '?').join(',') + ')',
+        selectedSchools
+      );
+      const schoolNameMap = Object.fromEntries(schoolRows.map(r => [r.id, r.name || `School ${r.id}`]));
+      for (const sid of selectedSchools) {
+        const schoolParams = [sid];
+        if (gradeId) schoolParams.push(gradeId);
+        if (subjectId) schoolParams.push(subjectId);
+        const perSchoolParams = schoolParams.filter(p => p !== undefined && p !== null);
+        const rows = await executeQuery(`
+          SELECT
+            COALESCE(q.dok_level, 0) AS dok_level,
+            COUNT(*) AS total,
+            SUM(CASE WHEN ar.is_correct = 1 THEN 1 ELSE 0 END) AS correct
+          FROM assessment_responses ar
+          JOIN assessments a ON ar.assessment_id = a.id
+          JOIN users u ON a.student_id = u.id
+          JOIN questions q ON ar.question_id = q.id
+          WHERE q.dok_level IS NOT NULL AND q.dok_level BETWEEN 1 AND 4
+            AND (u.school_id = ? OR u.school_id IS NULL)
+            ${gradeId ? 'AND (u.grade_id = ? OR u.grade_id IS NULL)' : ''}
+            ${subjectId ? 'AND (a.subject_id = ? OR a.subject_id IS NULL)' : ''}
+          GROUP BY q.dok_level
+          ORDER BY q.dok_level
+        `, perSchoolParams);
+        const levels = [1, 2, 3, 4].map(level => {
+          const row = rows.find(r => Number(r.dok_level) === level);
+          const total = row ? Number(row.total) : 0;
+          const correct = row ? Number(row.correct) : 0;
+          const pct = total > 0 ? Math.round((correct / total) * 100) : 0;
+          return { dokLevel: level, total, correct, pct };
+        });
+        dokBySchool.push({
+          schoolId: sid,
+          schoolName: schoolNameMap[sid] || `School ${sid}`,
+          dokLevels: levels
+        });
+      }
+    }
+
+    res.set({
+      'Cache-Control': 'no-cache, no-store, must-revalidate',
+      'Pragma': 'no-cache',
+      'Expires': '0'
+    });
+    res.json({
+      dokLevels: dokLevelsFormatted,
+      dokBySchool: dokBySchool.length ? dokBySchool : undefined
+    });
+  } catch (error) {
+    console.error('Error in getDokReport:', error);
+    res.status(500).json({ error: 'Failed to fetch DOK report data' });
+  }
+};
+
+// Difficulty band report: % correct by RIT difficulty band (100-150, 151-200, 201-250, 251-300, 301-351)
+const DIFFICULTY_BANDS = [
+  { key: '100-150', low: 100, high: 150 },
+  { key: '151-200', low: 151, high: 200 },
+  { key: '201-250', low: 201, high: 250 },
+  { key: '251-300', low: 251, high: 300 },
+  { key: '301-351', low: 301, high: 351 }
+];
+
+function difficultyBandCase(alias = 'difficulty') {
+  return DIFFICULTY_BANDS.map(
+    (b) => `WHEN COALESCE(${alias}.question_difficulty, q.difficulty_level) BETWEEN ${b.low} AND ${b.high} THEN '${b.key}'`
+  ).join(' ');
+}
+
+export const getDifficultyBandReport = async (req, res) => {
+  try {
+    const { schoolId, gradeId, subjectId } = req.query;
+    let selectedSchools = [];
+    if (req.query.schoolIds) {
+      const raw = Array.isArray(req.query.schoolIds) ? req.query.schoolIds : [req.query.schoolIds];
+      selectedSchools = raw.map(id => parseInt(id)).filter(id => !isNaN(id));
+    } else if (schoolId) {
+      selectedSchools = [parseInt(schoolId)].filter(id => !isNaN(id));
+    }
+    let selectedGrades = [];
+    if (req.query.gradeIds) {
+      const raw = Array.isArray(req.query.gradeIds) ? req.query.gradeIds : [req.query.gradeIds];
+      selectedGrades = raw.map(id => parseInt(id)).filter(id => !isNaN(id));
+    } else if (gradeId) {
+      selectedGrades = [parseInt(gradeId)].filter(id => !isNaN(id));
+    }
+
+    let schoolFilterSql = '';
+    let schoolFilterParams = [];
+    if (selectedSchools.length === 1) {
+      schoolFilterSql = 'AND (u.school_id = ? OR u.school_id IS NULL)';
+      schoolFilterParams = [selectedSchools[0]];
+    } else if (selectedSchools.length > 1) {
+      const placeholders = selectedSchools.map(() => '?').join(',');
+      schoolFilterSql = `AND u.school_id IN (${placeholders})`;
+      schoolFilterParams = [...selectedSchools];
+    }
+
+    let gradeFilterSql = '';
+    if (selectedGrades.length === 1) {
+      gradeFilterSql = 'AND (u.grade_id = ? OR u.grade_id IS NULL)';
+    } else if (selectedGrades.length > 1) {
+      const placeholders = selectedGrades.map(() => '?').join(',');
+      gradeFilterSql = `AND u.grade_id IN (${placeholders})`;
+    }
+
+    const params = [...schoolFilterParams];
+    if (selectedGrades.length >= 1) params.push(...selectedGrades);
+    if (subjectId) params.push(subjectId);
+    const filteredParams = params.filter(p => p !== undefined && p !== null);
+
+    const bandCaseSql = `CASE ${difficultyBandCase('ar')} ELSE NULL END`;
+
+    // Aggregate: % correct per difficulty band
+    const bandRows = await executeQuery(`
+      SELECT
+        ${bandCaseSql} AS band_key,
+        COUNT(*) AS total,
+        SUM(CASE WHEN ar.is_correct = 1 THEN 1 ELSE 0 END) AS correct
+      FROM assessment_responses ar
+      JOIN assessments a ON ar.assessment_id = a.id
+      JOIN users u ON a.student_id = u.id
+      JOIN questions q ON ar.question_id = q.id
+      WHERE (COALESCE(ar.question_difficulty, q.difficulty_level) BETWEEN 100 AND 351)
+        ${schoolFilterSql}
+        ${gradeFilterSql}
+        ${subjectId ? 'AND (a.subject_id = ? OR a.subject_id IS NULL)' : ''}
+      GROUP BY band_key
+      ORDER BY band_key
+    `, filteredParams);
+
+    const bands = DIFFICULTY_BANDS.map(({ key }) => {
+      const row = bandRows.find(r => r.band_key === key);
+      const total = row ? Number(row.total) : 0;
+      const correct = row ? Number(row.correct) : 0;
+      const pct = total > 0 ? Math.round((correct / total) * 100) : 0;
+      return { band: key, total, correct, pct };
+    });
+
+    // When 2 schools: per-school bands for comparison
+    let bandsBySchool = [];
+    if (selectedSchools.length >= 2) {
+      const schoolRows = await executeQuery(
+        'SELECT id, name FROM schools WHERE id IN (' + selectedSchools.map(() => '?').join(',') + ')',
+        selectedSchools
+      );
+      const schoolNameMap = Object.fromEntries(schoolRows.map(r => [r.id, r.name || `School ${r.id}`]));
+      for (const sid of selectedSchools) {
+        const perParams = [sid];
+        if (selectedGrades.length >= 1) perParams.push(...selectedGrades);
+        if (subjectId) perParams.push(subjectId);
+        const perSchoolParams = perParams.filter(p => p !== undefined && p !== null);
+        const rows = await executeQuery(`
+          SELECT
+            ${bandCaseSql} AS band_key,
+            COUNT(*) AS total,
+            SUM(CASE WHEN ar.is_correct = 1 THEN 1 ELSE 0 END) AS correct
+          FROM assessment_responses ar
+          JOIN assessments a ON ar.assessment_id = a.id
+          JOIN users u ON a.student_id = u.id
+          JOIN questions q ON ar.question_id = q.id
+          WHERE (COALESCE(ar.question_difficulty, q.difficulty_level) BETWEEN 100 AND 351)
+            AND (u.school_id = ? OR u.school_id IS NULL)
+            ${gradeFilterSql}
+            ${subjectId ? 'AND (a.subject_id = ? OR a.subject_id IS NULL)' : ''}
+          GROUP BY band_key
+          ORDER BY band_key
+        `, perSchoolParams);
+        const schoolBands = DIFFICULTY_BANDS.map(({ key }) => {
+          const row = rows.find(r => r.band_key === key);
+          const total = row ? Number(row.total) : 0;
+          const correct = row ? Number(row.correct) : 0;
+          const pct = total > 0 ? Math.round((correct / total) * 100) : 0;
+          return { band: key, total, correct, pct };
+        });
+        bandsBySchool.push({
+          schoolId: sid,
+          schoolName: schoolNameMap[sid] || `School ${sid}`,
+          bands: schoolBands
+        });
+      }
+    }
+
+    // When 2 grades: per-grade bands for comparison
+    let bandsByGrade = [];
+    if (selectedGrades.length >= 2) {
+      const gradeRows = await executeQuery(
+        'SELECT id, display_name FROM grades WHERE id IN (' + selectedGrades.map(() => '?').join(',') + ')',
+        selectedGrades
+      );
+      const gradeNameMap = Object.fromEntries(gradeRows.map(r => [r.id, r.display_name || `Grade ${r.id}`]));
+      for (const gid of selectedGrades) {
+        const perParams = [...schoolFilterParams, gid];
+        if (subjectId) perParams.push(subjectId);
+        const perGradeParams = perParams.filter(p => p !== undefined && p !== null);
+        const rows = await executeQuery(`
+          SELECT
+            ${bandCaseSql} AS band_key,
+            COUNT(*) AS total,
+            SUM(CASE WHEN ar.is_correct = 1 THEN 1 ELSE 0 END) AS correct
+          FROM assessment_responses ar
+          JOIN assessments a ON ar.assessment_id = a.id
+          JOIN users u ON a.student_id = u.id
+          JOIN questions q ON ar.question_id = q.id
+          WHERE (COALESCE(ar.question_difficulty, q.difficulty_level) BETWEEN 100 AND 351)
+            ${schoolFilterSql}
+            AND (u.grade_id = ? OR u.grade_id IS NULL)
+            ${subjectId ? 'AND (a.subject_id = ? OR a.subject_id IS NULL)' : ''}
+          GROUP BY band_key
+          ORDER BY band_key
+        `, perGradeParams);
+        const gradeBands = DIFFICULTY_BANDS.map(({ key }) => {
+          const row = rows.find(r => r.band_key === key);
+          const total = row ? Number(row.total) : 0;
+          const correct = row ? Number(row.correct) : 0;
+          const pct = total > 0 ? Math.round((correct / total) * 100) : 0;
+          return { band: key, total, correct, pct };
+        });
+        bandsByGrade.push({
+          gradeId: gid,
+          gradeName: gradeNameMap[gid] || `Grade ${gid}`,
+          bands: gradeBands
+        });
+      }
+    }
+
+    res.set({
+      'Cache-Control': 'no-cache, no-store, must-revalidate',
+      'Pragma': 'no-cache',
+      'Expires': '0'
+    });
+    res.json({
+      bands,
+      bandsBySchool: bandsBySchool.length ? bandsBySchool : undefined,
+      bandsByGrade: bandsByGrade.length ? bandsByGrade : undefined
+    });
+  } catch (error) {
+    console.error('Error in getDifficultyBandReport:', error);
+    res.status(500).json({ error: 'Failed to fetch difficulty band report data' });
+  }
+};
+
+export const postDokChartSummary = async (req, res) => {
+  try {
+    const { mode, entityAName, entityBName, dokLevels } = req.body || {};
+    if (!entityAName || !Array.isArray(dokLevels) || dokLevels.length === 0) {
+      return res.status(400).json({ error: 'Missing entityAName or dokLevels' });
+    }
+    const summary = await generateDokChartSummary({
+      mode: mode || (entityBName ? 'schools' : 'single'),
+      entityAName: String(entityAName),
+      entityBName: entityBName ? String(entityBName) : undefined,
+      dokLevels: dokLevels.map(d => ({
+        level: Number(d.level) || d.dokLevel,
+        name: d.name || `DOK ${d.level || d.dokLevel}`,
+        pctA: Number(d.pctA) || 0,
+        pctB: d.pctB != null ? Number(d.pctB) : undefined
+      }))
+    });
+    res.json({ summary: summary || '' });
+  } catch (error) {
+    console.error('Error in postDokChartSummary:', error);
+    res.status(500).json({ error: 'Failed to generate DOK summary', summary: '' });
+  }
+};
+
+// Lexile distribution: median, 25th/75th percentile, at-benchmark % (when grade selected). English only.
+function percentile(sortedArr, p) {
+  if (!sortedArr.length) return null;
+  if (sortedArr.length === 1) return sortedArr[0];
+  const idx = (sortedArr.length - 1) * p;
+  const lo = Math.floor(idx);
+  const hi = Math.ceil(idx);
+  if (lo === hi) return sortedArr[lo];
+  return Math.round(sortedArr[lo] + (idx - lo) * (sortedArr[hi] - sortedArr[lo]));
+}
+
+export const getLexileDistributionReport = async (req, res) => {
+  try {
+    const { schoolId, gradeId, subjectId } = req.query;
+    let selectedSchools = [];
+    if (req.query.schoolIds) {
+      const raw = Array.isArray(req.query.schoolIds) ? req.query.schoolIds : [req.query.schoolIds];
+      selectedSchools = raw.map(id => parseInt(id)).filter(id => !isNaN(id));
+    } else if (schoolId) {
+      selectedSchools = [parseInt(schoolId)].filter(id => !isNaN(id));
+    }
+
+    let englishSubjectId = subjectId ? parseInt(subjectId) : null;
+    if (!englishSubjectId) {
+      const subj = await executeQuery(
+        "SELECT id FROM subjects WHERE LOWER(name) IN ('english', 'reading') LIMIT 1"
+      );
+      englishSubjectId = subj[0]?.id ? parseInt(subj[0].id) : null;
+    }
+    if (!englishSubjectId) {
+      return res.json({
+        lexile: null,
+        lexileBySchool: undefined,
+        message: 'No English/Reading subject found. Lexile is only available for English.'
+      });
+    }
+
+    let schoolFilterSql = '';
+    let schoolFilterParams = [];
+    if (selectedSchools.length === 1) {
+      schoolFilterSql = 'AND (u.school_id = ? OR u.school_id IS NULL)';
+      schoolFilterParams = [selectedSchools[0]];
+    } else if (selectedSchools.length > 1) {
+      const placeholders = selectedSchools.map(() => '?').join(',');
+      schoolFilterSql = `AND u.school_id IN (${placeholders})`;
+      schoolFilterParams = [...selectedSchools];
+    }
+
+    const params = [englishSubjectId, ...schoolFilterParams];
+    if (gradeId) params.push(gradeId);
+    const filteredParams = params.filter(p => p !== undefined && p !== null);
+
+    const rows = await executeQuery(`
+      SELECT a.student_id, a.estimated_lexile AS lexile, a.date_taken, u.school_id
+      FROM assessments a
+      JOIN users u ON a.student_id = u.id
+      WHERE a.subject_id = ? AND a.estimated_lexile IS NOT NULL AND a.rit_score IS NOT NULL
+        ${schoolFilterSql}
+        ${gradeId ? 'AND (u.grade_id = ? OR u.grade_id IS NULL)' : ''}
+      ORDER BY a.student_id, a.date_taken DESC, a.id DESC
+    `, filteredParams);
+
+    const latestByStudent = new Map();
+    for (const r of rows) {
+      const sid = r.student_id;
+      if (!latestByStudent.has(sid)) {
+        latestByStudent.set(sid, { lexile: Number(r.lexile), school_id: r.school_id });
+      }
+    }
+    const allLexiles = [...latestByStudent.values()].map(v => v.lexile).filter(l => !isNaN(l));
+
+    let gradeLevel = null;
+    if (gradeId) {
+      const g = await executeQuery(
+        'SELECT grade_level, display_name FROM grades WHERE id = ?',
+        [gradeId]
+      );
+      if (g[0]) {
+        if (g[0].grade_level != null && g[0].grade_level >= 1 && g[0].grade_level <= 12) {
+          gradeLevel = g[0].grade_level;
+        } else {
+          const m = (g[0].display_name || '').match(/(\d+)/);
+          if (m) {
+            const num = parseInt(m[1], 10);
+            if (num >= 1 && num <= 12) gradeLevel = num;
+          }
+        }
+      }
+    }
+
+    const benchmark = gradeLevel ? getLexileBenchmarkForGrade(gradeLevel) : null;
+    const sorted = [...allLexiles].sort((a, b) => a - b);
+    const n = sorted.length;
+    const median = percentile(sorted, 0.5);
+    const p25 = percentile(sorted, 0.25);
+    const p75 = percentile(sorted, 0.75);
+    let atBenchmarkPct = null;
+    if (benchmark && n > 0) {
+      const inRange = allLexiles.filter(l => l >= benchmark.min && l <= benchmark.max).length;
+      atBenchmarkPct = Math.round((inRange / n) * 100);
+    }
+
+    const lexile = n > 0 ? {
+      n,
+      median: median != null ? Math.round(median) : null,
+      p25: p25 != null ? Math.round(p25) : null,
+      p75: p75 != null ? Math.round(p75) : null,
+      atBenchmarkPct,
+      benchmarkMin: benchmark?.min ?? null,
+      benchmarkMax: benchmark?.max ?? null,
+      gradeLevel
+    } : null;
+
+    let lexileBySchool = [];
+    if (selectedSchools.length >= 2) {
+      const schoolRows = await executeQuery(
+        'SELECT id, name FROM schools WHERE id IN (' + selectedSchools.map(() => '?').join(',') + ')',
+        selectedSchools
+      );
+      const schoolNameMap = Object.fromEntries(schoolRows.map(r => [r.id, r.name || `School ${r.id}`]));
+      for (const sid of selectedSchools) {
+        const bySchool = [...latestByStudent.values()].filter(v => v.school_id === sid);
+        const arr = bySchool.map(v => v.lexile).filter(l => !isNaN(l));
+        const sSorted = [...arr].sort((a, b) => a - b);
+        const sn = sSorted.length;
+        const sMedian = percentile(sSorted, 0.5);
+        const sP25 = percentile(sSorted, 0.25);
+        const sP75 = percentile(sSorted, 0.75);
+        let sAtBenchmark = null;
+        if (benchmark && sn > 0) {
+          const inRange = arr.filter(l => l >= benchmark.min && l <= benchmark.max).length;
+          sAtBenchmark = Math.round((inRange / sn) * 100);
+        }
+        lexileBySchool.push({
+          schoolId: sid,
+          schoolName: schoolNameMap[sid] || `School ${sid}`,
+          n: sn,
+          median: sMedian != null ? Math.round(sMedian) : null,
+          p25: sP25 != null ? Math.round(sP25) : null,
+          p75: sP75 != null ? Math.round(sP75) : null,
+          atBenchmarkPct: sAtBenchmark
+        });
+      }
+    }
+
+    res.set({
+      'Cache-Control': 'no-cache, no-store, must-revalidate',
+      'Pragma': 'no-cache',
+      'Expires': '0'
+    });
+    res.json({
+      lexile,
+      lexileBySchool: lexileBySchool.length ? lexileBySchool : undefined,
+      gradeLevel,
+      benchmarkMin: benchmark?.min ?? null,
+      benchmarkMax: benchmark?.max ?? null
+    });
+  } catch (error) {
+    console.error('Error in getLexileDistributionReport:', error);
+    res.status(500).json({ error: 'Failed to fetch Lexile distribution' });
+  }
+};
+
+export const postLexileChartSummary = async (req, res) => {
+  try {
+    const { mode, entityAName, entityBName, single, schools, benchmarkMin, benchmarkMax } = req.body || {};
+    if (!entityAName) {
+      return res.status(400).json({ error: 'Missing entityAName' });
+    }
+    const summary = await generateLexileChartSummary({
+      mode: mode || (entityBName && schools?.length >= 2 ? 'schools' : 'single'),
+      entityAName: String(entityAName),
+      entityBName: entityBName ? String(entityBName) : undefined,
+      single: single || undefined,
+      schools: schools || undefined,
+      benchmarkMin: benchmarkMin != null ? Number(benchmarkMin) : undefined,
+      benchmarkMax: benchmarkMax != null ? Number(benchmarkMax) : undefined
+    });
+    res.json({ summary: summary || '' });
+  } catch (error) {
+    console.error('Error in postLexileChartSummary:', error);
+    res.status(500).json({ error: 'Failed to generate Lexile summary', summary: '' });
   }
 };
 

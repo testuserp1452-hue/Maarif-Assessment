@@ -18,6 +18,12 @@ import {
   getSubjectPerformanceDashboard,
   getAchievementGapAnalysis,
   getCompetencyMasteryReport,
+  postCompetencyChartSummary,
+  getDokReport,
+  postDokChartSummary,
+  getDifficultyBandReport,
+  getLexileDistributionReport,
+  postLexileChartSummary,
   getCompetencyGrowthTracking,
   getStudentCompetencyScores,
   getStudentCompetencyGrowth,
@@ -83,6 +89,12 @@ router.get('/debug/questions', debugQuestions);
 router.get('/analytics/subject-performance', getSubjectPerformanceDashboard);
 router.get('/analytics/achievement-gaps', getAchievementGapAnalysis);
 router.get('/analytics/competency-mastery', getCompetencyMasteryReport);
+router.post('/analytics/competency-summary', postCompetencyChartSummary);
+router.get('/analytics/dok-report', getDokReport);
+router.post('/analytics/dok-summary', postDokChartSummary);
+router.get('/analytics/difficulty-band-report', getDifficultyBandReport);
+router.get('/analytics/lexile-distribution', getLexileDistributionReport);
+router.post('/analytics/lexile-summary', postLexileChartSummary);
 router.get('/analytics/competency-growth', getCompetencyGrowthTracking);
 router.get('/analytics/growth-data', getGrowthData);
 

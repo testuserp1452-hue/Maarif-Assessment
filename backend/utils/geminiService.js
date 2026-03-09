@@ -2055,3 +2055,275 @@ Now analyze the performance data and provide your JSON response:`;
     }
   }
 }
+
+/**
+ * Generate a 1-2 sentence summary for the competency bar chart (comparison or single view).
+ * @param {Object} params
+ * @param {'schools'|'grades'|'single'} params.mode - Comparison mode
+ * @param {string} params.entityAName - First entity name (e.g. school name or "Grade 1")
+ * @param {string} [params.entityBName] - Second entity name (for comparison)
+ * @param {Array<{code: string, name: string, pctA: number, pctB?: number}>} params.competencies - Competency code, name, and scores (pctA, pctB for comparison; only pctA for single)
+ * @returns {Promise<string>} - 1-2 sentences
+ */
+export async function generateCompetencyChartSummary({ mode, entityAName, entityBName, competencies }) {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey?.trim() || !competencies?.length) {
+    return '';
+  }
+
+  const dataLines = competencies.slice(0, 30).map(c => {
+    const name = (c.name && c.name !== c.code) ? c.name : (c.code || '');
+    if (mode === 'single') return `- ${name}: ${c.pctA}%`;
+    return `- ${name}: ${entityAName} ${c.pctA}%, ${entityBName} ${c.pctB}%`;
+  }).join('\n');
+
+  const twoEntities = !!entityBName;
+  const prompt = twoEntities
+    ? `You are an assessment report assistant. Write a SHORT summary for a competency comparison report. Use exactly 2 bullet points, one per school.
+
+DATA — use these EXACT names (real school or grade names):
+School 1: "${entityAName}"
+School 2: "${entityBName}"
+
+Competency scores (competency name and % proficient):
+${dataLines}
+
+RULES:
+- Output exactly 2 bullet points. Format: "• [School name]: [1 short sentence for that school]"
+- First bullet: "${entityAName}" — mention their strengths (competencies where they lead or score high) and/or where they need to focus (below 50% or lagging). Use competency names, not codes.
+- Second bullet: "${entityBName}" — same: strengths and/or where to focus. Use competency names, not codes.
+- Never use "Entity A", "Entity B", "School A", or "School B". Use only "${entityAName}" and "${entityBName}".
+- When mentioning competencies use their full descriptive name only (e.g. "Capitalization, punctuation, and spelling"). No codes like CCSS.ELA.CCR.L.2.
+- Do NOT use asterisks (*) or any markdown. Write plain text only.
+- Keep each bullet to one short sentence. Output ONLY the 2 bullet lines, nothing else.`
+    : `You are an assessment report assistant. Write a SHORT summary (1-2 sentences) for a SCHOOL or overall competency report (not for an individual student).
+
+DATA — this is the school/entity name. Use it in your summary:
+"${entityAName}"
+
+Competency scores (competency name and % proficient):
+${dataLines}
+
+RULES:
+- This summary is for a school or overall view. Do NOT say "the student", "students", or "the learner". Always refer to the entity by its name: "${entityAName}" (e.g. "Ajyal International demonstrates..." or "Overall, the data shows...").
+- When mentioning competencies, use their full descriptive NAME only. Do NOT use codes like CCSS.ELA.CCR.L.2.
+- Say where ${entityAName} needs to focus (below 50%) and optionally note strengths. Keep to 1-2 sentences.
+- Do NOT use asterisks or markdown. Plain text only.
+- Output ONLY the summary text, nothing else.`;
+
+
+  try {
+    const genAI = new GoogleGenerativeAI(apiKey);
+    let model;
+    let result;
+    let response;
+    let text;
+    try {
+      model = genAI.getGenerativeModel({ model: 'gemini-2.5-flash-lite' });
+      result = await model.generateContent(prompt);
+      response = await result.response;
+      text = response.text();
+    } catch (e) {
+      if (e.message?.includes('not found') || e.message?.includes('404')) {
+        try {
+          model = genAI.getGenerativeModel({ model: 'gemini-1.5-flash' });
+          result = await model.generateContent(prompt);
+          response = await result.response;
+          text = response.text();
+        } catch (e2) {
+          return '';
+        }
+      } else {
+        throw e;
+      }
+    }
+    let out = (text || '').trim().replace(/^["']|["']$/g, '');
+    out = out.replace(/\*\*([^*]+)\*\*/g, '$1').replace(/\*([^*]+)\*/g, '$1');
+    if (!twoEntities) {
+      out = out.replace(/\n/g, ' ').trim();
+      out = out.replace(/\bthe student\b/gi, entityAName);
+    }
+    return out || '';
+  } catch (err) {
+    console.error('Error generating competency chart summary:', err);
+    return '';
+  }
+}
+
+const DOK_LEVEL_NAMES = {
+  1: 'Recall',
+  2: 'Skill/Concept',
+  3: 'Strategic Thinking',
+  4: 'Extended Thinking'
+};
+
+/**
+ * Generate a short summary for the DOK comparison/single report (school or overall, not student).
+ * @param {Object} params
+ * @param {'schools'|'single'} params.mode
+ * @param {string} params.entityAName
+ * @param {string} [params.entityBName]
+ * @param {Array<{level: number, name: string, pctA: number, pctB?: number}>} params.dokLevels
+ * @returns {Promise<string>}
+ */
+export async function generateDokChartSummary({ mode, entityAName, entityBName, dokLevels }) {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey?.trim() || !dokLevels?.length) {
+    return '';
+  }
+
+  const dataLines = dokLevels.map(d => {
+    const name = d.name || DOK_LEVEL_NAMES[d.level] || `DOK ${d.level}`;
+    if (mode === 'single') return `- ${name}: ${d.pctA}%`;
+    return `- ${name}: ${entityAName} ${d.pctA}%, ${entityBName} ${d.pctB}%`;
+  }).join('\n');
+
+  const twoEntities = !!entityBName;
+  const prompt = twoEntities
+    ? `You are an assessment report assistant. Write a SHORT summary for a DOK (Depth of Knowledge) comparison report between two schools. Use exactly 2 bullet points, one per school, OR one shared insight if both show the same pattern.
+
+DATA — use these EXACT names (real school names):
+School 1: "${entityAName}"
+School 2: "${entityBName}"
+
+DOK performance (% correct): DOK 1 = Recall, DOK 2 = Skill/Concept, DOK 3 = Strategic Thinking, DOK 4 = Extended Thinking.
+${dataLines}
+
+RULES:
+- Output exactly 2 bullet points. Format: "• [School name]: [1 short sentence]" OR one sentence for both if pattern is similar (e.g. "Both schools show strong Recall, weak at Strategic & Extended Thinking. DOK 3 and 4 are priority areas for both.").
+- Mention DOK levels by name (Recall, Skill/Concept, Strategic Thinking, Extended Thinking). Do NOT use "DOK 1" etc. in the summary unless needed.
+- Never use "Entity A", "School A", "School B". Use only "${entityAName}" and "${entityBName}".
+- Do NOT use asterisks or markdown. Plain text only.
+- Keep each bullet to one short sentence. Output ONLY the summary lines, nothing else.`
+    : `You are an assessment report assistant. Write a SHORT summary (1-2 sentences) for a SCHOOL or overall DOK report (not for an individual student).
+
+DATA — this is the school/entity name. Use it in your summary:
+"${entityAName}"
+
+DOK performance (% correct): DOK 1 = Recall, DOK 2 = Skill/Concept, DOK 3 = Strategic Thinking, DOK 4 = Extended Thinking.
+${dataLines}
+
+RULES:
+- This summary is for a school or overall view. Do NOT say "the student", "students", or "the learner". Refer to the entity by name: "${entityAName}" (e.g. "Ajyal International shows..." or "Overall, the data shows...").
+- Mention DOK levels by name (Recall, Skill/Concept, Strategic Thinking, Extended Thinking). Say where they are strong and where to focus (e.g. DOK 3 & 4 low → add strategic thinking tasks).
+- Do NOT use asterisks or markdown. Plain text only.
+- Output ONLY the summary text, nothing else.`;
+
+  try {
+    const genAI = new GoogleGenerativeAI(apiKey);
+    let model;
+    let result;
+    let response;
+    let text;
+    try {
+      model = genAI.getGenerativeModel({ model: 'gemini-2.5-flash-lite' });
+      result = await model.generateContent(prompt);
+      response = await result.response;
+      text = response.text();
+    } catch (e) {
+      if (e.message?.includes('not found') || e.message?.includes('404')) {
+        try {
+          model = genAI.getGenerativeModel({ model: 'gemini-1.5-flash' });
+          result = await model.generateContent(prompt);
+          response = await result.response;
+          text = response.text();
+        } catch (e2) {
+          return '';
+        }
+      } else {
+        throw e;
+      }
+    }
+    let out = (text || '').trim().replace(/^["']|["']$/g, '');
+    out = out.replace(/\*\*([^*]+)\*\*/g, '$1').replace(/\*([^*]+)\*/g, '$1');
+    if (!twoEntities) {
+      out = out.replace(/\n/g, ' ').trim();
+      out = out.replace(/\bthe student\b/gi, entityAName);
+    }
+    return out || '';
+  } catch (err) {
+    console.error('Error generating DOK chart summary:', err);
+    return '';
+  }
+}
+
+/**
+ * Generate a short summary for the Lexile distribution report (school or overall, not student).
+ * @param {Object} params
+ * @param {'schools'|'single'} params.mode
+ * @param {string} params.entityAName
+ * @param {string} [params.entityBName]
+ * @param {Object} [params.single] - { median, p25, p75, atBenchmarkPct, benchmarkMin, benchmarkMax }
+ * @param {Array<{ schoolName, n, median, p25, p75, atBenchmarkPct }>} [params.schools]
+ * @param {number} [params.benchmarkMin]
+ * @param {number} [params.benchmarkMax]
+ * @returns {Promise<string>}
+ */
+export async function generateLexileChartSummary({ mode, entityAName, entityBName, single, schools, benchmarkMin, benchmarkMax }) {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey?.trim()) return '';
+
+  const benchStr = (benchmarkMin != null && benchmarkMax != null) ? ` (Grade benchmark: ${benchmarkMin}–${benchmarkMax}L)` : '';
+
+  const twoEntities = !!entityBName && Array.isArray(schools) && schools.length >= 2;
+  const prompt = twoEntities
+    ? `You are an assessment report assistant. Write a SHORT summary for a Lexile distribution comparison between two schools. Use 1-2 sentences. Use the EXACT school names given.
+
+DATA:
+School 1: "${entityAName}" — n=${schools[0].n}, Median ${schools[0].median}L, 25th %ile ${schools[0].p25}L, 75th %ile ${schools[0].p75}L, At benchmark: ${schools[0].atBenchmarkPct}%
+School 2: "${entityBName}" — n=${schools[1].n}, Median ${schools[1].median}L, 25th %ile ${schools[1].p25}L, 75th %ile ${schools[1].p75}L, At benchmark: ${schools[1].atBenchmarkPct}%
+${benchStr ? `Grade benchmark range: ${benchmarkMin}–${benchmarkMax}L` : ''}
+
+RULES:
+- Use only "${entityAName}" and "${entityBName}". No "School A/B".
+- Compare median Lexile and at-benchmark %. If one school is below benchmark, suggest prioritising text-levelled materials (e.g. 750–830L).
+- Do NOT use asterisks or markdown. Plain text only. Output ONLY the summary.`
+    : single
+      ? `You are an assessment report assistant. Write a SHORT summary (1-2 sentences) for a SCHOOL or overall Lexile distribution report (not for a student).
+
+DATA — entity: "${entityAName}"
+Median Lexile: ${single.median}L, 25th percentile: ${single.p25}L, 75th percentile: ${single.p75}L${single.atBenchmarkPct != null ? `, At benchmark: ${single.atBenchmarkPct}%` : ''}${benchStr ? `. Grade benchmark: ${benchmarkMin}–${benchmarkMax}L` : ''}
+
+RULES:
+- Refer to the entity by name ("${entityAName}" or "Overall"). Do NOT say "the student" or "students".
+- Say whether median is at/above or below benchmark if benchmark is given. Optionally suggest text-levelled interventions for lower percentiles.
+- Do NOT use asterisks or markdown. Plain text only. Output ONLY the summary.`
+      : '';
+
+  if (!prompt) return '';
+
+  try {
+    const genAI = new GoogleGenerativeAI(apiKey);
+    let model;
+    let result;
+    let response;
+    let text;
+    try {
+      model = genAI.getGenerativeModel({ model: 'gemini-2.5-flash-lite' });
+      result = await model.generateContent(prompt);
+      response = await result.response;
+      text = response.text();
+    } catch (e) {
+      if (e.message?.includes('not found') || e.message?.includes('404')) {
+        try {
+          model = genAI.getGenerativeModel({ model: 'gemini-1.5-flash' });
+          result = await model.generateContent(prompt);
+          response = await result.response;
+          text = response.text();
+        } catch (e2) {
+          return '';
+        }
+      } else {
+        throw e;
+      }
+    }
+    let out = (text || '').trim().replace(/^["']|["']$/g, '');
+    out = out.replace(/\*\*([^*]+)\*\*/g, '$1').replace(/\*([^*]+)\*/g, '$1');
+    out = out.replace(/\n/g, ' ').trim();
+    out = out.replace(/\bthe student\b/gi, entityAName);
+    return out || '';
+  } catch (err) {
+    console.error('Error generating Lexile chart summary:', err);
+    return '';
+  }
+}
