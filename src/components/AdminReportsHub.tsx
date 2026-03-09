@@ -22,6 +22,63 @@ import MultiSelectDropdown from './MultiSelectDropdown';
 import { GrowthOverTimeData } from '../types';
 import { PieChart, Pie, Cell, ResponsiveContainer, RadarChart, Radar, PolarGrid, PolarAngleAxis, PolarRadiusAxis, Legend, Tooltip, BarChart, Bar, XAxis, YAxis, CartesianGrid } from 'recharts';
 
+// Stable config for DOK charts (avoids re-renders from new object refs → label flicker)
+const DOK_CHART_MARGIN = { top: 12, right: 12, left: 0, bottom: 28 };
+const DOK_TICK_STYLE = { fontSize: 11 };
+const formatPct = (v: number) => `${v}%`;
+
+/** Memoized DOK bar chart — only re-renders when data/keys/colors change to prevent label flicker. Uses fixed width from container to avoid ResponsiveContainer resize thrashing. */
+const DOKBarChartView = React.memo(function DOKBarChartView(props: {
+  chartData: Array<Record<string, string | number>>;
+  keys: string[];
+  colors: string[];
+  chartKey: string;
+}) {
+  const { chartData, keys, colors, chartKey } = props;
+  const containerRef = React.useRef<HTMLDivElement>(null);
+  const [width, setWidth] = React.useState(0);
+  React.useLayoutEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    let rafId = 0;
+    let timeoutId = 0;
+    const update = () => {
+      const w = el.getBoundingClientRect().width;
+      if (w > 0) setWidth((prev) => (prev !== w ? w : prev));
+    };
+    update();
+    const ro = new ResizeObserver(() => {
+      if (rafId) cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(() => {
+        rafId = 0;
+        if (timeoutId) clearTimeout(timeoutId);
+        timeoutId = window.setTimeout(update, 80);
+      });
+    });
+    ro.observe(el);
+    return () => {
+      ro.disconnect();
+      if (rafId) cancelAnimationFrame(rafId);
+      if (timeoutId) clearTimeout(timeoutId);
+    };
+  }, []);
+  return (
+    <div ref={containerRef} className="w-full h-[200px] min-h-[200px]" style={{ minWidth: 280 }}>
+      {width > 0 && (
+        <BarChart key={chartKey} width={width} height={200} data={chartData} margin={DOK_CHART_MARGIN} barCategoryGap="16%" barGap={6} barSize={28}>
+          <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
+          <XAxis dataKey="name" tick={DOK_TICK_STYLE} interval={0} />
+          <YAxis domain={[0, 100]} tick={DOK_TICK_STYLE} />
+          <Tooltip formatter={formatPct} />
+          {keys.map((key, i) => (
+            <Bar key={key} dataKey={key} fill={colors[i % colors.length]} radius={[4, 4, 0, 0]} isAnimationActive={false} />
+          ))}
+        </BarChart>
+      )}
+    </div>
+  );
+});
+
 // Band colors (align with HTML design) — RIT bands: 100-150 Beginning, 151-200 Developing, 201-250 Approaching, 251-300 Proficient, 301-350 Advanced
 const BAND_COLORS: Record<string, string> = {
   Beginning: '#f06292',
@@ -139,6 +196,8 @@ const AdminReportsHub: React.FC<AdminReportsHubProps> = ({ schools, grades }) =>
   const [dokLoading, setDokLoading] = useState(false);
   const [dokSummaryText, setDokSummaryText] = useState<string>('');
   const [dokSummaryLoading, setDokSummaryLoading] = useState(false);
+  const [dokBySubjectData, setDokBySubjectData] = useState<Array<{ subjectId: number; subjectName: string; dokLevels: Array<{ dokLevel: number; pct: number }> }>>([]);
+  const [dokBySubjectLoading, setDokBySubjectLoading] = useState(false);
   const [lexileData, setLexileData] = useState<{
     lexile: { n: number; median: number | null; p25: number | null; p75: number | null; atBenchmarkPct: number | null; benchmarkMin?: number; benchmarkMax?: number; gradeLevel?: number } | null;
     lexileBySchool?: Array<{ schoolId: number; schoolName: string; n: number; median: number | null; p25: number | null; p75: number | null; atBenchmarkPct: number | null }>;
@@ -164,6 +223,7 @@ const AdminReportsHub: React.FC<AdminReportsHubProps> = ({ schools, grades }) =>
   const [competencyActionables, setCompetencyActionables] = useState<string[]>([]);
   const [competencyActionablesLoading, setCompetencyActionablesLoading] = useState(false);
   const competencyActionablesRequestKeyRef = React.useRef<string | null>(null);
+  const dokBySubjectRequestKeyRef = React.useRef<string | null>(null);
 
   useEffect(() => {
     subjectsAPI.getAll().then(setSubjects).catch(() => setSubjects([]));
@@ -765,6 +825,84 @@ const AdminReportsHub: React.FC<AdminReportsHubProps> = ({ schools, grades }) =>
       .catch(() => { competencyActionablesRequestKeyRef.current = null; })
       .finally(() => setCompetencyActionablesLoading(false));
   }, [reportSubSection, selectedFrameworkId, allCompetencies.length, selectedSchools.join(','), selectedGrades.join(','), selectedSubjects.join(','), schools, grades, subjectNames]);
+
+  // Stable key for "which subject IDs to fetch" (avoids effect loop from subjectNames/subjects array refs)
+  const dokSubjectIdsKey = React.useMemo(() => {
+    if (reportSubSection !== 'dok') return '';
+    if (selectedSubjects.length > 0) return selectedSubjects.slice().sort((a, b) => a - b).join(',');
+    const list = subjectNames.length ? subjectNames : subjects;
+    return list.map((s: { id: number }) => s.id).sort((a, b) => a - b).join(',');
+  }, [reportSubSection, selectedSubjects.join(','), subjectNames.length, subjects.length, subjectNames.map((s) => s.id).sort((a, b) => a - b).join(','), subjects.map((s) => s.id).sort((a, b) => a - b).join(',')]);
+
+  // Memoized DOK chart data (stable references → prevents Recharts label/bar flicker)
+  const dokComparisonChart = React.useMemo(() => {
+    if (!dokData?.dokLevels?.length && dokData?.dokBySchool?.length !== 2) return null;
+    const twoSchools = dokData.dokBySchool?.length === 2;
+    const [s1, s2] = dokData.dokBySchool ?? [];
+    const chartData = [1, 2, 3, 4].map((level) => {
+      const out: Record<string, string | number> = { name: `DOK ${level}` };
+      if (twoSchools && s1 && s2) {
+        out[s1.schoolName] = s1.dokLevels.find((d) => d.dokLevel === level)?.pct ?? 0;
+        out[s2.schoolName] = s2.dokLevels.find((d) => d.dokLevel === level)?.pct ?? 0;
+      } else {
+        out['Score %'] = dokData.dokLevels?.find((d) => d.dokLevel === level)?.pct ?? 0;
+      }
+      return out;
+    });
+    const keys = twoSchools && s1 && s2 ? [s1.schoolName, s2.schoolName] : ['Score %'];
+    const colors = twoSchools ? ['#4fc3f7', '#f06292'] : ['#4fc3f7'];
+    return { chartData, keys, colors, twoSchools };
+  }, [dokData?.dokLevels?.length, dokData?.dokBySchool?.length, dokData?.dokLevels, dokData?.dokBySchool]);
+
+  const dokBySubjectChart = React.useMemo(() => {
+    if (!dokBySubjectData?.length) return null;
+    const subjectColors = ['#4fc3f7', '#81c784', '#ffb74d'];
+    const chartData = [1, 2, 3, 4].map((level) => {
+      const out: Record<string, string | number> = { name: `DOK ${level}` };
+      dokBySubjectData.forEach((sub) => {
+        const pct = sub.dokLevels.find((d) => d.dokLevel === level)?.pct ?? 0;
+        out[sub.subjectName] = pct;
+      });
+      return out;
+    });
+    const keys = dokBySubjectData.map((s) => s.subjectName);
+    return { chartData, keys, subjectColors };
+  }, [dokBySubjectData]);
+
+  // Fetch DOK by subject when on DOK subsection. Single batch per (schools, grades, subject-ids); ref guard prevents request loop.
+  useEffect(() => {
+    if (reportSubSection !== 'dok') {
+      setDokBySubjectData([]);
+      dokBySubjectRequestKeyRef.current = null;
+      return;
+    }
+    if (!dokSubjectIdsKey) return;
+    const requestKey = [reportSubSection, selectedSchools.join(','), selectedGrades.join(','), dokSubjectIdsKey].join('|');
+    if (dokBySubjectRequestKeyRef.current === requestKey) return;
+    dokBySubjectRequestKeyRef.current = requestKey;
+
+    const subjectIdsToFetch = dokSubjectIdsKey.split(',').map((id) => parseInt(id, 10)).filter((n) => !Number.isNaN(n));
+    const allSubjectOptions = subjectNames.length > 0 ? subjectNames : subjects.map((s) => ({ id: s.id, name: s.name }));
+    const subjectList = allSubjectOptions.length ? allSubjectOptions : subjectIdsToFetch.map((id) => ({ id, name: `Subject ${id}` }));
+
+    setDokBySubjectLoading(true);
+    Promise.all(
+      subjectIdsToFetch.map((subjectId) =>
+        adminAPI.getDokReport({
+          schoolIds: selectedSchools.length > 0 ? selectedSchools : undefined,
+          gradeId: selectedGrades.length === 1 ? selectedGrades[0] : undefined,
+          subjectId,
+        }).then((res) => ({
+          subjectId,
+          subjectName: subjectList.find((s) => s.id === subjectId)?.name ?? `Subject ${subjectId}`,
+          dokLevels: (res.dokLevels ?? []).map((d) => ({ dokLevel: d.dokLevel, pct: d.pct })),
+        }))
+      )
+    )
+      .then(setDokBySubjectData)
+      .catch(() => { dokBySubjectRequestKeyRef.current = null; setDokBySubjectData([]); })
+      .finally(() => setDokBySubjectLoading(false));
+  }, [reportSubSection, selectedSchools.join(','), selectedGrades.join(','), dokSubjectIdsKey]);
 
   // Dynamic key takeaway from band distribution and school breakdown
   const getKeyTakeaway = (): string => {
@@ -2229,7 +2367,233 @@ const AdminReportsHub: React.FC<AdminReportsHubProps> = ({ schools, grades }) =>
       {reportSubSection === 'dok' && (
         <>
           <button type="button" onClick={() => setReportSubSection('overview')} className="mb-4 text-sm text-gray-500 hover:text-gray-700 flex items-center gap-1">← Overview</button>
-          <p className="text-gray-600">DOK Levels — content will be wired here.</p>
+
+          {/* DOK Levels — match design: header, takeaway, KPIs, comparison + by-subject charts, detail report */}
+          <div className="mb-6">
+            <h2 className="font-serif text-[22px] font-normal text-gray-900 mb-1">DOK Levels</h2>
+            <div className="flex items-center gap-1.5 text-[11px] text-gray-500 mt-0.5">
+              <span className="w-1.5 h-1.5 rounded-full bg-sky-500 shrink-0" />
+              Depth of Knowledge (Webb&apos;s DOK 1–4) · CCSS ELA / Math / NGSS
+            </div>
+          </div>
+
+          {/* Key takeaway */}
+          <div className="bg-sky-50/70 border border-sky-200/60 rounded-lg py-2.5 px-4 mb-4 flex gap-2.5 items-start text-[13px] text-gray-800 leading-relaxed">
+            <span className="text-sky-600 mt-0.5 shrink-0">◈</span>
+            <span>
+              {dokSummaryLoading ? (
+                <span className="text-gray-500">Generating key takeaway…</span>
+              ) : dokSummaryText ? (
+                <>
+                  <strong>Key takeaway:</strong> {dokSummaryText}
+                </>
+              ) : dokLoading ? (
+                <span className="text-gray-500">Loading DOK data…</span>
+              ) : dokData?.dokLevels?.length ? (
+                <>
+                  <strong>Key takeaway:</strong> View DOK performance below. Select schools and filters for a tailored takeaway.
+                </>
+              ) : (
+                <>
+                  <strong>Key takeaway:</strong> No DOK data for the selected filters. Ensure assessments have questions with DOK levels 1–4.
+                </>
+              )}
+            </span>
+          </div>
+
+          {dokLoading ? (
+            <p className="text-sm text-gray-500 py-8 text-center">Loading DOK data…</p>
+          ) : (
+            <>
+              {/* DOK KPIs — 4 cards */}
+              {dokData?.dokLevels?.length ? (
+                <div className="flex flex-wrap gap-3 mb-4">
+                  {[1, 2, 3, 4].map((level) => {
+                    const row = dokData.dokLevels.find((d) => d.dokLevel === level);
+                    const pct = row?.pct ?? 0;
+                    const labels: Record<number, string> = {
+                      1: 'DOK 1 — Recall',
+                      2: 'DOK 2 — Skill/Concept',
+                      3: 'DOK 3 — Strategic',
+                      4: 'DOK 4 — Extended',
+                    };
+                    const colorClass =
+                      pct >= 70 ? 'text-emerald-600' : pct >= 50 ? 'text-sky-500' : pct >= 35 ? 'text-amber-500' : 'text-rose-500';
+                    return (
+                      <div key={level} className="flex-1 min-w-[120px] bg-white border border-gray-200 rounded-lg px-4 py-3.5 shadow-sm">
+                        <div className={`text-[26px] font-bold font-mono leading-none mb-1.5 ${colorClass}`}>{pct}%</div>
+                        <div className="text-[11px] text-gray-500">{labels[level]}</div>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : null}
+
+              {/* Two charts: DOK Comparison (or Overview) + DOK by Subject */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-4">
+                {/* DOK Level Comparison — 2 schools or single overview */}
+                <div className="bg-white border border-gray-200 rounded-lg p-4 shadow-sm">
+                  <h3 className="text-[13px] font-semibold text-gray-900 mb-3">
+                    {dokData?.dokBySchool?.length === 2
+                      ? `DOK Level Comparison — ${dokData.dokBySchool[0].schoolName} vs ${dokData.dokBySchool[1].schoolName}`
+                      : 'DOK Level Overview'}
+                  </h3>
+                  {dokComparisonChart ? (
+                    <>
+                      <DOKBarChartView
+                        chartKey="dok-comparison"
+                        chartData={dokComparisonChart.chartData}
+                        keys={dokComparisonChart.keys}
+                        colors={dokComparisonChart.colors}
+                      />
+                      <div className="flex gap-3 mt-2">
+                        {dokComparisonChart.keys.map((key, i) => (
+                          <span key={key} className="flex items-center gap-1.5 text-xs text-gray-500">
+                            <span className="w-3.5 h-0.5 rounded shrink-0" style={{ backgroundColor: dokComparisonChart.colors[i % dokComparisonChart.colors.length] }} />
+                            {key}
+                          </span>
+                        ))}
+                      </div>
+                    </>
+                  ) : (
+                    <p className="text-sm text-gray-500 py-8 text-center">No DOK data for the selected filters.</p>
+                  )}
+                </div>
+
+                {/* DOK Distribution by Subject */}
+                <div className="bg-white border border-gray-200 rounded-lg p-4 shadow-sm">
+                  <h3 className="text-[13px] font-semibold text-gray-900 mb-3">DOK Distribution by Subject</h3>
+                  {dokBySubjectLoading ? (
+                    <p className="text-sm text-gray-500 py-8 text-center">Loading…</p>
+                  ) : dokBySubjectChart ? (
+                    <>
+                      <DOKBarChartView
+                        chartKey="dok-by-subject"
+                        chartData={dokBySubjectChart.chartData}
+                        keys={dokBySubjectChart.keys}
+                        colors={dokBySubjectChart.subjectColors}
+                      />
+                      <div className="flex gap-3 mt-2">
+                        {dokBySubjectChart.keys.map((key, i) => (
+                          <span key={key} className="flex items-center gap-1.5 text-xs text-gray-500">
+                            <span className="w-3.5 h-0.5 rounded shrink-0" style={{ backgroundColor: dokBySubjectChart.subjectColors[i % dokBySubjectChart.subjectColors.length] }} />
+                            {key}
+                          </span>
+                        ))}
+                      </div>
+                    </>
+                  ) : (
+                    <p className="text-sm text-gray-500 py-8 text-center">
+                      {subjectNames.length === 0 ? 'No subject data available. Complete assessments to see DOK by subject.' : 'Loading DOK by subject…'}
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              {/* DOK Level Report — detail table with inline bars + summary */}
+              <div className="bg-white border border-gray-200 rounded-lg p-4 shadow-sm">
+                <h3 className="text-[13px] font-semibold text-gray-900 mb-3">
+                  {dokData?.dokBySchool?.length === 2
+                    ? `DOK Level Report — ${dokData.dokBySchool[0].schoolName} vs ${dokData.dokBySchool[1].schoolName}`
+                    : 'DOK Level Report'}
+                </h3>
+                {dokData?.dokBySchool?.length === 2 ? (
+                  (() => {
+                    const [s1, s2] = dokData.dokBySchool;
+                    const levelLabels: Record<number, string> = {
+                      1: 'DOK 1 — Recall & Reproduction',
+                      2: 'DOK 2 — Skills & Concepts',
+                      3: 'DOK 3 — Strategic Thinking',
+                      4: 'DOK 4 — Extended Thinking',
+                    };
+                    const colorForPct = (pct: number) => (pct >= 70 ? 'text-emerald-600' : pct >= 50 ? 'text-sky-500' : pct >= 35 ? 'text-amber-500' : 'text-rose-500');
+                    const barColor = (pct: number) => (pct >= 70 ? '#81c784' : pct >= 50 ? '#4fc3f7' : pct >= 35 ? '#ffb74d' : '#f06292');
+                    return (
+                      <div className="flex flex-col gap-5">
+                        {[1, 2, 3, 4].map((level) => {
+                          const d1 = s1.dokLevels.find((d) => d.dokLevel === level);
+                          const d2 = s2.dokLevels.find((d) => d.dokLevel === level);
+                          const pct1 = d1?.pct ?? 0;
+                          const pct2 = d2?.pct ?? 0;
+                          return (
+                            <div key={level}>
+                              <div className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-2">{levelLabels[level]}</div>
+                              <div className="flex items-center gap-2 mb-1.5">
+                                <span className="w-[70px] text-xs text-gray-600 shrink-0">{s1.schoolName}</span>
+                                <div className="flex-1 h-2 bg-gray-200 rounded overflow-hidden">
+                                  <div className="h-full rounded transition-all min-w-[2px]" style={{ width: `${Math.min(100, pct1)}%`, backgroundColor: barColor(pct1) }} />
+                                </div>
+                                <span className={`text-xs font-mono w-9 text-right shrink-0 ${colorForPct(pct1)}`}>{pct1}%</span>
+                              </div>
+                              <div className="flex items-center gap-2">
+                                <span className="w-[70px] text-xs text-gray-600 shrink-0">{s2.schoolName}</span>
+                                <div className="flex-1 h-2 bg-gray-200 rounded overflow-hidden">
+                                  <div className="h-full rounded transition-all min-w-[2px]" style={{ width: `${Math.min(100, pct2)}%`, backgroundColor: barColor(pct2) }} />
+                                </div>
+                                <span className={`text-xs font-mono w-9 text-right shrink-0 ${pct2 === 0 ? 'text-gray-400' : colorForPct(pct2)}`}>{pct2}%</span>
+                              </div>
+                            </div>
+                          );
+                        })}
+                        {(dokSummaryText || dokSummaryLoading) && (
+                          <div className="bg-gray-100 rounded-lg p-4 mt-4">
+                            <div className="text-xs font-semibold text-gray-900 mb-2">Summary</div>
+                            <ul className="list-none flex flex-col gap-1.5 text-xs text-gray-700 leading-relaxed">
+                              {dokSummaryLoading ? (
+                                <li>Generating summary…</li>
+                              ) : (
+                                dokSummaryText
+                                  .split(/\n/)
+                                  .filter(Boolean)
+                                  .map((line, i) => (
+                                    <li key={i} className="pl-3 relative before:content-['→'] before:absolute before:left-0 before:text-sky-500">
+                                      {line.trim().replace(/^[•\-]\s*/, '')}
+                                    </li>
+                                  ))
+                              )}
+                            </ul>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()
+                ) : dokData?.dokLevels?.length ? (
+                  <div className="flex flex-col gap-5">
+                    {dokData.dokLevels.map((d) => {
+                      const labels: Record<number, string> = {
+                        1: 'DOK 1 — Recall & Reproduction',
+                        2: 'DOK 2 — Skills & Concepts',
+                        3: 'DOK 3 — Strategic Thinking',
+                        4: 'DOK 4 — Extended Thinking',
+                      };
+                      const colorClass = d.pct >= 70 ? 'text-emerald-600' : d.pct >= 50 ? 'text-sky-500' : d.pct >= 35 ? 'text-amber-500' : 'text-rose-500';
+                      const barColor = d.pct >= 70 ? '#81c784' : d.pct >= 50 ? '#4fc3f7' : d.pct >= 35 ? '#ffb74d' : '#f06292';
+                      return (
+                        <div key={d.dokLevel}>
+                          <div className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-2">{labels[d.dokLevel]}</div>
+                          <div className="flex items-center gap-2">
+                            <span className="w-[70px] text-xs text-gray-600 shrink-0">Overall</span>
+                            <div className="flex-1 h-2 bg-gray-200 rounded overflow-hidden">
+                              <div className="h-full rounded transition-all min-w-[2px]" style={{ width: `${Math.min(100, d.pct)}%`, backgroundColor: barColor }} />
+                            </div>
+                            <span className={`text-xs font-mono w-9 text-right shrink-0 ${colorClass}`}>{d.pct}%</span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                    {(dokSummaryText || dokSummaryLoading) && (
+                      <div className="bg-gray-100 rounded-lg p-4 mt-4">
+                        <div className="text-xs font-semibold text-gray-900 mb-2">Summary</div>
+                        {dokSummaryLoading ? <p className="text-xs text-gray-500">Generating summary…</p> : <p className="text-xs text-gray-700 leading-relaxed">{dokSummaryText}</p>}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <p className="text-sm text-gray-500 py-6 text-center">No DOK data for the selected filters. Ensure assessments have questions with DOK levels 1–4.</p>
+                )}
+              </div>
+            </>
+          )}
         </>
       )}
       {reportSubSection === 'lexile' && (
@@ -2238,7 +2602,7 @@ const AdminReportsHub: React.FC<AdminReportsHubProps> = ({ schools, grades }) =>
           <p className="text-gray-600">Lexile Level — content will be wired here.</p>
         </>
       )}
-      {reportSubSection === 'growth' && (
+      {/* {reportSubSection === 'growth' && (
         <>
           <button type="button" onClick={() => setReportSubSection('overview')} className="mb-4 text-sm text-gray-500 hover:text-gray-700 flex items-center gap-1">← Overview</button>
           <p className="text-gray-600">Growth Metric — content will be wired here.</p>
@@ -2249,7 +2613,7 @@ const AdminReportsHub: React.FC<AdminReportsHubProps> = ({ schools, grades }) =>
           <button type="button" onClick={() => setReportSubSection('overview')} className="mb-4 text-sm text-gray-500 hover:text-gray-700 flex items-center gap-1">← Overview</button>
           <p className="text-gray-600">Student Analysis — content will be wired here.</p>
         </>
-      )}
+      )} */}
           </div>
         </div>
       </div>
