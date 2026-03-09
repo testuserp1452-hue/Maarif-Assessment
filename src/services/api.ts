@@ -2,6 +2,7 @@ import axios from 'axios';
 import { Subject, Question, Assessment, AssessmentResponse, DashboardData, AdminStats, School, Grade, AssessmentConfiguration, Competency, CompetencyStats, PaginationInfo, StartAssessmentResponse, AssessmentSubmission } from '../types';
 
 // const API_BASE_URL = 'https://maarif-assessment.legatolxp.online/api/';
+// const API_BASE_URL = 'https://maarif-test.legatolxp.online/api/';
  const API_BASE_URL = 'http://localhost:5000/api';
 
 const api = axios.create({
@@ -342,13 +343,16 @@ export const adminAPI = {
   },
   
   // Analytics APIs
-  getSubjectPerformance: async (filters?: { schoolId?: number; schoolIds?: number[]; gradeId?: number; year?: number }) => {
+  getSubjectPerformance: async (filters?: { schoolId?: number; schoolIds?: number[]; gradeId?: number; gradeIds?: number[]; year?: number }) => {
     const params = new URLSearchParams();
     if (filters?.schoolId) params.append('schoolId', filters.schoolId.toString());
     if (filters?.schoolIds) {
       filters.schoolIds.forEach(id => params.append('schoolIds', id.toString()));
     }
     if (filters?.gradeId) params.append('gradeId', filters.gradeId.toString());
+    if (filters?.gradeIds?.length) {
+      filters.gradeIds.forEach(id => params.append('gradeIds', id.toString()));
+    }
     if (filters?.year) params.append('year', filters.year.toString());
     const response = await api.get(`/admin/analytics/subject-performance?${params}`);
     return response.data;
@@ -363,9 +367,10 @@ export const adminAPI = {
     return response.data;
   },
   
-  getCompetencyMastery: async (filters?: { schoolId?: number; gradeId?: number; subjectId?: number; year?: number; parentId?: number | null }) => {
+  getCompetencyMastery: async (filters?: { schoolId?: number; schoolIds?: number[]; gradeId?: number; subjectId?: number; year?: number; parentId?: number | null }) => {
     const params = new URLSearchParams();
     if (filters?.schoolId) params.append('schoolId', filters.schoolId.toString());
+    if (filters?.schoolIds?.length) filters.schoolIds.forEach(id => params.append('schoolIds', id.toString()));
     if (filters?.gradeId) params.append('gradeId', filters.gradeId.toString());
     if (filters?.subjectId) params.append('subjectId', filters.subjectId.toString());
     if (filters?.year) params.append('year', filters.year.toString());

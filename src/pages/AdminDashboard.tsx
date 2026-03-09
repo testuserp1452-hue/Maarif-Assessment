@@ -18,6 +18,7 @@ import SubjectPerformanceDashboard from '../components/SubjectPerformanceDashboa
 import CompetencyMasteryDashboard from '../components/CompetencyMasteryDashboard';
 import CompetencyForm from '../components/CompetencyForm';
 import CompetencyAnalytics from '../components/CompetencyAnalytics';
+import AdminReportsHub from '../components/AdminReportsHub';
 import CSVImportModal from '../components/CSVImportModal';
 import QuestionCSVImportModal from '../components/QuestionCSVImportModal';
 import SSOSettings from '../components/SSOSettings';
@@ -660,6 +661,17 @@ const AdminDashboard: React.FC = () => {
               {isReportsOpen && (
                 <div className="ml-4 mt-1 space-y-1 border-l-2 border-gray-200 pl-2">
                   <button
+                    onClick={() => setActiveTab('reports')}
+                    className={`w-full flex items-center space-x-3 px-4 py-2 rounded-lg transition-all ${
+                      activeTab === 'reports'
+                        ? 'bg-blue-50 text-blue-700 font-semibold'
+                        : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'
+                    }`}
+                  >
+                    <FileText className="h-4 w-4" />
+                    <span className="text-sm font-medium">DETAILED REPORTS</span>
+                  </button>
+                  <button
                     onClick={() => setActiveTab('growth')}
                     className={`w-full flex items-center space-x-3 px-4 py-2 rounded-lg transition-all ${
                       activeTab === 'growth'
@@ -937,14 +949,9 @@ const AdminDashboard: React.FC = () => {
               </div>
             )}
 
-            {/* Reports Tab Content */}
+            {/* Reports Tab Content — Detailed Reports Hub (School / Class / Student / Comparison) */}
             {activeTab === 'reports' && (
-              <div className="space-y-6">
-                <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
-                  <h2 className="text-2xl font-bold text-gray-900 mb-2">Reports</h2>
-                  <p className="text-gray-600">View assessment reports and analytics</p>
-                </div>
-              </div>
+              <AdminReportsHub schools={schools} grades={grades} />
             )}
 
             {/* Dashboard Header - Only show when on dashboard view */}

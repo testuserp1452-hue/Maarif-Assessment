@@ -1409,6 +1409,85 @@ Respond with ONLY the feedback text. No markdown, no quotes, no JSON, just the p
 }
 
 /**
+ * Generate a short (10-15 words) interpretation for one competency for the overview table.
+ * Strictly about the given competency (code + name). Stored to avoid re-calling on refresh.
+ * @param {Object} params
+ * @param {string} params.competencyCode - Competency code (e.g. CCSS.ELA.CCR.R.2)
+ * @param {string} params.competencyName - Competency name
+ * @param {number} params.finalScore - Score 0-100
+ * @returns {Promise<string>} - Exactly 10-15 words, no quotes/markdown
+ */
+export async function generateCompetencyInterpretation({ competencyCode, competencyName, finalScore }) {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey?.trim()) {
+    return getFallbackInterpretation(competencyName, finalScore);
+  }
+
+  const band = finalScore >= 90 ? 'stronger_positive' : finalScore >= 75 ? 'strong_positive' : finalScore >= 50 ? 'neutral' : 'improvement';
+  const bandInstruction = {
+    stronger_positive: 'Give a stronger positive, celebratory interpretation.',
+    strong_positive: 'Give a strong positive interpretation.',
+    neutral: 'Give a brief neutral interpretation (neither praise nor criticism).',
+    improvement: 'Give a brief, constructive improvement-focused interpretation.'
+  }[band];
+
+  const prompt = `You are an assessment feedback assistant. Write ONE short interpretation for this competency ONLY.
+
+Competency code: ${competencyCode}
+Competency name: ${competencyName}
+Score: ${finalScore}%
+
+Rules:
+- Your response must be STRICTLY about this competency (${competencyCode} – ${competencyName}). Do not mention other topics.
+- Tone: ${bandInstruction}
+- Output EXACTLY 10 to 15 words. No more, no less. No quotes, no markdown, no bullet points.
+- Reply with only the interpretation text, nothing else.`;
+
+  try {
+    const genAI = new GoogleGenerativeAI(apiKey);
+    let model;
+    let result;
+    let response;
+    let text;
+    try {
+      model = genAI.getGenerativeModel({ model: 'gemini-2.5-flash-lite' });
+      result = await model.generateContent(prompt);
+      response = await result.response;
+      text = response.text();
+    } catch (e) {
+      if (e.message?.includes('not found') || e.message?.includes('404')) {
+        try {
+          model = genAI.getGenerativeModel({ model: 'gemini-1.5-flash' });
+          result = await model.generateContent(prompt);
+          response = await result.response;
+          text = response.text();
+        } catch (e2) {
+          return getFallbackInterpretation(competencyName, finalScore);
+        }
+      } else {
+        throw e;
+      }
+    }
+
+    let interpretation = (text || '').trim();
+    interpretation = interpretation.replace(/^["']|["']$/g, '').replace(/```/g, '').trim();
+    const wordCount = interpretation.split(/\s+/).filter(Boolean).length;
+    if (wordCount >= 8 && wordCount <= 20) return interpretation;
+    return getFallbackInterpretation(competencyName, finalScore);
+  } catch (err) {
+    console.error('Error generating competency interpretation:', err);
+    return getFallbackInterpretation(competencyName, finalScore);
+  }
+}
+
+function getFallbackInterpretation(competencyName, finalScore) {
+  if (finalScore >= 90) return `Strong mastery of ${competencyName}.`;
+  if (finalScore >= 75) return `Solid performance in ${competencyName}.`;
+  if (finalScore >= 50) return `Developing in ${competencyName}.`;
+  return `Focus on improving ${competencyName}.`;
+}
+
+/**
  * Generate questions using AI based on metadata
  * @param {Object} params - Generation parameters
  * @param {number} params.subjectId - Subject ID

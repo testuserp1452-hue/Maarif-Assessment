@@ -1,0 +1,649 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Maarif Reports — Overall & Competencies Structure</title>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display:ital@0;1&family=DM+Sans:wght@300;400;500;600&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+  <style>
+    /* Reused from maarif-portal (1) & (2) */
+    :root {
+      --bg: #0d1117;
+      --surface: #161b22;
+      --surface2: #1e2530;
+      --border: #2a3140;
+      --text: #e6edf3;
+      --text-muted: #7d8fa1;
+      --text-dim: #4a5568;
+      --accent: #4fc3f7;
+      --accent2: #81c784;
+      --accent3: #ffb74d;
+      --accent4: #f06292;
+      --beginning: #f06292;
+      --developing: #ffb74d;
+      --approaching: #4fc3f7;
+      --proficient: #81c784;
+      --advanced: #ab47bc;
+      --radius: 12px;
+      --radius-sm: 8px;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: 'DM Sans', sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; }
+
+    /* Top bar with section switcher */
+    .topbar {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 16px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      position: sticky;
+      top: 0;
+      z-index: 50;
+    }
+    .topbar-title { font-family: 'DM Serif Display', serif; font-size: 20px; color: var(--text); }
+    .topbar-meta { font-size: 12px; color: var(--text-muted); margin-top: 2px; }
+    .section-switcher {
+      display: flex;
+      background: var(--bg);
+      border-radius: 8px;
+      padding: 4px;
+      gap: 2px;
+    }
+    .section-btn {
+      padding: 8px 20px;
+      border: none;
+      background: transparent;
+      color: var(--text-muted);
+      font-family: 'DM Sans', sans-serif;
+      font-size: 13px;
+      font-weight: 500;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: all 0.2s;
+    }
+    .section-btn:hover { color: var(--text); }
+    .section-btn.active {
+      background: var(--surface2);
+      color: var(--accent);
+    }
+    .filter-row {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      margin-left: 24px;
+    }
+    .filter-select {
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 6px 12px;
+      border-radius: 8px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+
+    .content { padding: 24px 32px; max-width: 1400px; margin: 0 auto; }
+
+    /* Section container — only one visible */
+    .report-section { display: none; }
+    .report-section.active { display: block; animation: fadeIn 0.2s ease; }
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+
+    /* Section title */
+    .section-hero {
+      margin-bottom: 24px;
+      padding: 16px 20px;
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+    }
+    .section-hero h1 { font-family: 'DM Serif Display', serif; font-size: 22px; font-weight: 400; margin-bottom: 6px; }
+    .section-hero p { font-size: 13px; color: var(--text-muted); line-height: 1.6; }
+    .section-hero .badge {
+      display: inline-block;
+      margin-top: 10px;
+      padding: 4px 10px;
+      border-radius: 20px;
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--text-muted);
+      background: var(--bg);
+      border: 1px solid var(--border);
+    }
+
+    /* Sub-navigation within a section (e.g. Overall: Overview, Growth, Lexile, …) */
+    .subnav {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 20px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--border);
+    }
+    .subnav-btn {
+      padding: 6px 14px;
+      border: 1px solid var(--border);
+      background: transparent;
+      color: var(--text-muted);
+      font-size: 12px;
+      font-weight: 500;
+      border-radius: 8px;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .subnav-btn:hover { color: var(--text); }
+    .subnav-btn.active { background: var(--surface2); color: var(--accent); border-color: var(--accent); }
+
+    /* Subsections (e.g. Overview content, Growth content) */
+    .sub-content { display: none; }
+    .sub-content.active { display: block; }
+
+    /* Cards & grid — from HTML */
+    .grid { display: grid; gap: 20px; }
+    .grid-2 { grid-template-columns: 1fr 1fr; }
+    .grid-3 { grid-template-columns: 1fr 1fr 1fr; }
+    .grid-4 { grid-template-columns: repeat(4, 1fr); }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 22px;
+    }
+    .card-title {
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 1.5px;
+      text-transform: uppercase;
+      color: var(--text-muted);
+      margin-bottom: 14px;
+    }
+    .card-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
+    .card-header .card-title { margin-bottom: 0; }
+
+    .stat-chip {
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 14px;
+      flex: 1;
+      min-width: 80px;
+    }
+    .stat-chip .val { font-family: 'DM Serif Display', serif; font-size: 26px; }
+    .stat-chip .lbl { font-size: 11px; color: var(--text-muted); margin-top: 2px; }
+
+    .band-dist { display: flex; height: 12px; border-radius: 6px; overflow: hidden; gap: 2px; }
+    .band-seg { height: 100%; border-radius: 3px; cursor: pointer; }
+    .band-seg:hover { opacity: 0.8; }
+
+    .data-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    .data-table th {
+      text-align: left;
+      padding: 8px 12px;
+      font-size: 10px;
+      font-weight: 600;
+      letter-spacing: 1.2px;
+      text-transform: uppercase;
+      color: var(--text-muted);
+      border-bottom: 1px solid var(--border);
+    }
+    .data-table td { padding: 11px 12px; border-bottom: 1px solid rgba(42,49,64,0.5); vertical-align: middle; }
+    .data-table tr:hover td { background: rgba(255,255,255,0.02); }
+
+    .dok-bar-wrap { display: flex; flex-direction: column; gap: 10px; }
+    .dok-row { display: flex; align-items: center; gap: 10px; font-size: 13px; }
+    .dok-label { width: 130px; color: var(--text-muted); flex-shrink: 0; font-size: 12px; }
+    .dok-bar-bg { flex: 1; height: 10px; background: var(--surface2); border-radius: 5px; overflow: hidden; }
+    .dok-bar-fill { height: 100%; border-radius: 5px; transition: width 0.5s ease; }
+    .dok-pct { width: 36px; text-align: right; font-family: 'JetBrains Mono', monospace; font-size: 12px; font-weight: 600; }
+
+    .actionable-card {
+      border-radius: var(--radius-sm);
+      padding: 14px 16px;
+      border-left: 3px solid;
+      background: var(--surface2);
+      margin-bottom: 10px;
+    }
+    .actionable-card .ac-school { font-size: 11px; font-weight: 600; letter-spacing: 1px; text-transform: uppercase; margin-bottom: 6px; }
+    .actionable-card .ac-item { font-size: 13px; color: var(--text-muted); display: flex; gap: 8px; align-items: flex-start; padding: 3px 0; }
+    .actionable-card .ac-item::before { content: '→'; flex-shrink: 0; margin-top: 1px; }
+
+    .band-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 20px;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .band-beginning { background: rgba(240,98,146,0.15); color: var(--beginning); }
+    .band-developing { background: rgba(255,183,77,0.15); color: var(--developing); }
+    .band-approaching { background: rgba(79,195,247,0.15); color: var(--approaching); }
+    .band-proficient { background: rgba(129,199,132,0.15); color: var(--proficient); }
+    .band-advanced { background: rgba(171,71,188,0.15); color: var(--advanced); }
+
+    .framework-line { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-muted); padding: 5px 0; }
+    .framework-line .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); flex-shrink: 0; }
+    .std-code { font-family: 'JetBrains Mono', monospace; font-size: 11px; background: var(--surface2); padding: 2px 6px; border-radius: 4px; color: var(--accent); }
+    .lexile-big { font-family: 'DM Serif Display', serif; font-size: 48px; letter-spacing: -1px; }
+    .growth-chip { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border-radius: 20px; font-size: 12px; font-weight: 600; }
+    .growth-pos { background: rgba(129,199,132,0.15); color: var(--accent2); }
+    .growth-neg { background: rgba(240,98,146,0.15); color: var(--beginning); }
+    .hist-wrap { display: flex; align-items: flex-end; gap: 3px; height: 80px; }
+    .hist-bar { flex: 1; border-radius: 3px 3px 0 0; min-width: 12px; cursor: pointer; }
+    .hist-bar:hover { opacity: 0.75; }
+    .takeaway {
+      background: rgba(79,195,247,0.08);
+      border: 1px solid rgba(79,195,247,0.25);
+      border-radius: var(--radius-sm);
+      padding: 12px 16px;
+      margin-bottom: 20px;
+      font-size: 13px;
+      color: var(--text);
+      line-height: 1.6;
+    }
+    .takeaway strong { color: var(--accent); }
+  </style>
+</head>
+<body>
+
+  <div class="topbar">
+    <div>
+      <div class="topbar-title">Maarif Reports</div>
+      <div class="topbar-meta">2024–25 · All Schools · 100–350 Growth Metric · CCSS ELA / Math / NGSS</div>
+    </div>
+    <div class="section-switcher">
+      <button type="button" class="section-btn active" data-section="overall">Overall Reports</button>
+      <button type="button" class="section-btn" data-section="competencies">Competencies Reports</button>
+    </div>
+    <div class="filter-row">
+      <select class="filter-select"><option>2024–25</option><option>2023–24</option></select>
+      <select class="filter-select"><option>All Schools</option></select>
+      <select class="filter-select"><option>All Grades</option></select>
+      <select class="filter-select"><option>All Subjects</option></select>
+    </div>
+  </div>
+
+  <div class="content">
+
+    <!-- ========== OVERALL REPORTS ========== -->
+    <section id="section-overall" class="report-section active">
+      <div class="section-hero">
+        <h1>Overall Reports</h1>
+        <p>High-level performance across schools and subjects: average scores, band distribution, school statistics, growth over time, Lexile, DOK, comparisons, and actionables. Data source: <code>assessments</code> (rit_score, estimated_lexile), <code>users</code> (school_id, grade_id), <code>schools</code>, <code>grades</code>, <code>subjects</code>.</p>
+        <span class="badge">Section 1 of 2</span>
+      </div>
+
+      <div class="subnav">
+        <button type="button" class="subnav-btn active" data-sub="overview">Overview</button>
+        <button type="button" class="subnav-btn" data-sub="growth">Growth Over Time</button>
+        <button type="button" class="subnav-btn" data-sub="lexile">Lexile</button>
+        <button type="button" class="subnav-btn" data-sub="dok">DOK</button>
+        <button type="button" class="subnav-btn" data-sub="comparative">Comparative</button>
+        <button type="button" class="subnav-btn" data-sub="school-level">School-Level</button>
+        <button type="button" class="subnav-btn" data-sub="actionables">Actionables</button>
+      </div>
+
+      <!-- 1. Overview -->
+      <div id="overall-overview" class="sub-content active">
+        <div class="takeaway"><strong>Key takeaway:</strong> Science leads with most students at Proficient/Advanced. English shows broader spread — focus on the Developing band. Math has the highest Beginning share; targeted instruction needed.</div>
+        <div class="grid grid-4" style="margin-bottom:20px">
+          <div class="stat-chip"><div class="val">1,284</div><div class="lbl">Total students</div></div>
+          <div class="stat-chip"><div class="val" style="color:var(--accent)">247</div><div class="lbl">Avg English score</div></div>
+          <div class="stat-chip"><div class="val" style="color:var(--accent2)">238</div><div class="lbl">Avg Math score</div></div>
+          <div class="stat-chip"><div class="val" style="color:var(--accent3)">261</div><div class="lbl">Avg Science score</div></div>
+        </div>
+        <div class="card" style="margin-bottom:20px">
+          <div class="card-header">
+            <div class="card-title">Band distribution by subject</div>
+            <div style="display:flex;gap:10px;font-size:11px;color:var(--text-muted)">
+              <span style="display:flex;align-items:center;gap:4px"><span style="width:8px;height:8px;border-radius:2px;background:var(--beginning)"></span>Beginning</span>
+              <span style="display:flex;align-items:center;gap:4px"><span style="width:8px;height:8px;border-radius:2px;background:var(--developing)"></span>Developing</span>
+              <span style="display:flex;align-items:center;gap:4px"><span style="width:8px;height:8px;border-radius:2px;background:var(--approaching)"></span>Approaching</span>
+              <span style="display:flex;align-items:center;gap:4px"><span style="width:8px;height:8px;border-radius:2px;background:var(--proficient)"></span>Proficient</span>
+              <span style="display:flex;align-items:center;gap:4px"><span style="width:8px;height:8px;border-radius:2px;background:var(--advanced)"></span>Advanced</span>
+            </div>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:14px">
+            <div>
+              <div style="font-size:12px;color:var(--text-muted);margin-bottom:6px">English · 428 students · Avg <strong style="color:var(--approaching)">247 — Approaching</strong></div>
+              <div class="band-dist">
+                <div class="band-seg" style="width:8%;background:var(--beginning)"></div>
+                <div class="band-seg" style="width:22%;background:var(--developing)"></div>
+                <div class="band-seg" style="width:24%;background:var(--approaching)"></div>
+                <div class="band-seg" style="width:32%;background:var(--proficient)"></div>
+                <div class="band-seg" style="width:14%;background:var(--advanced)"></div>
+              </div>
+              <div style="font-size:11px;color:var(--text-muted);margin-top:5px">8% Beg. · 22% Dev. · 24% App. · 32% Prof. · 14% Adv.</div>
+            </div>
+            <div>
+              <div style="font-size:12px;color:var(--text-muted);margin-bottom:6px">Mathematics · 428 students · Avg <strong style="color:var(--developing)">238 — Developing</strong></div>
+              <div class="band-dist">
+                <div class="band-seg" style="width:14%;background:var(--beginning)"></div>
+                <div class="band-seg" style="width:22%;background:var(--developing)"></div>
+                <div class="band-seg" style="width:28%;background:var(--approaching)"></div>
+                <div class="band-seg" style="width:26%;background:var(--proficient)"></div>
+                <div class="band-seg" style="width:10%;background:var(--advanced)"></div>
+              </div>
+              <div style="font-size:11px;color:var(--text-muted);margin-top:5px">14% Beg. · 22% Dev. · 28% App. · 26% Prof. · 10% Adv.</div>
+            </div>
+            <div>
+              <div style="font-size:12px;color:var(--text-muted);margin-bottom:6px">Science · 428 students · Avg <strong style="color:var(--proficient)">261 — Proficient</strong></div>
+              <div class="band-dist">
+                <div class="band-seg" style="width:6%;background:var(--beginning)"></div>
+                <div class="band-seg" style="width:16%;background:var(--developing)"></div>
+                <div class="band-seg" style="width:22%;background:var(--approaching)"></div>
+                <div class="band-seg" style="width:34%;background:var(--proficient)"></div>
+                <div class="band-seg" style="width:22%;background:var(--advanced)"></div>
+              </div>
+              <div style="font-size:11px;color:var(--text-muted);margin-top:5px">6% Beg. · 16% Dev. · 22% App. · 34% Prof. · 22% Adv.</div>
+            </div>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-title">School-level statistics (sample)</div>
+          <table class="data-table">
+            <thead><tr><th>School</th><th>Students</th><th>Avg English</th><th>Avg Math</th><th>Avg Science</th><th>Proficient+ (any)</th></tr></thead>
+            <tbody>
+              <tr><td>School A</td><td>214</td><td>263</td><td>251</td><td>268</td><td><span class="band-pill band-proficient" style="font-size:10px">61%</span></td></tr>
+              <tr><td>School B</td><td>189</td><td>248</td><td>232</td><td>255</td><td><span class="band-pill band-approaching" style="font-size:10px">47%</span></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- 2. Growth Over Time -->
+      <div id="overall-growth" class="sub-content">
+        <div class="card">
+          <div class="card-title">Growth over time — score progression across assessment periods</div>
+          <div class="framework-line" style="margin-bottom:14px"><div class="dot"></div> 100–350 Growth Metric · BOY / EOY · Data: assessments.rit_score, assessments.assessment_period, assessments.year</div>
+          <div style="height:220px;background:var(--surface2);border-radius:8px;display:flex;align-items:center;justify-content:center;color:var(--text-muted);font-size:13px">[ Line chart: periods on X, score on Y — show when ≥2 periods ]</div>
+          <p style="margin-top:12px;font-size:12px;color:var(--text-muted)">Place this section below main content; show only when enough data (e.g. ≥2 assessment periods).</p>
+        </div>
+      </div>
+
+      <!-- 3. Lexile -->
+      <div id="overall-lexile" class="sub-content">
+        <div class="card" style="border-color:rgba(79,195,247,0.3);background:linear-gradient(135deg,rgba(79,195,247,0.04) 0%,var(--surface) 60%)">
+          <div class="card-title">Lexile distribution — English only</div>
+          <div class="framework-line"><div class="dot"></div> Data: assessments.estimated_lexile, assessments.estimated_lexile_low, assessments.estimated_lexile_high (English assessments)</div>
+          <div class="grid grid-3" style="margin-top:16px">
+            <div style="text-align:center;padding:16px;background:var(--surface2);border-radius:8px">
+              <div class="lexile-big" style="color:var(--accent)">820L</div>
+              <div style="font-size:11px;color:var(--text-muted);margin-top:4px">Median Lexile</div>
+            </div>
+            <div style="text-align:center;padding:16px;background:var(--surface2);border-radius:8px">
+              <div class="lexile-big" style="color:var(--developing);font-size:32px">680L</div>
+              <div style="font-size:11px;color:var(--text-muted);margin-top:4px">25th percentile</div>
+            </div>
+            <div style="text-align:center;padding:16px;background:var(--surface2);border-radius:8px">
+              <div class="lexile-big" style="color:var(--proficient);font-size:32px">1010L</div>
+              <div style="font-size:11px;color:var(--text-muted);margin-top:4px">75th percentile</div>
+            </div>
+          </div>
+          <p style="margin-top:14px;font-size:12px;color:var(--text-muted)">Consider Lexile-matched materials for 25th percentile group. Questions.lexile links items to Lexile.</p>
+        </div>
+      </div>
+
+      <!-- 4. DOK -->
+      <div id="overall-dok" class="sub-content">
+        <div class="card">
+          <div class="card-title">Depth of Knowledge (DOK) breakdown</div>
+          <div class="framework-line" style="margin-bottom:14px"><div class="dot"></div> Data: questions.dok_level (1–4) + assessment_responses; aggregate % correct by DOK</div>
+          <div class="dok-bar-wrap">
+            <div class="dok-row">
+              <div class="dok-label">DOK 1 — Recall</div>
+              <div class="dok-bar-bg"><div class="dok-bar-fill" style="width:82%;background:var(--proficient)"></div></div>
+              <div class="dok-pct" style="color:var(--proficient)">82%</div>
+            </div>
+            <div class="dok-row">
+              <div class="dok-label">DOK 2 — Skill/Concept</div>
+              <div class="dok-bar-bg"><div class="dok-bar-fill" style="width:68%;background:var(--approaching)"></div></div>
+              <div class="dok-pct" style="color:var(--approaching)">68%</div>
+            </div>
+            <div class="dok-row">
+              <div class="dok-label">DOK 3 — Strategic Thinking</div>
+              <div class="dok-bar-bg"><div class="dok-bar-fill" style="width:41%;background:var(--developing)"></div></div>
+              <div class="dok-pct" style="color:var(--developing)">41%</div>
+            </div>
+            <div class="dok-row">
+              <div class="dok-label">DOK 4 — Extended Thinking</div>
+              <div class="dok-bar-bg"><div class="dok-bar-fill" style="width:22%;background:var(--beginning)"></div></div>
+              <div class="dok-pct" style="color:var(--beginning)">22%</div>
+            </div>
+          </div>
+          <p style="margin-top:12px;font-size:12px;color:var(--text-muted)">DOK 3 and 4 are priority areas — introduce more strategic and extended thinking tasks.</p>
+        </div>
+      </div>
+
+      <!-- 5. Comparative -->
+      <div id="overall-comparative" class="sub-content">
+        <div class="card">
+          <div class="card-title">Comparative reports — schools / grades / students</div>
+          <p style="font-size:13px;color:var(--text-muted);margin-bottom:16px">Compare 2+ entities: overlay growth lines, side-by-side table (Students, Avg Score, Proficient+, Beginning, Growth), competency leader column, Lexile comparison, DOK comparison, score distribution histograms.</p>
+          <table class="data-table">
+            <thead><tr><th></th><th>School A</th><th>School B</th><th>Leader</th></tr></thead>
+            <tbody>
+              <tr><td style="color:var(--text-muted)">Students</td><td>214</td><td>189</td><td>—</td></tr>
+              <tr><td style="color:var(--text-muted)">Avg Score</td><td><strong>263</strong></td><td><strong>248</strong></td><td style="color:var(--accent)">A +15</td></tr>
+              <tr><td style="color:var(--text-muted)">Proficient+</td><td style="color:var(--proficient)">61%</td><td style="color:var(--approaching)">47%</td><td style="color:var(--accent)">A</td></tr>
+              <tr><td style="color:var(--text-muted)">Growth</td><td><span class="growth-chip growth-pos">+22</span></td><td><span class="growth-chip growth-pos">+15</span></td><td style="color:var(--accent)">A</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- 6. School-Level -->
+      <div id="overall-school-level" class="sub-content">
+        <div class="card">
+          <div class="card-title">School-level reports</div>
+          <p style="font-size:13px;color:var(--text-muted);margin-bottom:16px">One card or page per school: same structure as Overview but scoped to that school (and optional grade). Drill down from Overall → School A → Grade 5, etc.</p>
+          <div class="grid grid-2">
+            <div class="stat-chip"><div class="val">428</div><div class="lbl">School A · Total students</div></div>
+            <div class="stat-chip"><div class="val" style="color:var(--accent)">263</div><div class="lbl">School A · Avg English</div></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 7. Actionables (Overall) -->
+      <div id="overall-actionables" class="sub-content">
+        <div class="card">
+          <div class="card-title">Actionables — what to do next (from overall data)</div>
+          <p style="font-size:13px;color:var(--text-muted);margin-bottom:16px">Rule-based from band distribution and averages: e.g. “Focus on Math Beginning band (14%)”, “Share English best practices where Proficient+ is high”.</p>
+          <div class="actionable-card" style="border-color:var(--accent)">
+            <div class="ac-school" style="color:var(--accent)">School A</div>
+            <div class="ac-item">Strong in Literacy and Writing — consider sharing strategies with School B.</div>
+            <div class="ac-item">Grammar below School B — review their Grammar resources.</div>
+          </div>
+          <div class="actionable-card" style="border-color:var(--accent2)">
+            <div class="ac-school" style="color:var(--accent2)">School B</div>
+            <div class="ac-item">Literacy and Writing are priority — focus PD on CCSS.RL.5 and W.5.</div>
+            <div class="ac-item">Beginning band higher (14%) — targeted intervention for Grade 5.</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ========== COMPETENCIES REPORTS ========== -->
+    <section id="section-competencies" class="report-section">
+      <div class="section-hero">
+        <h1>Competencies Reports</h1>
+        <p>Competency-level analytics: proficiency by competency (CCSS ELA R/W/SL/L, CCSS Math domains), heatmaps (school/grade × competency), standards-level performance, competency comparison, and competency-specific actionables. Data source: <code>competencies</code>, <code>student_competency_scores</code>, <code>assessment_competency_breakdown</code>, <code>questions_competencies</code>.</p>
+        <span class="badge">Section 2 of 2</span>
+      </div>
+
+      <div class="subnav">
+        <button type="button" class="subnav-btn active" data-sub="deep-dive">Competency Deep Dive</button>
+        <button type="button" class="subnav-btn" data-sub="heatmap">Heatmap</button>
+        <button type="button" class="subnav-btn" data-sub="standards">Standards-Level</button>
+        <button type="button" class="subnav-btn" data-sub="comp-compare">Competency Comparison</button>
+        <button type="button" class="subnav-btn" data-sub="comp-actionables">Actionables</button>
+      </div>
+
+      <!-- 1. Competency Deep Dive -->
+      <div id="comp-deep-dive" class="sub-content active">
+        <div class="grid grid-4" style="margin-bottom:20px">
+          <div class="stat-chip"><div class="val" style="color:var(--proficient)">2</div><div class="lbl">On track</div></div>
+          <div class="stat-chip"><div class="val" style="color:var(--approaching)">1</div><div class="lbl">Reinforce</div></div>
+          <div class="stat-chip"><div class="val" style="color:var(--beginning)">1</div><div class="lbl">Priority</div></div>
+          <div class="stat-chip"><div class="val">4</div><div class="lbl">Total competencies</div></div>
+        </div>
+        <div class="card" style="border-left:3px solid var(--approaching);margin-bottom:14px">
+          <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
+            <span class="std-code">CCSS.ELA.CCR.L</span>
+            <span style="font-weight:600">Language</span>
+            <span class="band-pill band-approaching" style="font-size:10px">Approaching</span>
+          </div>
+          <div style="display:flex;gap:24px;font-size:13px;margin-bottom:10px">
+            <div><span style="color:var(--text-muted)">Avg</span> <span style="font-family:'JetBrains Mono',monospace;font-weight:700;color:var(--approaching)">62%</span></div>
+            <div><span style="color:var(--text-muted)">Proficient+</span> <span style="font-family:'JetBrains Mono',monospace;font-weight:700;color:var(--proficient)">41%</span></div>
+            <div><span style="color:var(--text-muted)">Developing</span> <span style="font-family:'JetBrains Mono',monospace;font-weight:700;color:var(--developing)">35%</span></div>
+            <div><span style="color:var(--text-muted)">Struggling</span> <span style="font-family:'JetBrains Mono',monospace;font-weight:700;color:var(--beginning)">24%</span></div>
+          </div>
+          <div class="dok-bar-bg" style="height:6px"><div class="dok-bar-fill" style="width:62%;background:var(--approaching);height:6px;border-radius:5px"></div></div>
+          <p style="margin-top:10px;font-size:12px;color:var(--text-muted)"><strong style="color:var(--text)">Recommendation:</strong> Reinforce with targeted practice. Grammar (L.1) below average — review instructional resources.</p>
+        </div>
+        <div class="card" style="border-left:3px solid var(--proficient);margin-bottom:14px">
+          <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
+            <span class="std-code">CCSS.ELA.CCR.R</span>
+            <span style="font-weight:600">Reading / Literacy</span>
+            <span class="band-pill band-proficient" style="font-size:10px">Proficient</span>
+          </div>
+          <div style="display:flex;gap:24px;font-size:13px;margin-bottom:10px">
+            <div><span style="color:var(--text-muted)">Avg</span> <span style="font-family:'JetBrains Mono',monospace;font-weight:700;color:var(--proficient)">76%</span></div>
+            <div><span style="color:var(--text-muted)">Proficient+</span> <span style="font-family:'JetBrains Mono',monospace;font-weight:700;color:var(--proficient)">58%</span></div>
+          </div>
+          <div class="dok-bar-bg" style="height:6px"><div class="dok-bar-fill" style="width:76%;background:var(--proficient);height:6px;border-radius:5px"></div></div>
+          <p style="margin-top:10px;font-size:12px;color:var(--text-muted)"><strong style="color:var(--text)">Recommendation:</strong> On track. Consider enrichment for R.2 (mastered).</p>
+        </div>
+      </div>
+
+      <!-- 2. Heatmap -->
+      <div id="comp-heatmap" class="sub-content">
+        <div class="card">
+          <div class="card-title">Competency mastery heatmap — % Proficient+ (School × Competency)</div>
+          <div class="framework-line" style="margin-bottom:14px"><div class="dot"></div> Rows: School / Grade · Columns: Competencies (subject-relevant)</div>
+          <table class="data-table" style="min-width:500px">
+            <thead><tr>
+              <th>School / Grade</th>
+              <th>Literacy (R)</th>
+              <th>Language (L)</th>
+              <th>Writing (W)</th>
+              <th>Speaking &amp; Listening (SL)</th>
+            </tr></thead>
+            <tbody>
+              <tr><td>School A · G5</td><td style="background:rgba(129,199,132,0.25);font-weight:600">72%</td><td style="background:rgba(255,183,77,0.2)">51%</td><td style="background:rgba(129,199,132,0.2)">68%</td><td style="background:rgba(240,98,146,0.2)">44%</td></tr>
+              <tr><td>School B · G5</td><td style="background:rgba(129,199,132,0.15)">58%</td><td style="background:rgba(129,199,132,0.25)">67%</td><td style="background:rgba(79,195,247,0.2)">55%</td><td style="background:rgba(240,98,146,0.2)">41%</td></tr>
+            </tbody>
+          </table>
+          <div style="display:flex;gap:8px;margin-top:14px;align-items:center">
+            <div style="width:80px;height:8px;border-radius:4px;background:linear-gradient(to right,rgba(240,98,146,0.6),rgba(255,183,77,0.6),rgba(129,199,132,0.6))"></div>
+            <span style="font-size:11px;color:var(--text-muted)">Low → High % Proficient</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 3. Standards-Level -->
+      <div id="comp-standards" class="sub-content">
+        <div class="card">
+          <div class="card-title">Standards-level performance — % Proficient+ per standard by school</div>
+          <div class="framework-line" style="margin-bottom:14px"><div class="dot"></div> Competencies / standards from competencies table; % from student_competency_scores or assessment_competency_breakdown</div>
+          <table class="data-table">
+            <thead><tr><th>Standard</th><th>Description</th><th>School A</th><th>School B</th><th>Status</th></tr></thead>
+            <tbody>
+              <tr><td><span class="std-code">CCSS.RL.5.2</span></td><td style="color:var(--text-muted);font-size:12px">Key Ideas &amp; Details</td><td><div class="dok-bar-bg" style="display:inline-block;width:80px;vertical-align:middle"><div class="dok-bar-fill" style="width:72%;background:var(--proficient)"></div></div> 72%</td><td>61%</td><td><span class="band-pill band-proficient" style="font-size:10px">On track</span></td></tr>
+              <tr><td><span class="std-code">CCSS.L.5.1</span></td><td style="color:var(--text-muted);font-size:12px">Conventions of Grammar</td><td>51%</td><td>67%</td><td><span class="band-pill band-approaching" style="font-size:10px">Monitor</span></td></tr>
+              <tr><td><span class="std-code">CCSS.SL.5.1</span></td><td style="color:var(--text-muted);font-size:12px">Speaking &amp; Listening</td><td>44%</td><td>41%</td><td><span class="band-pill band-beginning" style="font-size:10px">Priority</span></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- 4. Competency Comparison -->
+      <div id="comp-compare" class="sub-content">
+        <div class="card">
+          <div class="card-title">Competency comparison — who leads (e.g. School A vs B)</div>
+          <table class="data-table">
+            <thead><tr><th>Competency</th><th>School A</th><th>School B</th><th>Leader</th></tr></thead>
+            <tbody>
+              <tr><td>Literacy</td><td style="color:var(--accent)">72%</td><td>58%</td><td style="font-size:11px;color:var(--accent);font-weight:600">A ↑</td></tr>
+              <tr><td>Grammar</td><td>51%</td><td style="color:var(--accent2)">67%</td><td style="font-size:11px;color:var(--accent2);font-weight:600">B ↑</td></tr>
+              <tr><td>Writing</td><td style="color:var(--accent)">68%</td><td>55%</td><td style="font-size:11px;color:var(--accent);font-weight:600">A ↑</td></tr>
+            </tbody>
+          </table>
+          <p style="margin-top:12px;font-size:13px;color:var(--text-muted)">School A leads in 3 competencies; School B leads in 1 (Grammar).</p>
+        </div>
+      </div>
+
+      <!-- 5. Competencies Actionables -->
+      <div id="comp-actionables" class="sub-content">
+        <div class="card">
+          <div class="card-title">Actionables — from competency data</div>
+          <p style="font-size:13px;color:var(--text-muted);margin-bottom:16px">Priority (e.g. &lt;50% proficient), Reinforce (50–70%), Maintain/Enrich (70%+). Use strong_description / neutral_description / growth_description from competencies table.</p>
+          <div style="background:rgba(240,98,146,0.08);border:1px solid rgba(240,98,146,0.2);border-radius:8px;padding:14px;margin-bottom:10px">
+            <span class="std-code">CCSS.ELA.SL</span> <strong>Speaking &amp; Listening</strong> <span class="band-pill band-beginning" style="font-size:10px">42%</span>
+            <p style="font-size:12px;color:var(--text-muted);margin-top:6px">Both schools below 50%. Schedule small-group discussion and presentation sessions. Use CCSS.SL.5 materials.</p>
+          </div>
+          <div style="background:rgba(255,183,77,0.08);border:1px solid rgba(255,183,77,0.2);border-radius:8px;padding:14px">
+            <span class="std-code">CCSS.ELA.L.1</span> <strong>Grammar</strong> <span class="band-pill band-approaching" style="font-size:10px">58%</span>
+            <p style="font-size:12px;color:var(--text-muted);margin-top:6px">Reinforce with practice. School A (51%) below School B (67%) — consider resource sharing.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+  </div>
+
+  <script>
+    (function() {
+      var sectionBtns = document.querySelectorAll('.section-btn');
+      var sections = document.querySelectorAll('.report-section');
+      var overallSubs = document.querySelectorAll('#section-overall .subnav-btn');
+      var compSubs = document.querySelectorAll('#section-competencies .subnav-btn');
+
+      function showSection(id) {
+        sections.forEach(function(s) { s.classList.remove('active'); });
+        sectionBtns.forEach(function(b) { b.classList.remove('active'); });
+        var s = document.getElementById('section-' + id);
+        if (s) s.classList.add('active');
+        var btn = document.querySelector('.section-btn[data-section="' + id + '"]');
+        if (btn) btn.classList.add('active');
+        // Reset sub-content visibility for the active section
+        if (id === 'overall') {
+          document.querySelectorAll('#section-overall .sub-content').forEach(function(el, i) { el.classList.toggle('active', i === 0); });
+          overallSubs.forEach(function(b, i) { b.classList.toggle('active', i === 0); });
+        } else {
+          document.querySelectorAll('#section-competencies .sub-content').forEach(function(el, i) { el.classList.toggle('active', i === 0); });
+          compSubs.forEach(function(b, i) { b.classList.toggle('active', i === 0); });
+        }
+      }
+
+      function showOverallSub(id) {
+        document.querySelectorAll('#section-overall .sub-content').forEach(function(el) {
+          el.classList.toggle('active', el.id === 'overall-' + id);
+        });
+        overallSubs.forEach(function(b) { b.classList.toggle('active', b.dataset.sub === id); });
+      }
+
+      function showCompSub(id) {
+        document.querySelectorAll('#section-competencies .sub-content').forEach(function(el) {
+          el.classList.toggle('active', el.id === 'comp-' + id);
+        });
+        compSubs.forEach(function(b) { b.classList.toggle('active', b.dataset.sub === id); });
+      }
+
+      sectionBtns.forEach(function(btn) {
+        btn.addEventListener('click', function() { showSection(btn.dataset.section); });
+      });
+      overallSubs.forEach(function(btn) {
+        btn.addEventListener('click', function() { showOverallSub(btn.dataset.sub); });
+      });
+      compSubs.forEach(function(btn) {
+        btn.addEventListener('click', function() { showCompSub(btn.dataset.sub); });
+      });
+    })();
+  </script>
+</body>
+</html>
