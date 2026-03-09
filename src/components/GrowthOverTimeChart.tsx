@@ -1,18 +1,25 @@
-import React from 'react';
-  import {
-    ComposedChart,
-    Line,
-    XAxis,
-    YAxis,
-    CartesianGrid,
-    Tooltip,
-    ResponsiveContainer,
-    Area
-  } from 'recharts';
+import React, { useMemo, useRef, useState, useLayoutEffect } from 'react';
+import {
+  ComposedChart,
+  Line,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  Area
+} from 'recharts';
 import { GrowthOverTimeData } from '../types';
 import { TrendingUp, Download } from 'lucide-react';
 import { exportGrowthGraphicalToPDF } from '../utils/growthReportExport';
 import { exportCompletePerformanceReportToPDF } from '../utils/performanceReportExport';
+
+// Stable config to prevent label/axis flicker (same refs every render)
+const CHART_MARGIN = { top: 20, right: 30, left: 20, bottom: 40 };
+const TICK_STYLE = { fill: '#6b7280', fontSize: 12, fontWeight: 500 };
+const AXIS_LINE_STYLE = { stroke: '#d1d5db' };
+const LABEL_STYLE_RIGHT = { textAnchor: 'middle' as const, fill: '#6b7280', fontSize: 12, fontWeight: 600 };
+const LABEL_STYLE_LEFT = { textAnchor: 'middle' as const, fill: '#374151', fontSize: 12, fontWeight: 600 };
+const TOOLTIP_STYLE = { backgroundColor: 'white', border: '1px solid #e5e7eb', borderRadius: '8px', boxShadow: '0 4px 6px -1px rgba(0, 0, 0, 0.1)', padding: '12px' };
 
 interface GrowthOverTimeChartProps {
   data: GrowthOverTimeData;
@@ -50,131 +57,63 @@ interface GrowthOverTimeChartProps {
   studentNamesMap?: { [studentId: number]: string }; // Map of studentId to student name
 }
 
+const periodOrder = { 'BOY': 1, 'EOY': 2 };
+const apiPeriod = (year: number, ap: string) => `${ap} ${year}`;
+
 const GrowthOverTimeChart: React.FC<GrowthOverTimeChartProps> = ({ data, userRole = 'student', filters = {}, performanceData, schoolNamesMap = {}, studentNamesMap = {} }) => {
-  // Collect unique (year, assessmentPeriod) from all sources for canonical x-axis order
-  const periodKeys = new Set<string>();
-  const addPeriod = (year: number, assessmentPeriod: string) => {
-    if (year && assessmentPeriod) periodKeys.add(`${year}-${assessmentPeriod}`);
-  };
-  if (data.classAverages?.length) {
-    data.classAverages.forEach((avg: any) => addPeriod(avg.year, avg.assessmentPeriod));
-  }
-  if (data.schoolAverages?.length) {
-    data.schoolAverages.forEach((avg: any) => addPeriod(avg.year, avg.assessmentPeriod));
-  }
-  if (data.districtAverages?.length) {
-    data.districtAverages.forEach((avg: any) => addPeriod(avg.year, avg.assessmentPeriod));
-  }
-  if (data.studentScores?.length) {
-    data.studentScores.forEach((score: any) => addPeriod(score.year, score.assessmentPeriod));
-  }
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [chartWidth, setChartWidth] = useState(0);
 
-  const periodOrder = { 'BOY': 1, 'EOY': 2 };
-  const canonicalPeriods = Array.from(periodKeys)
-    .map(key => {
-      const [y, ap] = key.split('-');
-      return { year: parseInt(y, 10), assessmentPeriod: ap };
-    })
-    .sort((a, b) => a.year !== b.year ? a.year - b.year : (periodOrder[a.assessmentPeriod as keyof typeof periodOrder] || 0) - (periodOrder[b.assessmentPeriod as keyof typeof periodOrder] || 0));
+  const computed = useMemo(() => {
+    const periodKeys = new Set<string>();
+    const addPeriod = (year: number, assessmentPeriod: string) => {
+      if (year && assessmentPeriod) periodKeys.add(`${year}-${assessmentPeriod}`);
+    };
+    if (data.classAverages?.length) data.classAverages.forEach((avg: any) => addPeriod(avg.year, avg.assessmentPeriod));
+    if (data.schoolAverages?.length) data.schoolAverages.forEach((avg: any) => addPeriod(avg.year, avg.assessmentPeriod));
+    if (data.districtAverages?.length) data.districtAverages.forEach((avg: any) => addPeriod(avg.year, avg.assessmentPeriod));
+    if (data.studentScores?.length) data.studentScores.forEach((score: any) => addPeriod(score.year, score.assessmentPeriod));
 
-  // If no periods found, return empty chart
-  if (canonicalPeriods.length === 0) {
-    return (
-      <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-6">
-        <div className="text-center py-8">
-          <TrendingUp className="h-12 w-12 text-gray-400 mx-auto mb-4" />
-          <p className="text-gray-600">No growth data available</p>
-        </div>
-      </div>
-    );
-  }
-  
-  // Handle multiple schools - group by schoolId if present
-  const schoolAveragesBySchool: { [schoolId: number]: any[] } = {};
-  const schoolIds: number[] = [];
-  if (data.schoolAverages && data.schoolAverages.length > 0) {
-    data.schoolAverages.forEach((avg: any) => {
-      // Check for schoolId property (could be schoolId or school_id from backend)
-      let schoolId: number | null = null;
-      
-      // Try schoolId first
-      if (avg.schoolId !== undefined && avg.schoolId !== null) {
-        schoolId = typeof avg.schoolId === 'number' ? avg.schoolId : parseInt(avg.schoolId);
-      }
-      // Fallback to school_id
-      else if (avg.school_id !== undefined && avg.school_id !== null) {
-        schoolId = typeof avg.school_id === 'number' ? avg.school_id : parseInt(avg.school_id);
-      }
-      
-      // Only process if we have a valid schoolId
-      if (schoolId !== null && !isNaN(schoolId)) {
-        if (!schoolAveragesBySchool[schoolId]) {
-          schoolAveragesBySchool[schoolId] = [];
-        }
-        if (!schoolIds.includes(schoolId)) {
-          schoolIds.push(schoolId);
-        }
-        schoolAveragesBySchool[schoolId].push(avg);
-      }
-    });
-  }
-  
-  // Sort schoolIds to ensure consistent ordering
-  schoolIds.sort((a, b) => a - b);
-  
-  // Handle multiple students - group by studentId if present
-  const studentScoresByStudent: { [studentId: number]: any[] } = {};
-  const studentIds: number[] = [];
-  if (data.studentScores && data.studentScores.length > 0) {
-    data.studentScores.forEach((score: any) => {
-      // Check for studentId property (could be studentId or student_id from backend)
-      let studentId: number | null = null;
-      
-      // Try studentId first
-      if (score.studentId !== undefined && score.studentId !== null) {
-        studentId = typeof score.studentId === 'number' ? score.studentId : parseInt(score.studentId);
-      }
-      // Fallback to student_id
-      else if (score.student_id !== undefined && score.student_id !== null) {
-        studentId = typeof score.student_id === 'number' ? score.student_id : parseInt(score.student_id);
-      }
-      
-      // Only process if we have a valid studentId
-      if (studentId !== null && !isNaN(studentId)) {
-        if (!studentScoresByStudent[studentId]) {
-          studentScoresByStudent[studentId] = [];
-        }
-        if (!studentIds.includes(studentId)) {
-          studentIds.push(studentId);
-        }
-        studentScoresByStudent[studentId].push(score);
-      }
-    });
-  }
-  
-  // Sort studentIds to ensure consistent ordering
-  studentIds.sort((a, b) => a - b);
-  
-  // Debug logging for students
-  if (data.studentScores && data.studentScores.length > 0) {
-    console.log('[GrowthOverTimeChart] Student scores received:', data.studentScores);
-    console.log('[GrowthOverTimeChart] First student score structure:', JSON.stringify(data.studentScores[0], null, 2));
-    console.log('[GrowthOverTimeChart] First student score studentId:', data.studentScores[0]?.studentId, 'type:', typeof data.studentScores[0]?.studentId);
-    console.log('[GrowthOverTimeChart] First student score student_id:', data.studentScores[0]?.student_id, 'type:', typeof data.studentScores[0]?.student_id);
-    console.log('[GrowthOverTimeChart] Student IDs detected:', studentIds);
-    console.log('[GrowthOverTimeChart] Student scores by student:', studentScoresByStudent);
-  }
-  
-  // Light blue shades for multiple student lines (lighter to darker)
-  const studentColors = ['#60a5fa', '#3b82f6', '#2563eb', '#1d4ed8', '#1e40af', '#1e3a8a'];
-  
-  // Gray shades for multiple school lines (lighter to darker)
-  const schoolColors = ['#9ca3af', '#6b7280', '#4b5563', '#374151', '#1f2937', '#111827'];
-  
-  // API period format is "BOY 2022" (assessmentPeriod + " " + year)
-  const apiPeriod = (year: number, ap: string) => `${ap} ${year}`;
+    const canonicalPeriods = Array.from(periodKeys)
+      .map(key => {
+        const [y, ap] = key.split('-');
+        return { year: parseInt(y, 10), assessmentPeriod: ap };
+      })
+      .sort((a, b) => a.year !== b.year ? a.year - b.year : (periodOrder[a.assessmentPeriod as keyof typeof periodOrder] || 0) - (periodOrder[b.assessmentPeriod as keyof typeof periodOrder] || 0));
 
-  const chartData = canonicalPeriods.map(({ year, assessmentPeriod }) => {
+    const schoolAveragesBySchool: { [schoolId: number]: any[] } = {};
+    const schoolIds: number[] = [];
+    if (data.schoolAverages?.length) {
+      data.schoolAverages.forEach((avg: any) => {
+        let schoolId: number | null = null;
+        if (avg.schoolId !== undefined && avg.schoolId !== null) schoolId = typeof avg.schoolId === 'number' ? avg.schoolId : parseInt(avg.schoolId);
+        else if (avg.school_id !== undefined && avg.school_id !== null) schoolId = typeof avg.school_id === 'number' ? avg.school_id : parseInt(avg.school_id);
+        if (schoolId !== null && !isNaN(schoolId)) {
+          if (!schoolAveragesBySchool[schoolId]) schoolAveragesBySchool[schoolId] = [];
+          if (!schoolIds.includes(schoolId)) schoolIds.push(schoolId);
+          schoolAveragesBySchool[schoolId].push(avg);
+        }
+      });
+      schoolIds.sort((a, b) => a - b);
+    }
+
+    const studentScoresByStudent: { [studentId: number]: any[] } = {};
+    const studentIds: number[] = [];
+    if (data.studentScores?.length) {
+      data.studentScores.forEach((score: any) => {
+        let studentId: number | null = null;
+        if (score.studentId !== undefined && score.studentId !== null) studentId = typeof score.studentId === 'number' ? score.studentId : parseInt(score.studentId);
+        else if (score.student_id !== undefined && score.student_id !== null) studentId = typeof score.student_id === 'number' ? score.student_id : parseInt(score.student_id);
+        if (studentId !== null && !isNaN(studentId)) {
+          if (!studentScoresByStudent[studentId]) studentScoresByStudent[studentId] = [];
+          if (!studentIds.includes(studentId)) studentIds.push(studentId);
+          studentScoresByStudent[studentId].push(score);
+        }
+      });
+      studentIds.sort((a, b) => a - b);
+    }
+
+    const chartData = canonicalPeriods.map(({ year, assessmentPeriod }) => {
     const period = apiPeriod(year, assessmentPeriod);
     const periodLabel = `${year} ${assessmentPeriod}`;
     const classAvg = data.classAverages?.find((a: any) => a.year === year && a.assessmentPeriod === assessmentPeriod) ?? data.classAverages?.find((a: any) => a.period === period);
@@ -221,7 +160,45 @@ const GrowthOverTimeChart: React.FC<GrowthOverTimeChartProps> = ({ data, userRol
       ...schoolData,
       ...studentData
     };
-  });
+    });
+    return { canonicalPeriods, chartData, schoolIds, studentIds, schoolAveragesBySchool, studentScoresByStudent };
+  }, [data]);
+
+  const studentColors = ['#60a5fa', '#3b82f6', '#2563eb', '#1d4ed8', '#1e40af', '#1e3a8a'];
+  const schoolColors = ['#2563eb', '#059669', '#d97706', '#7c3aed', '#dc2626', '#0891b2'];
+
+  if (!computed || computed.canonicalPeriods.length === 0) {
+    return (
+      <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-6">
+        <div className="text-center py-8">
+          <TrendingUp className="h-12 w-12 text-gray-400 mx-auto mb-4" />
+          <p className="text-gray-600">No growth data available</p>
+        </div>
+      </div>
+    );
+  }
+
+  const { canonicalPeriods, chartData, schoolIds, studentIds, schoolAveragesBySchool, studentScoresByStudent } = computed;
+
+  useLayoutEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    let timeoutId = 0;
+    const update = () => {
+      const w = el.getBoundingClientRect().width;
+      if (w > 0) setChartWidth((prev) => (prev !== w ? w : prev));
+    };
+    update();
+    const ro = new ResizeObserver(() => {
+      if (timeoutId) clearTimeout(timeoutId);
+      timeoutId = window.setTimeout(update, 80);
+    });
+    ro.observe(el);
+    return () => {
+      ro.disconnect();
+      if (timeoutId) clearTimeout(timeoutId);
+    };
+  }, []);
 
   // Band colors (align with Band distribution: Beginning, Developing, Approaching, Proficient, Advanced)
   const colorMap = {
@@ -325,95 +302,42 @@ const GrowthOverTimeChart: React.FC<GrowthOverTimeChartProps> = ({ data, userRol
           </button>
         </div>
 
-        <div id="growth-chart-container" className="h-96">
-          <ResponsiveContainer width="100%" height="100%">
+        <div id="growth-chart-container" ref={containerRef} className="h-96 w-full" style={{ minWidth: 320 }}>
+          {chartWidth > 0 && (
             <ComposedChart
+              width={chartWidth}
+              height={384}
               data={chartData}
-              margin={{ top: 20, right: 30, left: 20, bottom: 40 }}
+              margin={CHART_MARGIN}
             >
               <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" opacity={0.5} />
 
-                         {/* Connected background areas spanning full width */}
-             <Area
-               type="monotone"
-               dataKey="red"
-               stackId="background"
-               fill={colorMap.red}
-               fillOpacity={0.3}
-               stroke="none"
-               connectNulls={true}
-             />
-             <Area
-               type="monotone"
-               dataKey="orange"
-               stackId="background"
-               fill={colorMap.orange}
-               fillOpacity={0.3}
-               stroke="none"
-               connectNulls={true}
-             />
-             <Area
-               type="monotone"
-               dataKey="yellow"
-               stackId="background"
-               fill={colorMap.yellow}
-               fillOpacity={0.3}
-               stroke="none"
-               connectNulls={true}
-             />
-             <Area
-               type="monotone"
-               dataKey="green"
-               stackId="background"
-               fill={colorMap.green}
-               fillOpacity={0.3}
-               stroke="none"
-               connectNulls={true}
-             />
-             <Area
-               type="monotone"
-               dataKey="blue"
-               stackId="background"
-               fill={colorMap.blue}
-               fillOpacity={0.3}
-               stroke="none"
-               connectNulls={true}
-             />
+              <Area type="monotone" dataKey="red" stackId="background" fill={colorMap.red} fillOpacity={0.3} stroke="none" connectNulls={true} isAnimationActive={false} />
+              <Area type="monotone" dataKey="orange" stackId="background" fill={colorMap.orange} fillOpacity={0.3} stroke="none" connectNulls={true} isAnimationActive={false} />
+              <Area type="monotone" dataKey="yellow" stackId="background" fill={colorMap.yellow} fillOpacity={0.3} stroke="none" connectNulls={true} isAnimationActive={false} />
+              <Area type="monotone" dataKey="green" stackId="background" fill={colorMap.green} fillOpacity={0.3} stroke="none" connectNulls={true} isAnimationActive={false} />
+              <Area type="monotone" dataKey="blue" stackId="background" fill={colorMap.blue} fillOpacity={0.3} stroke="none" connectNulls={true} isAnimationActive={false} />
 
             <XAxis
               dataKey="periodLabel"
-              tick={{ fill: '#6b7280', fontSize: 12, fontWeight: 500 }}
+              tick={TICK_STYLE}
               angle={-45}
               textAnchor="end"
               height={60}
-              axisLine={{ stroke: '#d1d5db' }}
-              tickLine={{ stroke: '#d1d5db' }}
+              axisLine={AXIS_LINE_STYLE}
+              tickLine={AXIS_LINE_STYLE}
               interval={0}
             />
             <YAxis
               domain={[0, 100]}
-              tick={{ fill: '#6b7280', fontSize: 12, fontWeight: 500 }}
+              tick={TICK_STYLE}
               orientation="right"
               ticks={[0, 20, 40, 60, 80, 100]}
-              axisLine={{ stroke: '#d1d5db' }}
-              tickLine={{ stroke: '#d1d5db' }}
-              label={{ 
-                value: '% of Students', 
-                angle: -90, 
-                position: 'insideRight',
-                style: { textAnchor: 'middle', fill: '#6b7280', fontSize: 12, fontWeight: 600 }
-              }}
+              axisLine={AXIS_LINE_STYLE}
+              tickLine={AXIS_LINE_STYLE}
+              label={{ value: '% of Students', angle: -90, position: 'insideRight', style: LABEL_STYLE_RIGHT }}
             />
-            <Tooltip 
-              content={<CustomTooltip />}
-              contentStyle={{
-                backgroundColor: 'white',
-                border: '1px solid #e5e7eb',
-                borderRadius: '8px',
-                boxShadow: '0 4px 6px -1px rgba(0, 0, 0, 0.1)',
-                padding: '12px'
-              }}
-            />
+            <Tooltip content={<CustomTooltip />} contentStyle={TOOLTIP_STYLE} />
 
             {/* Student Line(s) - show one line per student if multiple students */}
             {studentIds.length > 0 ? (
@@ -431,21 +355,22 @@ const GrowthOverTimeChart: React.FC<GrowthOverTimeChartProps> = ({ data, userRol
                     dot={{ r: 5, fill: studentColors[idx % studentColors.length], stroke: "white", strokeWidth: 2 }}
                     connectNulls={false}
                     name={studentName}
+                    isAnimationActive={false}
                   />
                 );
               })
             ) : (
-              // Single student without studentId property - show single bold light blue line
               data.studentScores && data.studentScores.length > 0 && data.studentScores.every((s: any) => !s.studentId) && (
                 <Line
                   type="monotone"
                   dataKey="ritScore"
                   yAxisId={1}
-                  stroke="#60a5fa" // Light blue
-                  strokeWidth={4} // Bold
+                  stroke="#60a5fa"
+                  strokeWidth={4}
                   dot={{ r: 5, fill: "#60a5fa", stroke: "white", strokeWidth: 2 }}
                   connectNulls={false}
                   name="Student"
+                  isAnimationActive={false}
                 />
               )
             )}
@@ -466,11 +391,11 @@ const GrowthOverTimeChart: React.FC<GrowthOverTimeChartProps> = ({ data, userRol
                     dot={{ r: 4, fill: schoolColors[idx % schoolColors.length], stroke: "white", strokeWidth: 1 }}
                     connectNulls={false}
                     name={`${schoolName} Average`}
+                    isAnimationActive={false}
                   />
                 );
               })
             ) : (
-              // Single school or no schoolId - show single line (only if we have school averages without schoolId)
               data.schoolAverages && data.schoolAverages.length > 0 && data.schoolAverages.every((a: any) => !a.schoolId) && (
                 <Line
                   type="monotone"
@@ -482,6 +407,7 @@ const GrowthOverTimeChart: React.FC<GrowthOverTimeChartProps> = ({ data, userRol
                   dot={{ r: 4, fill: "#3b82f6", stroke: "white", strokeWidth: 1 }}
                   connectNulls={false}
                   name="School Average"
+                  isAnimationActive={false}
                 />
               )
             )}
@@ -496,6 +422,7 @@ const GrowthOverTimeChart: React.FC<GrowthOverTimeChartProps> = ({ data, userRol
                 dot={{ r: 4, fill: "#6b7280", stroke: "white", strokeWidth: 1 }}
                 connectNulls={false}
                 name="Class Average"
+                isAnimationActive={false}
               />
             )}
             {/* District Average Line - always show for comparison */}
@@ -510,6 +437,7 @@ const GrowthOverTimeChart: React.FC<GrowthOverTimeChartProps> = ({ data, userRol
                 dot={{ r: 4, fill: "#dc2626", stroke: "white", strokeWidth: 1 }}
                 connectNulls={false}
                 name="District Average"
+                isAnimationActive={false}
               />
             )}
 
@@ -519,15 +447,13 @@ const GrowthOverTimeChart: React.FC<GrowthOverTimeChartProps> = ({ data, userRol
               orientation="left"
               domain={[100, 350]}
               ticks={[100, 150, 200, 250, 300, 350]}
-              label={{
-                value: 'Growth Metric Score ',
-                angle: -90,
-                position: 'insideLeft',
-                offset: 10
-              }}
+              tick={TICK_STYLE}
+              axisLine={AXIS_LINE_STYLE}
+              tickLine={AXIS_LINE_STYLE}
+              label={{ value: 'Growth Metric Score', angle: -90, position: 'insideLeft', offset: 10, style: LABEL_STYLE_LEFT }}
             />
           </ComposedChart>
-        </ResponsiveContainer>
+          )}
               </div>
 
         {/* Legend */}
