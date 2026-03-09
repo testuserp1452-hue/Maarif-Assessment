@@ -33,7 +33,7 @@ import DistributionCharts from '../components/DistributionCharts';
 import GradeWisePerformance from '../components/GradeWisePerformance';
 import MonthlyTrends from '../components/MonthlyTrends';
 import GradeDistribution from '../components/GradeDistribution';
-import { Plus, BookOpen, Users, FileQuestion, BarChart3, TrendingUp, User, Settings, Building, GraduationCap, Clock, Target, Brain, Upload, Database, Activity, Zap, Key, FileText, ChevronDown, ChevronRight, AlertTriangle, ArrowDownRight, CheckCircle } from 'lucide-react';
+import { Plus, BookOpen, Users, FileQuestion, BarChart3, TrendingUp, User, Settings, Building, GraduationCap, Clock, Target, Brain, Upload, Database, Activity, Zap, Key, FileText, ChevronDown, ChevronRight, AlertTriangle, ArrowDownRight, CheckCircle, Menu, ArrowLeft } from 'lucide-react';
 
 const AdminDashboard: React.FC = () => {
   const location = useLocation();
@@ -72,6 +72,10 @@ const AdminDashboard: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'dashboard' | 'config' | 'reports' | 'students' | 'questions' | 'growth' | 'subjects' | 'schools' | 'grades' | 'configs' | 'competencies' | 'performance' | 'competency-analytics' | 'sso'>(
     getInitialTab()
   );
+
+  // Sidebar: when on Detailed Reports (reports tab) always collapsed (icons only); otherwise user can toggle
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const sidebarCollapsed = activeTab === 'reports' ? true : !sidebarOpen;
   
   // Update URL when activeTab changes (but not on initial mount to avoid conflicts)
   useEffect(() => {
@@ -508,103 +512,70 @@ const AdminDashboard: React.FC = () => {
       </div>
       
       <div className="flex pt-16">
-        {/* Fixed Sidebar */}
-        <aside className="fixed left-0 top-16 h-[calc(100vh-4rem)] w-64 bg-white border-r border-gray-200 shadow-sm overflow-y-auto z-40">
-          <div className="px-4 py-4 pt-8">
+        {/* Sidebar: collapsed (icons only) when on Detailed Reports; otherwise toggleable like students */}
+        <aside className={`fixed left-0 top-16 h-[calc(100vh-4rem)] bg-white border-r border-gray-200 shadow-sm overflow-y-auto z-40 transition-all duration-300 ${sidebarCollapsed ? 'w-20' : 'w-64'}`}>
+          <div className={sidebarCollapsed ? 'px-2 py-4 pt-6' : 'px-4 py-4 pt-8'}>
+            {/* Toggle: only when not on Detailed Reports */}
+            {activeTab !== 'reports' && (
+              <button
+                type="button"
+                onClick={() => setSidebarOpen(!sidebarOpen)}
+                className="w-full flex items-center justify-end p-2 mb-4 text-gray-600 rounded-lg hover:bg-gray-50 transition-colors"
+                aria-label={sidebarOpen ? 'Collapse sidebar' : 'Expand sidebar'}
+              >
+                {sidebarOpen ? <ArrowLeft className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+              </button>
+            )}
             <nav className="space-y-1">
-            {/* Dashboard Button */}
+            {/* Dashboard */}
             <button
               onClick={() => setActiveTab('dashboard')}
-              className={`w-full flex items-center space-x-3 px-4 py-3 rounded-lg transition-all ${
+              className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center px-0 py-3' : 'space-x-3 px-4 py-3'} rounded-lg transition-all ${
                 activeTab === 'dashboard'
                   ? 'bg-blue-50 text-blue-700 border-l-4 border-blue-600 font-semibold'
                   : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'
-              }`}
+              } ${sidebarCollapsed ? 'border-l-0' : ''}`}
             >
-              <BarChart3 className="h-5 w-5" />
-              <span className="text-sm font-medium">DASHBOARD</span>
+              <BarChart3 className="h-5 w-5 flex-shrink-0" />
+              {!sidebarCollapsed && <span className="text-sm font-medium">DASHBOARD</span>}
             </button>
 
-            {/* Config Dropdown */}
+            {/* Config: when collapsed go to schools; when expanded show dropdown */}
             <div>
               <button
-                onClick={() => setIsConfigOpen(!isConfigOpen)}
-                className={`w-full flex items-center justify-between px-4 py-3 rounded-lg transition-all ${
+                onClick={() => sidebarCollapsed ? setActiveTab('schools') : setIsConfigOpen(!isConfigOpen)}
+                className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center px-0 py-3' : 'justify-between px-4 py-3'} rounded-lg transition-all ${
                   ['schools', 'students', 'grades', 'subjects', 'competencies'].includes(activeTab)
                     ? 'bg-blue-50 text-blue-700 border-l-4 border-blue-600 font-semibold'
                     : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'
-                }`}
+                } ${sidebarCollapsed ? 'border-l-0' : ''}`}
               >
-                <div className="flex items-center space-x-3">
-                  <Settings className="h-5 w-5" />
-                  <span className="text-sm font-medium">CONFIG</span>
+                <div className={`flex items-center ${sidebarCollapsed ? '' : 'space-x-3'}`}>
+                  <Settings className="h-5 w-5 flex-shrink-0" />
+                  {!sidebarCollapsed && <span className="text-sm font-medium">CONFIG</span>}
                 </div>
-                {isConfigOpen ? (
-                  <ChevronDown className="h-4 w-4" />
-                ) : (
-                  <ChevronRight className="h-4 w-4" />
-                )}
+                {!sidebarCollapsed && (isConfigOpen ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />)}
               </button>
               
-              {/* Config Dropdown Items */}
-              {isConfigOpen && (
+              {!sidebarCollapsed && isConfigOpen && (
                 <div className="ml-4 mt-1 space-y-1 border-l-2 border-gray-200 pl-2">
-                  <button
-                    onClick={() => setActiveTab('schools')}
-                    className={`w-full flex items-center space-x-3 px-4 py-2 rounded-lg transition-all ${
-                      activeTab === 'schools'
-                        ? 'bg-blue-50 text-blue-700 font-semibold'
-                        : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'
-                    }`}
-                  >
+                  <button onClick={() => setActiveTab('schools')} className={`w-full flex items-center space-x-3 px-4 py-2 rounded-lg transition-all ${activeTab === 'schools' ? 'bg-blue-50 text-blue-700 font-semibold' : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'}`}>
                     <Building className="h-4 w-4" />
                     <span className="text-sm font-medium">SCHOOLS</span>
                   </button>
-
-                  <button
-                    onClick={() => setActiveTab('students')}
-                    className={`w-full flex items-center space-x-3 px-4 py-2 rounded-lg transition-all ${
-                      activeTab === 'students'
-                        ? 'bg-blue-50 text-blue-700 font-semibold'
-                        : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'
-                    }`}
-                  >
+                  <button onClick={() => setActiveTab('students')} className={`w-full flex items-center space-x-3 px-4 py-2 rounded-lg transition-all ${activeTab === 'students' ? 'bg-blue-50 text-blue-700 font-semibold' : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'}`}>
                     <Users className="h-4 w-4" />
                     <span className="text-sm font-medium">STUDENTS</span>
                   </button>
-
-                  <button
-                    onClick={() => setActiveTab('grades')}
-                    className={`w-full flex items-center space-x-3 px-4 py-2 rounded-lg transition-all ${
-                      activeTab === 'grades'
-                        ? 'bg-blue-50 text-blue-700 font-semibold'
-                        : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'
-                    }`}
-                  >
+                  <button onClick={() => setActiveTab('grades')} className={`w-full flex items-center space-x-3 px-4 py-2 rounded-lg transition-all ${activeTab === 'grades' ? 'bg-blue-50 text-blue-700 font-semibold' : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'}`}>
                     <GraduationCap className="h-4 w-4" />
                     <span className="text-sm font-medium">GRADES</span>
                   </button>
-
-                  <button
-                    onClick={() => setActiveTab('subjects')}
-                    className={`w-full flex items-center space-x-3 px-4 py-2 rounded-lg transition-all ${
-                      activeTab === 'subjects'
-                        ? 'bg-blue-50 text-blue-700 font-semibold'
-                        : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'
-                    }`}
-                  >
+                  <button onClick={() => setActiveTab('subjects')} className={`w-full flex items-center space-x-3 px-4 py-2 rounded-lg transition-all ${activeTab === 'subjects' ? 'bg-blue-50 text-blue-700 font-semibold' : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'}`}>
                     <BookOpen className="h-4 w-4" />
                     <span className="text-sm font-medium">SUBJECTS</span>
                   </button>
-
-                  <button
-                    onClick={() => setActiveTab('competencies')}
-                    className={`w-full flex items-center space-x-3 px-4 py-2 rounded-lg transition-all ${
-                      activeTab === 'competencies'
-                        ? 'bg-blue-50 text-blue-700 font-semibold'
-                        : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'
-                    }`}
-                  >
+                  <button onClick={() => setActiveTab('competencies')} className={`w-full flex items-center space-x-3 px-4 py-2 rounded-lg transition-all ${activeTab === 'competencies' ? 'bg-blue-50 text-blue-700 font-semibold' : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'}`}>
                     <Target className="h-4 w-4" />
                     <span className="text-sm font-medium">COMPETENCIES</span>
                   </button>
@@ -614,83 +585,52 @@ const AdminDashboard: React.FC = () => {
 
             <button
               onClick={() => setActiveTab('questions')}
-              className={`w-full flex items-center space-x-3 px-4 py-3 rounded-lg transition-all ${
-                activeTab === 'questions'
-                  ? 'bg-blue-50 text-blue-700 border-l-4 border-blue-600 font-semibold'
-                  : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'
-              }`}
+              className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center px-0 py-3' : 'space-x-3 px-4 py-3'} rounded-lg transition-all ${
+                activeTab === 'questions' ? 'bg-blue-50 text-blue-700 border-l-4 border-blue-600 font-semibold' : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'
+              } ${sidebarCollapsed ? 'border-l-0' : ''}`}
             >
-              <FileQuestion className="h-5 w-5" />
-              <span className="text-sm font-medium">QUESTIONS</span>
+              <FileQuestion className="h-5 w-5 flex-shrink-0" />
+              {!sidebarCollapsed && <span className="text-sm font-medium">QUESTIONS</span>}
             </button>
 
             <button
               onClick={() => setActiveTab('configs')}
-              className={`w-full flex items-center space-x-3 px-4 py-3 rounded-lg transition-all ${
-                activeTab === 'configs'
-                  ? 'bg-blue-50 text-blue-700 border-l-4 border-blue-600 font-semibold'
-                  : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'
-              }`}
+              className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center px-0 py-3' : 'space-x-3 px-4 py-3'} rounded-lg transition-all ${
+                activeTab === 'configs' ? 'bg-blue-50 text-blue-700 border-l-4 border-blue-600 font-semibold' : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'
+              } ${sidebarCollapsed ? 'border-l-0' : ''}`}
             >
-              <Clock className="h-5 w-5" />
-              <span className="text-sm font-medium">ASSESSMENTS</span>
+              <Clock className="h-5 w-5 flex-shrink-0" />
+              {!sidebarCollapsed && <span className="text-sm font-medium">ASSESSMENTS</span>}
             </button>
 
-            {/* Reports Dropdown */}
+            {/* Reports: when collapsed go to reports (Detailed); when expanded show dropdown */}
             <div>
               <button
-                onClick={() => setIsReportsOpen(!isReportsOpen)}
-                className={`w-full flex items-center justify-between px-4 py-3 rounded-lg transition-all ${
+                onClick={() => sidebarCollapsed ? setActiveTab('reports') : setIsReportsOpen(!isReportsOpen)}
+                className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center px-0 py-3' : 'justify-between px-4 py-3'} rounded-lg transition-all ${
                   ['reports', 'growth', 'performance', 'competency-analytics'].includes(activeTab)
                     ? 'bg-blue-50 text-blue-700 border-l-4 border-blue-600 font-semibold'
                     : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'
-                }`}
+                } ${sidebarCollapsed ? 'border-l-0' : ''}`}
               >
-                <div className="flex items-center space-x-3">
-                  <FileText className="h-5 w-5" />
-                  <span className="text-sm font-medium">REPORTS</span>
+                <div className={`flex items-center ${sidebarCollapsed ? '' : 'space-x-3'}`}>
+                  <FileText className="h-5 w-5 flex-shrink-0" />
+                  {!sidebarCollapsed && <span className="text-sm font-medium">REPORTS</span>}
                 </div>
-                {isReportsOpen ? (
-                  <ChevronDown className="h-4 w-4" />
-                ) : (
-                  <ChevronRight className="h-4 w-4" />
-                )}
+                {!sidebarCollapsed && (isReportsOpen ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />)}
               </button>
               
-              {/* Reports Dropdown Items */}
-              {isReportsOpen && (
+              {!sidebarCollapsed && isReportsOpen && (
                 <div className="ml-4 mt-1 space-y-1 border-l-2 border-gray-200 pl-2">
-                  <button
-                    onClick={() => setActiveTab('reports')}
-                    className={`w-full flex items-center space-x-3 px-4 py-2 rounded-lg transition-all ${
-                      activeTab === 'reports'
-                        ? 'bg-blue-50 text-blue-700 font-semibold'
-                        : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'
-                    }`}
-                  >
+                  <button onClick={() => setActiveTab('reports')} className={`w-full flex items-center space-x-3 px-4 py-2 rounded-lg transition-all ${activeTab === 'reports' ? 'bg-blue-50 text-blue-700 font-semibold' : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'}`}>
                     <FileText className="h-4 w-4" />
                     <span className="text-sm font-medium">DETAILED REPORTS</span>
                   </button>
-                  <button
-                    onClick={() => setActiveTab('growth')}
-                    className={`w-full flex items-center space-x-3 px-4 py-2 rounded-lg transition-all ${
-                      activeTab === 'growth'
-                        ? 'bg-blue-50 text-blue-700 font-semibold'
-                        : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'
-                    }`}
-                  >
+                  <button onClick={() => setActiveTab('growth')} className={`w-full flex items-center space-x-3 px-4 py-2 rounded-lg transition-all ${activeTab === 'growth' ? 'bg-blue-50 text-blue-700 font-semibold' : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'}`}>
                     <TrendingUp className="h-4 w-4" />
                     <span className="text-sm font-medium">GROWTH</span>
                   </button>
-
-                  <button
-                    onClick={() => setActiveTab('competency-analytics')}
-                    className={`w-full flex items-center space-x-3 px-4 py-2 rounded-lg transition-all ${
-                      activeTab === 'competency-analytics'
-                        ? 'bg-blue-50 text-blue-700 font-semibold'
-                        : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'
-                    }`}
-                  >
+                  <button onClick={() => setActiveTab('competency-analytics')} className={`w-full flex items-center space-x-3 px-4 py-2 rounded-lg transition-all ${activeTab === 'competency-analytics' ? 'bg-blue-50 text-blue-700 font-semibold' : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'}`}>
                     <Brain className="h-4 w-4" />
                     <span className="text-sm font-medium">COMPETENCIES</span>
                   </button>
@@ -702,22 +642,20 @@ const AdminDashboard: React.FC = () => {
 
             <button
               onClick={() => setActiveTab('sso')}
-              className={`w-full flex items-center space-x-3 px-4 py-3 rounded-lg transition-all ${
-                activeTab === 'sso'
-                  ? 'bg-blue-50 text-blue-700 border-l-4 border-blue-600 font-semibold'
-                  : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'
-              }`}
+              className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center px-0 py-3' : 'space-x-3 px-4 py-3'} rounded-lg transition-all ${
+                activeTab === 'sso' ? 'bg-blue-50 text-blue-700 border-l-4 border-blue-600 font-semibold' : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'
+              } ${sidebarCollapsed ? 'border-l-0' : ''}`}
             >
-              <Key className="h-5 w-5" />
-              <span className="text-sm font-medium">SSO SETTINGS</span>
+              <Key className="h-5 w-5 flex-shrink-0" />
+              {!sidebarCollapsed && <span className="text-sm font-medium">SSO SETTINGS</span>}
             </button>
           </nav>
         </div>
       </aside>
 
       {/* Main Content Area */}
-        <main className="flex-1 ml-64 min-h-[calc(100vh-4rem)] bg-gray-50">
-          <div className="w-full px-6 py-8">
+        <main className={`flex-1 min-h-[calc(100vh-4rem)] bg-gray-50 transition-all duration-300 ${sidebarCollapsed ? 'ml-20' : 'ml-64'}`}>
+          <div className="w-full px-3 py-6">
             {/* Dashboard Tab Content */}
             {activeTab === 'dashboard' && (
               <div className="space-y-6 animate-fadeIn">

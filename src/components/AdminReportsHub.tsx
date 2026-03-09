@@ -6,6 +6,12 @@ import {
   Filter,
   AlertTriangle,
   CheckCircle,
+  BarChart2,
+  Target,
+  Layers,
+  BookMarked,
+  TrendingUp,
+  Users,
 } from 'lucide-react';
 import { adminAPI, subjectsAPI, studentsAPI, competenciesAPI } from '../services/api';
 import { School, Grade, Subject } from '../types';
@@ -57,6 +63,28 @@ type ReportSection =
   | 'standards'
   | 'students';
 
+/** Report sub-views from the admin Reports sidebar (HTML design): Overview, Competencies, DOK, Lexile, Growth, Student Analysis */
+type ReportSubSection = 'overview' | 'competencies' | 'dok' | 'lexile' | 'growth' | 'student-analysis';
+
+const REPORT_NAV_SECTIONS: { label: string; items: { id: ReportSubSection; icon: React.ReactNode; label: string }[] }[] = [
+  {
+    label: 'Reports',
+    items: [
+      { id: 'overview', icon: <BarChart2 className="h-4 w-4" />, label: 'Overview' },
+      { id: 'competencies', icon: <Target className="h-4 w-4" />, label: 'Competencies' },
+      { id: 'dok', icon: <Layers className="h-4 w-4" />, label: 'DOK Levels' },
+      { id: 'lexile', icon: <BookMarked className="h-4 w-4" />, label: 'Lexile Level' },
+      { id: 'growth', icon: <TrendingUp className="h-4 w-4" />, label: 'Growth Metric' },
+    ],
+  },
+  {
+    label: 'Students',
+    items: [
+      { id: 'student-analysis', icon: <Users className="h-4 w-4" />, label: 'Student Analysis' },
+    ],
+  },
+];
+
 interface AdminReportsHubProps {
   schools: School[];
   grades: Grade[];
@@ -73,6 +101,8 @@ const AdminReportsHub: React.FC<AdminReportsHubProps> = ({ schools, grades }) =>
   const [selectedStudents, setSelectedStudents] = useState<number[]>([]);
   const [reportSection, setReportSection] = useState<ReportSection>('hub');
   const [mainMode, setMainMode] = useState<'overall' | 'competencies'>('overall');
+  /** Active item in the report inner sidebar (Overview, Competencies, DOK, Lexile, Growth, Student Analysis) */
+  const [reportSubSection, setReportSubSection] = useState<ReportSubSection>('overview');
   const [showFilters, setShowFilters] = useState(true);
   const [comparisonTab, setComparisonTab] = useState<'overall' | 'competency' | 'lexile' | 'dok' | 'dist' | 'actionables'>('overall');
 
@@ -706,74 +736,95 @@ const AdminReportsHub: React.FC<AdminReportsHubProps> = ({ schools, grades }) =>
   };
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <h1 className="text-2xl font-bold text-gray-900">Detailed Reports</h1>
-        <button
-          type="button"
-          onClick={() => setShowFilters(!showFilters)}
-          className="inline-flex items-center gap-2 px-3 py-2 rounded-lg border border-gray-300 bg-white text-gray-700 hover:bg-gray-50"
-        >
-          <Filter className="h-4 w-4" />
-          {showFilters ? 'Hide filters' : 'Show filters'}
-        </button>
-      </div>
+    <div className="flex flex-col min-h-[calc(100vh-4rem)]">
+      {/* Structure: Sidebar B (full height) | gap | Detailed Reports (Filterbar + Main content) */}
+      <div className="flex flex-1 min-h-0 gap-6">
+        {/* Sidebar B — report nav, full height; visually part of main sidebar (A) */}
+        <aside className="w-56 flex-shrink-0 flex flex-col bg-white border border-gray-200 rounded-r-xl overflow-y-auto shadow-sm min-h-0">
+          <nav className="py-3">
+            {REPORT_NAV_SECTIONS.map((group) => (
+              <div key={group.label} className="mb-4">
+                <p className="px-4 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-gray-400">
+                  {group.label}
+                </p>
+                {group.items.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setReportSubSection(item.id)}
+                    className={`w-full flex items-center gap-3 px-4 py-2.5 text-left text-sm transition-colors ${
+                      reportSubSection === item.id
+                        ? 'bg-sky-50 text-sky-700 font-medium border-l-4 border-sky-600'
+                        : 'text-gray-700 hover:bg-gray-50 border-l-4 border-transparent'
+                    }`}
+                  >
+                    <span className="flex-shrink-0 text-gray-500">{item.icon}</span>
+                    <span>{item.label}</span>
+                  </button>
+                ))}
+              </div>
+            ))}
+          </nav>
+        </aside>
 
-      {showFilters && (
-        <div className="bg-white rounded-xl border border-gray-200 p-4 shadow-sm">
-          <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-3">Filters</p>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            <MultiSelectDropdown
-              label="Schools"
-              icon={<Building className="h-4 w-4" />}
-              options={schools}
-              selectedIds={selectedSchools}
-              onChange={setSelectedSchools}
-              placeholder="All schools"
-              getLabel={(o) => o.name ?? ''}
-            />
-            <MultiSelectDropdown
-              label="Grades"
-              icon={<GraduationCap className="h-4 w-4" />}
-              options={grades}
-              selectedIds={selectedGrades}
-              onChange={setSelectedGrades}
-              placeholder="All grades"
-              getLabel={(o) => (o.display_name ?? o.name ?? String(o.id))}
-            />
-            <MultiSelectDropdown
-              label="Subjects"
-              icon={<BookOpen className="h-4 w-4" />}
-              options={subjects}
-              selectedIds={selectedSubjects}
-              onChange={setSelectedSubjects}
-              placeholder="All subjects"
-              getLabel={(o) => (o.name ?? '')}
-            />
+        {/* Detailed Reports section — Filterbar (top) + Main content (below) */}
+        <div className="flex-1 flex flex-col min-w-0 min-h-0 bg-gray-50 rounded-xl border border-gray-200 shadow-sm">
+          {/* Filterbar — title on first row, filters on second row (full width) */}
+          <div className="flex-shrink-0 bg-white border-b border-gray-200 px-6 py-4">
+            <div className="flex items-center justify-between mb-4">
+              <h1 className="text-xl font-bold text-gray-900">Detailed Reports</h1>
+              <button
+                type="button"
+                onClick={() => setShowFilters(!showFilters)}
+                className="inline-flex items-center gap-2 px-3 py-2 rounded-lg border border-gray-300 bg-white text-gray-700 hover:bg-gray-50 text-sm"
+              >
+                <Filter className="h-4 w-4" />
+                {showFilters ? 'Hide filters' : 'Show filters'}
+              </button>
+            </div>
+            {showFilters && (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-6 w-full">
+                <div className="min-w-0 w-full">
+                  <MultiSelectDropdown
+                    label="Schools"
+                    icon={<Building className="h-4 w-4" />}
+                    options={schools}
+                    selectedIds={selectedSchools}
+                    onChange={setSelectedSchools}
+                    placeholder="All schools"
+                    getLabel={(o) => o.name ?? ''}
+                  />
+                </div>
+                <div className="min-w-0 w-full">
+                  <MultiSelectDropdown
+                    label="Grades"
+                    icon={<GraduationCap className="h-4 w-4" />}
+                    options={grades}
+                    selectedIds={selectedGrades}
+                    onChange={setSelectedGrades}
+                    placeholder="All grades"
+                    getLabel={(o) => (o.display_name ?? o.name ?? String(o.id))}
+                  />
+                </div>
+                <div className="min-w-0 w-full">
+                  <MultiSelectDropdown
+                    label="Subjects"
+                    icon={<BookOpen className="h-4 w-4" />}
+                    options={subjects}
+                    selectedIds={selectedSubjects}
+                    onChange={setSelectedSubjects}
+                    placeholder="All subjects"
+                    getLabel={(o) => (o.name ?? '')}
+                  />
+                </div>
+              </div>
+            )}
           </div>
-        </div>
-      )}
 
-      {/* Section switcher: Overall Reports | Competencies Reports */}
-      <div className="flex gap-2 mb-6">
-        <button
-          type="button"
-          onClick={() => { setMainMode('overall'); setReportSection('hub'); }}
-          className={`px-4 py-2 rounded-lg text-sm font-medium border ${mainMode === 'overall' ? 'bg-sky-600 text-white border-sky-600' : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-50'}`}
-        >
-          Overall Reports
-        </button>
-        <button
-          type="button"
-          onClick={() => { setMainMode('competencies'); setReportSection('hub'); }}
-          className={`px-4 py-2 rounded-lg text-sm font-medium border ${mainMode === 'competencies' ? 'bg-sky-600 text-white border-sky-600' : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-50'}`}
-        >
-          Competencies Reports
-        </button>
-      </div>
-
-      {/* Overall Reports: dashboard (stats, band dist, school table) + 4 cards */}
-      {mainMode === 'overall' && reportSection === 'hub' && (
+          {/* Main content — scrollable below filterbar */}
+          <div className="flex-1 min-h-0 overflow-y-auto px-6 py-6">
+      {/* Overview: dashboard (stats, band dist, school table, DOK, Lexile, band correctness) */}
+      {reportSubSection === 'overview' && (
         <>
           {/* Key takeaway — dynamic from band distribution and school comparison */}
           {(hasRitBands || bandDist || (perfData?.subjectPerformance?.length ?? 0) > 0) && (
@@ -1534,61 +1585,43 @@ const AdminReportsHub: React.FC<AdminReportsHubProps> = ({ schools, grades }) =>
               </p>
             )}
           </div>
-
-          {/* 4 options below */}
-          <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-3">More reports</p>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {hubCards.slice(0, 4).map((card) => (
-              <button
-                key={card.id}
-                type="button"
-                onClick={() => setReportSection(card.id)}
-                className="text-left rounded-xl border-2 p-5 transition-all hover:shadow-md bg-white border-gray-200 hover:border-sky-300"
-              >
-                <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-2">◉</p>
-                <p className="font-semibold text-gray-900 mb-2">{card.title}</p>
-                <p className="text-sm text-gray-600 mb-3">{card.desc}</p>
-                <p className="text-xs font-medium text-sky-600">{card.cta}</p>
-              </button>
-            ))}
-          </div>
         </>
       )}
 
-      {/* Competencies Reports: competency-focused options */}
-      {mainMode === 'competencies' && reportSection === 'hub' && (
+      {/* Other report sub-views (Competencies, DOK, Lexile, Growth, Student Analysis) */}
+      {reportSubSection === 'competencies' && (
         <>
-          <div className="bg-green-50 border border-green-200 rounded-xl p-4 mb-6 flex gap-4">
-            <span className="text-2xl flex-shrink-0">◈</span>
-            <div>
-              <p className="font-semibold text-gray-900 mb-1">Competency analytics</p>
-              <p className="text-sm text-gray-600">
-                Deep dive by competency, standards-level performance, and actionable next steps. Use filters to scope by school, grade, and subject.
-              </p>
-            </div>
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {[
-              { id: 'competency' as ReportSection, title: 'Competency Deep Dive', desc: 'Per-competency breakdown with proficient / developing / struggling counts and heatmap.', cta: '→ Where are we strong or weak?' },
-              { id: 'standards' as ReportSection, title: 'Standards Performance', desc: '% Proficient+ per standard by school.', cta: '→ Standards-level view' },
-              { id: 'actionables' as ReportSection, title: 'Actionables', desc: 'What to do next — per school, grade, competency.', cta: '→ What should we do next?' },
-              { id: 'students' as ReportSection, title: 'Student vs Student', desc: 'Compare growth and latest scores for two or more students.', cta: '→ Compare students' },
-            ].map((card) => (
-              <button
-                key={card.id}
-                type="button"
-                onClick={() => setReportSection(card.id)}
-                className="text-left rounded-xl border-2 p-5 transition-all hover:shadow-md bg-white border-gray-200 hover:border-green-300"
-              >
-                <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-2">◉</p>
-                <p className="font-semibold text-gray-900 mb-2">{card.title}</p>
-                <p className="text-sm text-gray-600 mb-3">{card.desc}</p>
-                <p className="text-xs font-medium text-green-600">{card.cta}</p>
-              </button>
-            ))}
-          </div>
+          <button type="button" onClick={() => setReportSubSection('overview')} className="mb-4 text-sm text-gray-500 hover:text-gray-700 flex items-center gap-1">← Overview</button>
+          <p className="text-gray-600">Competencies — content will be wired here.</p>
         </>
       )}
+      {reportSubSection === 'dok' && (
+        <>
+          <button type="button" onClick={() => setReportSubSection('overview')} className="mb-4 text-sm text-gray-500 hover:text-gray-700 flex items-center gap-1">← Overview</button>
+          <p className="text-gray-600">DOK Levels — content will be wired here.</p>
+        </>
+      )}
+      {reportSubSection === 'lexile' && (
+        <>
+          <button type="button" onClick={() => setReportSubSection('overview')} className="mb-4 text-sm text-gray-500 hover:text-gray-700 flex items-center gap-1">← Overview</button>
+          <p className="text-gray-600">Lexile Level — content will be wired here.</p>
+        </>
+      )}
+      {reportSubSection === 'growth' && (
+        <>
+          <button type="button" onClick={() => setReportSubSection('overview')} className="mb-4 text-sm text-gray-500 hover:text-gray-700 flex items-center gap-1">← Overview</button>
+          <p className="text-gray-600">Growth Metric — content will be wired here.</p>
+        </>
+      )}
+      {reportSubSection === 'student-analysis' && (
+        <>
+          <button type="button" onClick={() => setReportSubSection('overview')} className="mb-4 text-sm text-gray-500 hover:text-gray-700 flex items-center gap-1">← Overview</button>
+          <p className="text-gray-600">Student Analysis — content will be wired here.</p>
+        </>
+      )}
+          </div>
+        </div>
+      </div>
 
       {reportSection !== 'hub' && (
         <button
