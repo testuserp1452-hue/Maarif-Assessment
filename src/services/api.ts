@@ -402,6 +402,24 @@ export const adminAPI = {
     return response.data;
   },
 
+  postCompetencyOverviewInterpretations: async (payload: {
+    items: Array<{ competencyId: number; competencyCode: string; competencyName: string; scorePct: number }>;
+    context?: { schoolNames?: string[]; gradeName?: string; subjectName?: string };
+  }) => {
+    const response = await api.post<{ interpretations: Record<number, string> }>('/admin/analytics/competency-overview-interpretations', payload);
+    return response.data;
+  },
+
+  postCompetencyActionables: async (payload: {
+    context?: { schoolNames?: string[]; gradeName?: string; subjectName?: string };
+    frameworkName?: string;
+    frameworkCode?: string;
+    competencySummary?: string;
+  }) => {
+    const response = await api.post<{ actionables: string[] }>('/admin/analytics/competency-actionables', payload);
+    return response.data;
+  },
+
   getDokReport: async (filters?: { schoolId?: number; schoolIds?: number[]; gradeId?: number; subjectId?: number }) => {
     const params = new URLSearchParams();
     if (filters?.schoolId) params.append('schoolId', filters.schoolId.toString());

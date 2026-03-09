@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Subject, Question, Grade, Competency, QuestionType } from '../types';
-import { adminAPI, gradesAPI, competenciesAPI } from '../services/api';
+import { adminAPI, gradesAPI } from '../services/api';
 import { getGradeNumber, getLexileRangeForGrade } from '../utils/lexileK12';
 import { AlertCircle, Save, X, Plus, Trash2, List, CheckCircle2, Type, FileText, ArrowLeftRight, Droplets, Minus, Sparkles, CheckCircle, XCircle, Loader2, Edit, Search, Target, RefreshCw } from 'lucide-react';
 import RichTextEditor from './RichTextEditor';
@@ -50,7 +50,6 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
     status: 'Operational' as 'Draft' | 'Operational' | 'Rejected' | 'Retired'
   });
   const [grades, setGrades] = useState<Grade[]>([]);
-  const [competencies, setCompetencies] = useState<Competency[]>([]);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -168,12 +167,8 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
   useEffect(() => {
     const fetchData = async () => {
       try {
-        const [gradesData, competenciesData] = await Promise.all([
-          gradesAPI.getActive(),
-          competenciesAPI.getActive()
-        ]);
+        const gradesData = await gradesAPI.getActive();
         setGrades(gradesData);
-        setCompetencies(competenciesData);
       } catch (err) {
         console.error('Failed to fetch data:', err);
       }
@@ -4261,73 +4256,53 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
 
         <div>
           <label className="block text-sm font-medium text-gray-700 mb-2">
-            Competencies
+            <div className="flex items-center space-x-1">
+              <Target className="h-4 w-4" />
+              <span>Competencies</span>
+            </div>
           </label>
           <div className="space-y-3">
-            {formData.competencies.map((comp, index) => (
-              <div key={index} className="flex items-center space-x-3 p-3 bg-gray-50 rounded-lg">
-                <div className="flex-1">
-                  <div className="text-sm font-medium text-gray-900">
-                    {comp.code} - {comp.name}
+            <button
+              type="button"
+              onClick={() => {
+                setCompetencyModalContext('manual');
+                setShowCompetencySelectorModal(true);
+              }}
+              disabled={!questionType}
+              className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white text-left flex items-center justify-between hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              <span className={formData.competencies.length > 0 ? 'text-gray-900' : 'text-gray-500'}>
+                {formData.competencies.length > 0
+                  ? `${formData.competencies.length} competenc${formData.competencies.length === 1 ? 'y' : 'ies'} selected`
+                  : 'Select competencies'}
+              </span>
+              <Target className="h-4 w-4 text-gray-400" />
+            </button>
+            {formData.competencies.length > 0 && (
+              <div className="flex flex-wrap gap-2">
+                {formData.competencies.map((comp, index) => (
+                  <div key={comp.id} className="inline-flex items-center gap-2 px-3 py-2 bg-gray-50 rounded-lg border border-gray-200">
+                    <span className="text-sm font-medium text-gray-900">
+                      {comp.code} - {comp.name}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const newCompetencies = formData.competencies.filter((_, i) => i !== index);
+                        setFormData({ ...formData, competencies: newCompetencies });
+                      }}
+                      className="p-1 text-red-600 hover:text-red-800 transition-colors"
+                      title="Remove competency"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
                   </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const newCompetencies = formData.competencies.filter((_, i) => i !== index);
-                    setFormData({ ...formData, competencies: newCompetencies });
-                  }}
-                  className="p-1 text-red-600 hover:text-red-800 transition-colors"
-                >
-                  <Trash2 className="h-4 w-4" />
-                </button>
+                ))}
               </div>
-            ))}
-            
-            <div className="flex items-center space-x-3">
-              <select
-                value=""
-                onChange={(e) => {
-                  if (e.target.value) {
-                    const competencyId = Number(e.target.value);
-                    const competency = competencies.find(c => c.id === competencyId);
-                    if (competency && !formData.competencies.find(c => c.id === competencyId)) {
-                      const newCompetency = {
-                        id: competency.id,
-                        code: competency.code,
-                        name: competency.name
-                      };
-                      setFormData({
-                        ...formData,
-                        competencies: [...formData.competencies, newCompetency]
-                      });
-                    }
-                    e.target.value = '';
-                  }
-                }}
-                className="flex-1 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent disabled:opacity-50 disabled:cursor-not-allowed"
-                disabled={!questionType}
-              >
-                <option value="">Add a competency</option>
-                {competencies
-                  .filter(comp => !formData.competencies.find(c => c.id === comp.id))
-                  .map((competency) => (
-                    <option key={competency.id} value={competency.id}>
-                      {competency.code} - {competency.name}
-                    </option>
-                  ))}
-              </select>
-              <button
-                type="button"
-                className="p-2 text-blue-600 hover:text-blue-800 transition-colors"
-                title="Add competency"
-              >
-                <Plus className="h-4 w-4" />
-              </button>
-            </div>
+            )}
           </div>
           <p className="mt-1 text-sm text-gray-600">
-            Link this question to specific competencies (optional)
+            Link this question to specific competencies (optional). Use the selector to browse by hierarchy.
           </p>
         </div>
 

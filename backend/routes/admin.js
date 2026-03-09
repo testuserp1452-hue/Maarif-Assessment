@@ -19,6 +19,8 @@ import {
   getAchievementGapAnalysis,
   getCompetencyMasteryReport,
   postCompetencyChartSummary,
+  postCompetencyOverviewInterpretations,
+  postCompetencyActionables,
   getDokReport,
   postDokChartSummary,
   getDifficultyBandReport,
@@ -90,6 +92,8 @@ router.get('/analytics/subject-performance', getSubjectPerformanceDashboard);
 router.get('/analytics/achievement-gaps', getAchievementGapAnalysis);
 router.get('/analytics/competency-mastery', getCompetencyMasteryReport);
 router.post('/analytics/competency-summary', postCompetencyChartSummary);
+router.post('/analytics/competency-overview-interpretations', postCompetencyOverviewInterpretations);
+router.post('/analytics/competency-actionables', postCompetencyActionables);
 router.get('/analytics/dok-report', getDokReport);
 router.post('/analytics/dok-summary', postDokChartSummary);
 router.get('/analytics/difficulty-band-report', getDifficultyBandReport);

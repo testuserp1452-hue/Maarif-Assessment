@@ -1488,6 +1488,240 @@ function getFallbackInterpretation(competencyName, finalScore) {
 }
 
 /**
+ * Generate an ACTIONABLE and SUGGESTIVE interpretation for admin/school reports.
+ * For use in Competency Overview table: school/grade/overall context, suggest next steps.
+ * @param {Object} params
+ * @param {string} params.competencyCode - e.g. CCSS.ELA.CCR.L
+ * @param {string} params.competencyName - e.g. Language (CCR Anchor Standards)
+ * @param {number} params.scorePct - Aggregated score 0-100 for this competency in the report context
+ * @param {Object} [params.context] - Report context for wording
+ * @param {string[]} [params.context.schoolNames] - e.g. ['School A', 'School B'] or []
+ * @param {string} [params.context.gradeName] - e.g. Grade 5
+ * @param {string} [params.context.subjectName] - e.g. ELA
+ * @returns {Promise<string>} - 1-2 sentences: actionable recommendation or suggestion
+ */
+export async function generateAdminCompetencyInterpretation({ competencyCode, competencyName, scorePct, context = {} }) {
+  const apiKey = process.env.GEMINI_API_KEY;
+  const schoolNames = context.schoolNames || [];
+  const gradeName = context.gradeName || '';
+  const subjectName = context.subjectName || '';
+  const contextLine = [
+    schoolNames.length > 0 ? `Schools: ${schoolNames.join(', ')}` : '',
+    gradeName ? `Grade: ${gradeName}` : '',
+    subjectName ? `Subject: ${subjectName}` : ''
+  ].filter(Boolean).join('. ') || 'Overall report context.';
+
+  if (!apiKey?.trim()) {
+    return getAdminFallbackInterpretation(competencyName, scorePct);
+  }
+
+  const prompt = `You are an expert education advisor for school and district reports. Write ONE or TWO short sentences for the "Interpretation" column of a Competency Overview table.
+
+Competency: ${competencyName} (${competencyCode})
+Aggregated score: ${scorePct}%
+Report context: ${contextLine}
+
+Requirements:
+- Be ACTIONABLE and SUGGESTIVE: tell the reader what to do next, what to reinforce, or what to improve (e.g. "Consider targeted practice in X"; "Reinforce Y in small groups"; "Celebrate and extend with Z").
+- Address school/instruction level (teachers, curriculum), not individual students.
+- Keep total length to 1-2 sentences (max ~30 words). No bullet points, no quotes.
+- Reply with ONLY the interpretation text, nothing else.`;
+
+  try {
+    const genAI = new GoogleGenerativeAI(apiKey);
+    let model;
+    let result;
+    let response;
+    let text;
+    try {
+      model = genAI.getGenerativeModel({ model: 'gemini-2.5-flash-lite' });
+      result = await model.generateContent(prompt);
+      response = await result.response;
+      text = response.text();
+    } catch (e) {
+      if (e.message?.includes('not found') || e.message?.includes('404')) {
+        try {
+          model = genAI.getGenerativeModel({ model: 'gemini-1.5-flash' });
+          result = await model.generateContent(prompt);
+          response = await result.response;
+          text = response.text();
+        } catch (e2) {
+          return getAdminFallbackInterpretation(competencyName, scorePct);
+        }
+      } else {
+        throw e;
+      }
+    }
+
+    const interpretation = (text || '').trim().replace(/^["']|["']$/g, '').replace(/\n/g, ' ').replace(/\s+/g, ' ').trim();
+    if (interpretation.length >= 10) return interpretation;
+    return getAdminFallbackInterpretation(competencyName, scorePct);
+  } catch (err) {
+    console.error('Error generating admin competency interpretation:', err);
+    return getAdminFallbackInterpretation(competencyName, scorePct);
+  }
+}
+
+function getAdminFallbackInterpretation(competencyName, scorePct) {
+  if (scorePct >= 75) return `Consider reinforcing and extending ${competencyName} across the cohort.`;
+  if (scorePct >= 50) return `Focus on targeted support and practice for ${competencyName}.`;
+  return `Prioritize instruction and resources to improve ${competencyName}.`;
+}
+
+/**
+ * Generate ALL competency overview interpretations in ONE Gemini call (batch).
+ * One API request = one AI response. Used by admin Competency Overview.
+ * @param {Object} params
+ * @param {Array<{competencyId: number, competencyCode: string, competencyName: string, scorePct: number}>} params.items
+ * @param {Object} [params.context] - { schoolNames?, gradeName?, subjectName? }
+ * @returns {Promise<Object>} - { [competencyId]: string }
+ */
+export async function generateAdminCompetencyInterpretationsBatch({ items = [], context = {} }) {
+  const apiKey = process.env.GEMINI_API_KEY;
+  const schoolNames = context.schoolNames || [];
+  const gradeName = context.gradeName || '';
+  const subjectName = context.subjectName || '';
+  const contextLine = [
+    schoolNames.length > 0 ? `Schools: ${schoolNames.join(', ')}` : '',
+    gradeName ? `Grade: ${gradeName}` : '',
+    subjectName ? `Subject: ${subjectName}` : ''
+  ].filter(Boolean).join('. ') || 'Overall report context.';
+
+  const interpretations = {};
+  if (items.length === 0) return interpretations;
+  for (const item of items) {
+    const id = item.competencyId != null ? Number(item.competencyId) : null;
+    if (id != null) interpretations[id] = getAdminFallbackInterpretation(item.competencyName || '', Number(item.scorePct) || 0);
+  }
+
+  if (!apiKey?.trim()) return interpretations;
+
+  const listText = items.map((item, idx) => {
+    const id = item.competencyId != null ? Number(item.competencyId) : idx;
+    return `- ID ${id}: "${item.competencyName || ''}" (${item.competencyCode || ''}) — Score: ${Number(item.scorePct) || 0}%`;
+  }).join('\n');
+
+  const prompt = `You are an expert education advisor for school and district reports. For the Competency Overview table, write ONE short actionable interpretation (1-2 sentences, max ~30 words) for EACH competency below. Each interpretation must be ACTIONABLE and SUGGESTIVE (what to do next, reinforce, or improve; address school/instruction level, not students).
+
+Report context: ${contextLine}
+
+Competencies and scores:
+${listText}
+
+Reply with ONLY a valid JSON object. No markdown, no code block, no other text. Keys must be the competency IDs (numbers), values must be the interpretation strings. Example:
+{"123":"Consider targeted practice in vocabulary.","456":"Reinforce reading comprehension in small groups."}
+
+JSON:`;
+
+  try {
+    const genAI = new GoogleGenerativeAI(apiKey);
+    let model;
+    let result;
+    let response;
+    let text;
+    try {
+      model = genAI.getGenerativeModel({ model: 'gemini-2.5-flash-lite' });
+      result = await model.generateContent(prompt);
+      response = await result.response;
+      text = response.text();
+    } catch (e) {
+      if (e.message?.includes('not found') || e.message?.includes('404')) {
+        model = genAI.getGenerativeModel({ model: 'gemini-1.5-flash' });
+        result = await model.generateContent(prompt);
+        response = await result.response;
+        text = response.text();
+      } else throw e;
+    }
+    text = (text || '').trim().replace(/^```\w*\n?|```\s*$/g, '').trim();
+    const parsed = JSON.parse(text);
+    if (parsed && typeof parsed === 'object') {
+      for (const item of items) {
+        const id = item.competencyId != null ? Number(item.competencyId) : null;
+        if (id == null) continue;
+        const val = parsed[id] ?? parsed[String(id)];
+        if (typeof val === 'string' && val.trim()) interpretations[id] = val.trim();
+      }
+    }
+  } catch (err) {
+    console.error('Error in generateAdminCompetencyInterpretationsBatch:', err);
+  }
+  return interpretations;
+}
+
+/**
+ * Generate 5+ actionable bullet points for the Competency Actionables section (admin report).
+ * Based on applied filters (schools, grades, subject) and selected competency framework.
+ * @param {Object} params
+ * @param {Object} [params.context] - { schoolNames?: string[], gradeName?: string, subjectName?: string }
+ * @param {string} [params.frameworkName] - e.g. CCSS ELA/Literacy
+ * @param {string} [params.frameworkCode] - e.g. CCSS.ELA
+ * @param {string} [params.competencySummary] - Optional short summary of competency performance (e.g. "Language 80%, Reading 60%...")
+ * @returns {Promise<string[]>} - At least 5 actionable bullet points (what to improve, what to do)
+ */
+export async function generateCompetencyActionables({ context = {}, frameworkName = '', frameworkCode = '', competencySummary = '' }) {
+  const apiKey = process.env.GEMINI_API_KEY;
+  const schoolNames = context.schoolNames || [];
+  const gradeName = context.gradeName || '';
+  const subjectName = context.subjectName || '';
+  const contextLine = [
+    schoolNames.length > 0 ? `Schools: ${schoolNames.join(', ')}` : 'All schools',
+    gradeName ? `Grade(s): ${gradeName}` : 'All grades',
+    subjectName ? `Subject: ${subjectName}` : 'All subjects',
+  ].filter(Boolean).join('. ');
+
+  const fallback = [
+    'Review and reinforce lower-performing competencies with targeted instruction.',
+    'Use formative assessments to identify gaps before summative tests.',
+    'Provide differentiated support for struggling learners.',
+    'Align lesson plans with the competency framework and track coverage.',
+    'Schedule periodic review cycles to consolidate learning.',
+  ];
+
+  if (!apiKey?.trim()) return fallback;
+
+  const prompt = `You are an expert education advisor for school and district reports. Based on the following report context, suggest AT LEAST 5 specific, actionable bullet points on WHERE to improve and WHAT to do to improve. Be concrete and practical (e.g. "Prioritize X in weekly planning", "Introduce Y practice for grade Z"). Address the school/instruction level (teachers, curriculum leads), not individual students.
+
+Report context: ${contextLine}
+Competency framework: ${frameworkName} (${frameworkCode})
+${competencySummary ? `Competency performance summary:\n${competencySummary}` : ''}
+
+Requirements:
+- Output exactly a JSON array of strings. Example: ["First actionable point.", "Second point.", ...]
+- Minimum 5 bullet points. Each point one full sentence.
+- No markdown, no code block wrapper, no numbering in the text—just the JSON array.
+- Reply with ONLY the JSON array, nothing else.`;
+
+  try {
+    const genAI = new GoogleGenerativeAI(apiKey);
+    let model;
+    let result;
+    let response;
+    let text;
+    try {
+      model = genAI.getGenerativeModel({ model: 'gemini-2.5-flash-lite' });
+      result = await model.generateContent(prompt);
+      response = await result.response;
+      text = response.text();
+    } catch (e) {
+      if (e.message?.includes('not found') || e.message?.includes('404')) {
+        model = genAI.getGenerativeModel({ model: 'gemini-1.5-flash' });
+        result = await model.generateContent(prompt);
+        response = await result.response;
+        text = response.text();
+      } else throw e;
+    }
+    text = (text || '').trim().replace(/^```\w*\n?|```\s*$/g, '').trim();
+    const arr = JSON.parse(text);
+    if (Array.isArray(arr) && arr.length >= 5) {
+      return arr.filter((x) => typeof x === 'string' && x.trim()).slice(0, 15);
+    }
+  } catch (err) {
+    console.error('Error in generateCompetencyActionables:', err);
+  }
+  return fallback;
+}
+
+/**
  * Generate questions using AI based on metadata
  * @param {Object} params - Generation parameters
  * @param {number} params.subjectId - Subject ID

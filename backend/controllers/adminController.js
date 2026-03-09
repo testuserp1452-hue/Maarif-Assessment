@@ -1,7 +1,7 @@
 import { executeQuery } from '../config/database.js';
 import bcrypt from 'bcryptjs';
 import { convertImagePlaceholders } from '../utils/imagePlaceholder.js';
-import { generateQuestions as generateQuestionsAI, checkQuestionAlignmentBatch, remediateQuestion, refactorDuplicateQuestion, generateCompetencyChartSummary, generateDokChartSummary, generateLexileChartSummary } from '../utils/geminiService.js';
+import { generateQuestions as generateQuestionsAI, checkQuestionAlignmentBatch, remediateQuestion, refactorDuplicateQuestion, generateCompetencyChartSummary, generateDokChartSummary, generateLexileChartSummary, generateAdminCompetencyInterpretationsBatch, generateCompetencyActionables } from '../utils/geminiService.js';
 import { computeAndSaveEstimatedLexile, getLexileProgression, getLexileBenchmarkForGrade } from '../utils/lexileEstimation.js';
 
 // Seeded random number generator for deterministic shuffling (for option shuffling)
@@ -4481,6 +4481,61 @@ export const postCompetencyChartSummary = async (req, res) => {
   } catch (error) {
     console.error('Error in postCompetencyChartSummary:', error);
     res.status(500).json({ error: 'Failed to generate competency summary', summary: '' });
+  }
+};
+
+/**
+ * POST /admin/analytics/competency-overview-interpretations
+ * Body: { items: [{ competencyId, competencyCode, competencyName, scorePct }], context: { schoolNames?, gradeName?, subjectName? } }
+ * Returns: { interpretations: { [competencyId]: string } } — AI-generated actionable/suggestive text per competency
+ */
+export const postCompetencyOverviewInterpretations = async (req, res) => {
+  try {
+    const { items = [], context = {} } = req.body || {};
+    if (!Array.isArray(items) || items.length === 0) {
+      return res.status(400).json({ error: 'Missing or empty items array' });
+    }
+    const schoolNames = Array.isArray(context.schoolNames) ? context.schoolNames : (context.schoolNames ? [context.schoolNames] : []);
+    const gradeName = context.gradeName ? String(context.gradeName) : '';
+    const subjectName = context.subjectName ? String(context.subjectName) : '';
+    const ctx = { schoolNames, gradeName, subjectName };
+
+    const normalizedItems = items.map((item) => ({
+      competencyId: item.competencyId != null ? Number(item.competencyId) : null,
+      competencyCode: item.competencyCode != null ? String(item.competencyCode) : '',
+      competencyName: item.competencyName != null ? String(item.competencyName) : '',
+      scorePct: Number(item.scorePct) || 0
+    })).filter((item) => item.competencyId != null);
+
+    const interpretations = await generateAdminCompetencyInterpretationsBatch({ items: normalizedItems, context: ctx });
+    res.json({ interpretations });
+  } catch (error) {
+    console.error('Error in postCompetencyOverviewInterpretations:', error);
+    res.status(500).json({ error: 'Failed to generate competency overview interpretations', interpretations: {} });
+  }
+};
+
+/**
+ * POST /admin/analytics/competency-actionables
+ * Body: { context?: { schoolNames?, gradeName?, subjectName? }, frameworkName?, frameworkCode?, competencySummary? }
+ * Returns: { actionables: string[] } — at least 5 AI-generated bullet points (where to improve, what to do)
+ */
+export const postCompetencyActionables = async (req, res) => {
+  try {
+    const { context = {}, frameworkName = '', frameworkCode = '', competencySummary = '' } = req.body || {};
+    const schoolNames = Array.isArray(context.schoolNames) ? context.schoolNames : (context.schoolNames ? [context.schoolNames] : []);
+    const gradeName = context.gradeName ? String(context.gradeName) : '';
+    const subjectName = context.subjectName ? String(context.subjectName) : '';
+    const actionables = await generateCompetencyActionables({
+      context: { schoolNames, gradeName, subjectName },
+      frameworkName: String(frameworkName),
+      frameworkCode: String(frameworkCode),
+      competencySummary: String(competencySummary),
+    });
+    res.json({ actionables: Array.isArray(actionables) ? actionables : [] });
+  } catch (error) {
+    console.error('Error in postCompetencyActionables:', error);
+    res.status(500).json({ error: 'Failed to generate competency actionables', actionables: [] });
   }
 };
 
