@@ -3579,17 +3579,14 @@ export const getStudentsBySchoolAndGrade = async (req, res) => {
 export const getSubjectPerformanceDashboard = async (req, res) => {
   try {
     const { schoolId, schoolIds, gradeId, year } = req.query;
-    
+    const gradeIdsParam = req.query.gradeIds;
+
     // Parse school IDs for multiple selection
     let selectedSchools = [];
-    
-    // Handle array parameters properly
     if (schoolIds) {
-      // schoolIds could be an array, string, or undefined
       if (Array.isArray(schoolIds)) {
         selectedSchools = schoolIds.map(id => parseInt(id)).filter(id => !isNaN(id));
       } else if (typeof schoolIds === 'string') {
-        // Handle comma-separated or single value
         selectedSchools = schoolIds.split(',').map(id => parseInt(id.trim())).filter(id => !isNaN(id));
       } else {
         selectedSchools = [parseInt(schoolIds)].filter(id => !isNaN(id));
@@ -3597,24 +3594,35 @@ export const getSubjectPerformanceDashboard = async (req, res) => {
     } else if (schoolId) {
       selectedSchools = [parseInt(schoolId)].filter(id => !isNaN(id));
     }
+
+    // Parse grade IDs (single grade or multiple grades)
+    let selectedGrades = [];
+    if (gradeIdsParam) {
+      const raw = Array.isArray(gradeIdsParam) ? gradeIdsParam : [gradeIdsParam];
+      selectedGrades = raw.map(id => parseInt(id)).filter(id => !isNaN(id));
+    } else if (gradeId) {
+      selectedGrades = [parseInt(gradeId)].filter(id => !isNaN(id));
+    }
     
-    console.log('School ID parsing debug:');
-    console.log('- schoolIds (query param):', schoolIds);
-    console.log('- schoolId (query param):', schoolId);
-    console.log('- selectedSchools (parsed):', selectedSchools);
-    console.log('- selectedSchools.length:', selectedSchools.length);
-    
-    // Build where clause
+    // Build where clause (support single school, multiple schools, or all schools)
     let whereClause = 'WHERE a.rit_score IS NOT NULL';
     let params = [];
     
-    if (schoolId) {
+    if (selectedSchools.length === 1) {
       whereClause += ' AND u.school_id = ?';
-      params.push(schoolId);
+      params.push(selectedSchools[0]);
+    } else if (selectedSchools.length > 1) {
+      const placeholders = selectedSchools.map(() => '?').join(',');
+      whereClause += ` AND u.school_id IN (${placeholders})`;
+      params.push(...selectedSchools.map(id => parseInt(id)));
     }
-    if (gradeId) {
+    if (selectedGrades.length === 1) {
       whereClause += ' AND u.grade_id = ?';
-      params.push(gradeId);
+      params.push(selectedGrades[0]);
+    } else if (selectedGrades.length > 1) {
+      const gradePlaceholders = selectedGrades.map(() => '?').join(',');
+      whereClause += ` AND u.grade_id IN (${gradePlaceholders})`;
+      params.push(...selectedGrades.map(id => parseInt(id)));
     }
     if (year) {
       // Try both year column and created_at year
@@ -3625,6 +3633,7 @@ export const getSubjectPerformanceDashboard = async (req, res) => {
     let subjectPerformance = [];
     let districtPerformance = [];
     let schoolBreakdown = [];
+    let subjectBandDistribution = [];
     let growthRates = [];
     let yearTrends = [];
 
@@ -3661,15 +3670,47 @@ export const getSubjectPerformanceDashboard = async (req, res) => {
         HAVING AVG(a.rit_score) > 0
         ORDER BY AVG(a.rit_score) DESC
       `, params);
+
+      // Band distribution by subject from RIT scores (100-150 Beginning, 151-200 Developing, 201-250 Approaching, 251-300 Proficient, 301-350 Advanced)
+      // Use latest assessment per student per subject to avoid double-counting
+      const bandParams = [...params];
+      subjectBandDistribution = await executeQuery(`
+        SELECT 
+          s.id as subject_id,
+          s.name as subject_name,
+          COUNT(DISTINCT a.student_id) as student_count,
+          SUM(CASE WHEN a.rit_score >= 100 AND a.rit_score <= 150 THEN 1 ELSE 0 END) as beginning_count,
+          SUM(CASE WHEN a.rit_score >= 151 AND a.rit_score <= 200 THEN 1 ELSE 0 END) as developing_count,
+          SUM(CASE WHEN a.rit_score >= 201 AND a.rit_score <= 250 THEN 1 ELSE 0 END) as approaching_count,
+          SUM(CASE WHEN a.rit_score >= 251 AND a.rit_score <= 300 THEN 1 ELSE 0 END) as proficient_count,
+          SUM(CASE WHEN a.rit_score >= 301 AND a.rit_score <= 350 THEN 1 ELSE 0 END) as advanced_count
+        FROM assessments a
+        INNER JOIN (
+          SELECT student_id, subject_id, MAX(COALESCE(created_at, '1970-01-01')) as max_created
+          FROM assessments
+          WHERE rit_score IS NOT NULL
+          GROUP BY student_id, subject_id
+        ) latest ON a.student_id = latest.student_id AND a.subject_id = latest.subject_id
+          AND COALESCE(a.created_at, '1970-01-01') = latest.max_created
+        JOIN users u ON a.student_id = u.id
+        JOIN subjects s ON a.subject_id = s.id
+        ${whereClause}
+        GROUP BY s.id, s.name
+        HAVING COUNT(DISTINCT a.student_id) > 0
+        ORDER BY s.name
+      `, bandParams);
       
       // Get district-wide averages for comparison (same grade/year filters but no school filter)
       let districtWhereClause = 'WHERE a.rit_score IS NOT NULL';
       let districtParams = [];
       
-      // Always apply grade and year filters to district data
-      if (gradeId) {
+      if (selectedGrades.length === 1) {
         districtWhereClause += ' AND u.grade_id = ?';
-        districtParams.push(gradeId);
+        districtParams.push(selectedGrades[0]);
+      } else if (selectedGrades.length > 1) {
+        const gradePh = selectedGrades.map(() => '?').join(',');
+        districtWhereClause += ` AND u.grade_id IN (${gradePh})`;
+        districtParams.push(...selectedGrades);
       }
       if (year) {
         districtWhereClause += ' AND (a.year = ? OR YEAR(a.created_at) = ?)';
@@ -3701,19 +3742,24 @@ export const getSubjectPerformanceDashboard = async (req, res) => {
       console.log('District query executed successfully. Results:', districtPerformance.length);
       console.log('districtPerformance variable after query:', districtPerformance);
       
-      // Get individual school breakdowns when multiple schools are selected
-      if (selectedSchools && selectedSchools.length > 1) {
-        console.log('School breakdown - selectedSchools:', selectedSchools);
-        console.log('School breakdown - selectedSchools.length:', selectedSchools.length);
+      // Get school breakdown: all schools when none selected, otherwise selected schools only
+      const schoolsToBreakdown = selectedSchools.length > 0
+        ? selectedSchools
+        : (await executeQuery('SELECT id FROM schools ORDER BY name', [])).map(r => r.id);
+      if (schoolsToBreakdown.length > 0) {
+        console.log('School breakdown - schoolsToBreakdown.length:', schoolsToBreakdown.length);
         
-        for (const schoolId of selectedSchools) {
+        for (const schoolId of schoolsToBreakdown) {
           console.log(`Processing school breakdown for schoolId: ${schoolId}`);
-          const schoolWhereClause = 'WHERE a.rit_score IS NOT NULL AND u.school_id = ?';
+          let schoolWhereClause = 'WHERE a.rit_score IS NOT NULL AND u.school_id = ?';
           let schoolParams = [schoolId];
           
-          if (gradeId) {
+          if (selectedGrades.length === 1) {
             schoolWhereClause += ' AND u.grade_id = ?';
-            schoolParams.push(gradeId);
+            schoolParams.push(selectedGrades[0]);
+          } else if (selectedGrades.length > 1) {
+            schoolWhereClause += ` AND u.grade_id IN (${selectedGrades.map(() => '?').join(',')})`;
+            schoolParams.push(...selectedGrades);
           }
           if (year) {
             schoolWhereClause += ' AND (a.year = ? OR YEAR(a.created_at) = ?)';
@@ -3776,12 +3822,15 @@ export const getSubjectPerformanceDashboard = async (req, res) => {
         let schoolGrowthRates = [];
         
         for (const schoolId of selectedSchools) {
-          const schoolWhereClause = 'WHERE a.rit_score IS NOT NULL AND u.school_id = ?';
+          let schoolWhereClause = 'WHERE a.rit_score IS NOT NULL AND u.school_id = ?';
           let schoolParams = [schoolId];
           
-          if (gradeId) {
+          if (selectedGrades.length === 1) {
             schoolWhereClause += ' AND u.grade_id = ?';
-            schoolParams.push(gradeId);
+            schoolParams.push(selectedGrades[0]);
+          } else if (selectedGrades.length > 1) {
+            schoolWhereClause += ` AND u.grade_id IN (${selectedGrades.map(() => '?').join(',')})`;
+            schoolParams.push(...selectedGrades);
           }
           if (year) {
             schoolWhereClause += ' AND (a.year = ? OR YEAR(a.created_at) = ?)';
@@ -3939,6 +3988,7 @@ export const getSubjectPerformanceDashboard = async (req, res) => {
       subjectPerformance = [];
       districtPerformance = [];
       schoolBreakdown = [];
+      subjectBandDistribution = [];
       growthRates = [];
       yearTrends = [];
       
@@ -3957,6 +4007,7 @@ export const getSubjectPerformanceDashboard = async (req, res) => {
       subjectPerformance: subjectPerformance || [],
       districtPerformance: districtPerformance || [],
       schoolBreakdown: schoolBreakdown || [],
+      subjectBandDistribution: subjectBandDistribution || [],
       growthRates: growthRates || [],
       yearTrends: yearTrends || []
     };
@@ -3965,6 +4016,7 @@ export const getSubjectPerformanceDashboard = async (req, res) => {
       subjectPerformance: responseData.subjectPerformance.length,
       districtPerformance: responseData.districtPerformance.length,
       schoolBreakdown: responseData.schoolBreakdown.length,
+      subjectBandDistribution: responseData.subjectBandDistribution.length,
       growthRates: responseData.growthRates.length,
       yearTrends: responseData.yearTrends.length
     });
@@ -3984,6 +4036,7 @@ export const getSubjectPerformanceDashboard = async (req, res) => {
       subjectPerformance: [],
       districtPerformance: [],
       schoolBreakdown: [],
+      subjectBandDistribution: [],
       growthRates: [],
       yearTrends: [],
       error: 'Failed to fetch data',
@@ -4075,8 +4128,16 @@ export const getAchievementGapAnalysis = async (req, res) => {
 export const getCompetencyMasteryReport = async (req, res) => {
   try {
     const { schoolId, gradeId, subjectId, year, parentId } = req.query;
+    // Support multiple schools: schoolIds array or single schoolId
+    let selectedSchools = [];
+    if (req.query.schoolIds) {
+      const raw = Array.isArray(req.query.schoolIds) ? req.query.schoolIds : [req.query.schoolIds];
+      selectedSchools = raw.map(id => parseInt(id)).filter(id => !isNaN(id));
+    } else if (schoolId) {
+      selectedSchools = [parseInt(schoolId)].filter(id => !isNaN(id));
+    }
     
-    console.log('[CompetencyMastery] Request filters:', { schoolId, gradeId, subjectId, year, parentId });
+    console.log('[CompetencyMastery] Request filters:', { schoolId, gradeId, subjectId, year, parentId, selectedSchools });
     
     // First, check if we have any competency scores at all
     const totalScoresCheck = await executeQuery(`
@@ -4117,38 +4178,29 @@ export const getCompetencyMasteryReport = async (req, res) => {
     if (assessmentIds.length > 0) {
     }
     
-    // Build WHERE clause and parameters for filtering
-    let whereClause = 'WHERE 1=1';
-    let params = [];
-    
-    if (schoolId) {
-      whereClause += ' AND u.school_id = ?';
-      params.push(schoolId);
+    // Build school filter: none (all schools), single school, or multiple schools
+    let schoolFilterSql = '';
+    let schoolFilterParams = [];
+    if (selectedSchools.length === 1) {
+      schoolFilterSql = 'AND (u.school_id = ? OR u.school_id IS NULL)';
+      schoolFilterParams = [selectedSchools[0]];
+    } else if (selectedSchools.length > 1) {
+      const placeholders = selectedSchools.map(() => '?').join(',');
+      schoolFilterSql = `AND u.school_id IN (${placeholders})`;
+      schoolFilterParams = [...selectedSchools];
     }
-    if (gradeId) {
-      whereClause += ' AND u.grade_id = ?';
-      params.push(gradeId);
-    }
-    if (subjectId) {
-      whereClause += ' AND a.subject_id = ?';
-      params.push(subjectId);
-    }
-    if (year) {
-      whereClause += ' AND a.year = ?';
-      params.push(year);
-    }
+
+    let params = [...schoolFilterParams];
+    if (gradeId) params.push(gradeId);
+    if (subjectId) params.push(subjectId);
+    if (year) { params.push(year); params.push(year); }
 
     // Add parent_id filter - show all competencies with data (not just top-level)
     let competencyFilter = '';
-    // Don't filter by parent_id to show all competencies that have actual data
     console.log('[CompetencyMastery] Showing all competencies with available data');
 
-    // Competency mastery by competency
-    // Join directly from student_competency_scores to users via student_id (not through assessments)
-    // This works even if assessments don't exist or don't have required data
+    // Competency mastery by competency (works for 0 schools = all, 1 school, or many schools)
     const filteredParams = params.filter(p => p !== undefined && p !== null);
-    // Get each student's latest score per competency to avoid double-counting
-    // First, get the latest score ID for each student-competency pair
     let competencyMastery = await executeQuery(`
       SELECT 
         c.id as competency_id,
@@ -4170,7 +4222,7 @@ export const getCompetencyMasteryReport = async (req, res) => {
         LEFT JOIN assessments a ON scs1.assessment_id = a.id
         LEFT JOIN competencies c ON scs1.competency_id = c.id
         WHERE scs1.final_score IS NOT NULL
-          ${schoolId ? 'AND (u.school_id = ? OR u.school_id IS NULL)' : ''}
+          ${schoolFilterSql}
           ${gradeId ? 'AND (u.grade_id = ? OR u.grade_id IS NULL)' : ''}
           ${subjectId ? 'AND (a.subject_id = ? OR a.subject_id IS NULL)' : ''}
           ${year ? 'AND (a.year = ? OR a.year IS NULL)' : ''}
@@ -4188,7 +4240,6 @@ export const getCompetencyMasteryReport = async (req, res) => {
       JOIN competencies c ON latest_scores.competency_id = c.id
       GROUP BY c.id, c.code, c.name
       HAVING AVG(latest_scores.final_score) != 0
-      LIMIT 10
     `, filteredParams);
     
     console.log('[CompetencyMastery] Query result (direct student join):', competencyMastery.length, 'rows');
@@ -4205,7 +4256,7 @@ export const getCompetencyMasteryReport = async (req, res) => {
       LEFT JOIN assessments a ON scs.assessment_id = a.id
       LEFT JOIN schools s ON u.school_id = s.id
       WHERE scs.final_score IS NOT NULL
-        ${schoolId ? 'AND (u.school_id = ? OR u.school_id IS NULL)' : ''}
+        ${schoolFilterSql}
         ${gradeId ? 'AND (u.grade_id = ? OR u.grade_id IS NULL)' : ''}
         ${subjectId ? 'AND (a.subject_id = ? OR a.subject_id IS NULL)' : ''}
         ${year ? 'AND (a.year = ? OR a.year IS NULL)' : ''}
@@ -4225,7 +4276,7 @@ export const getCompetencyMasteryReport = async (req, res) => {
       LEFT JOIN assessments a ON scs.assessment_id = a.id
       LEFT JOIN grades g ON u.grade_id = g.id
       WHERE scs.final_score IS NOT NULL
-        ${schoolId ? 'AND (u.school_id = ? OR u.school_id IS NULL)' : ''}
+        ${schoolFilterSql}
         ${gradeId ? 'AND (u.grade_id = ? OR u.grade_id IS NULL)' : ''}
         ${subjectId ? 'AND (a.subject_id = ? OR a.subject_id IS NULL)' : ''}
         ${year ? 'AND (a.year = ? OR a.year IS NULL)' : ''}

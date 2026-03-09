@@ -10,7 +10,7 @@ import React from 'react';
     Area
   } from 'recharts';
 import { GrowthOverTimeData } from '../types';
-import { TrendingUp, TrendingDown, Target, Download, BarChart3 } from 'lucide-react';
+import { TrendingUp, Download } from 'lucide-react';
 import { exportGrowthGraphicalToPDF } from '../utils/growthReportExport';
 import { exportCompletePerformanceReportToPDF } from '../utils/performanceReportExport';
 
@@ -223,13 +223,13 @@ const GrowthOverTimeChart: React.FC<GrowthOverTimeChartProps> = ({ data, userRol
     };
   });
 
-  // Colors for score ranges
+  // Band colors (align with Band distribution: Beginning, Developing, Approaching, Proficient, Advanced)
   const colorMap = {
-    red: '#dc2626',
-    orange: '#ea580c',
-    yellow: '#ca8a04',
-    green: '#16a34a',
-    blue: '#2563eb'
+    red: '#f06292',    // Beginning
+    orange: '#ffb74d', // Developing
+    yellow: '#4fc3f7', // Approaching
+    green: '#81c784',  // Proficient
+    blue: '#ab47bc'    // Advanced
   };
 
   // Custom tooltip
@@ -625,7 +625,7 @@ const GrowthOverTimeChart: React.FC<GrowthOverTimeChartProps> = ({ data, userRol
           )}
         </div>
 
-        {/* Growth Metric Score Ranges Legend */}
+        {/* Growth Metric Score Ranges Legend — same bands and colors as Band distribution above */}
         <div className="mt-4">
           <h4 className="text-sm font-medium text-gray-900 mb-2">Growth Metric Score Ranges</h4>
           <div className="grid grid-cols-5 gap-2 text-xs">
@@ -635,7 +635,7 @@ const GrowthOverTimeChart: React.FC<GrowthOverTimeChartProps> = ({ data, userRol
                 style={{ backgroundColor: colorMap.red }}
               ></div>
               <div className="text-gray-600">100-150</div>
-              <div className="text-gray-500">Red</div>
+              <div className="text-gray-500">Beginning</div>
             </div>
             <div className="text-center">
               <div 
@@ -643,7 +643,7 @@ const GrowthOverTimeChart: React.FC<GrowthOverTimeChartProps> = ({ data, userRol
                 style={{ backgroundColor: colorMap.orange }}
               ></div>
               <div className="text-gray-600">151-200</div>
-              <div className="text-gray-500">Orange</div>
+              <div className="text-gray-500">Developing</div>
             </div>
             <div className="text-center">
               <div 
@@ -651,7 +651,7 @@ const GrowthOverTimeChart: React.FC<GrowthOverTimeChartProps> = ({ data, userRol
                 style={{ backgroundColor: colorMap.yellow }}
               ></div>
               <div className="text-gray-600">201-250</div>
-              <div className="text-gray-500">Yellow</div>
+              <div className="text-gray-500">Approaching</div>
             </div>
             <div className="text-center">
               <div 
@@ -659,7 +659,7 @@ const GrowthOverTimeChart: React.FC<GrowthOverTimeChartProps> = ({ data, userRol
                 style={{ backgroundColor: colorMap.green }}
               ></div>
               <div className="text-gray-600">251-300</div>
-              <div className="text-gray-500">Green</div>
+              <div className="text-gray-500">Proficient</div>
             </div>
             <div className="text-center">
               <div 
@@ -667,48 +667,7 @@ const GrowthOverTimeChart: React.FC<GrowthOverTimeChartProps> = ({ data, userRol
                 style={{ backgroundColor: colorMap.blue }}
               ></div>
               <div className="text-gray-600">301-350</div>
-              <div className="text-gray-500">Blue</div>
-            </div>
-          </div>
-        </div>
-
-
-        {/* Summary Stats */}
-        <div className="mt-6 grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div className="bg-blue-50 p-4 rounded-lg">
-            <div className="flex items-center space-x-2 mb-2">
-              <Target className="h-4 w-4 text-blue-600" />
-              <span className="text-sm font-medium text-blue-900">Total Assessments</span>
-            </div>
-            <div className="text-2xl font-bold text-blue-900">{data.totalAssessments}</div>
-          </div>
-          
-          <div className="bg-emerald-50 p-4 rounded-lg">
-            <div className="flex items-center space-x-2 mb-2">
-              <TrendingUp className="h-4 w-4 text-emerald-600" />
-              <span className="text-sm font-medium text-emerald-900">Growth Trend</span>
-            </div>
-            <div className="flex items-center space-x-2 text-sm text-emerald-700">
-              {data.studentScores.length >= 2 ? (
-                data.studentScores[data.studentScores.length - 1].ritScore > data.studentScores[0].ritScore 
-                  ? (
-                    <>
-                      <TrendingUp className="h-4 w-4 text-emerald-600" />
-                      <span>Improving</span>
-                    </>
-                  )
-                  : (
-                    <>
-                      <TrendingDown className="h-4 w-4 text-red-600" />
-                      <span>Declining</span>
-                    </>
-                  )
-              ) : (
-                <>
-                  <BarChart3 className="h-4 w-4 text-gray-500" />
-                  <span>Insufficient data</span>
-                </>
-              )}
+              <div className="text-gray-500">Advanced</div>
             </div>
           </div>
         </div>
