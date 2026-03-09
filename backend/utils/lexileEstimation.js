@@ -24,6 +24,30 @@ const K12_LEXILE_MIDPOINT_AND_SCALE = {
 
 const LEXILE_MIN = 0;
 const LEXILE_MAX = 1700;
+
+// K12 "At Benchmark" Lexile ranges (min–max) per grade level. Used for distribution reports.
+export const K12_LEXILE_AT_BENCHMARK = {
+  1: { min: 100, max: 400 },
+  2: { min: 300, max: 600 },
+  3: { min: 500, max: 800 },
+  4: { min: 600, max: 900 },
+  5: { min: 700, max: 1000 },
+  6: { min: 800, max: 1050 },
+  7: { min: 850, max: 1100 },
+  8: { min: 900, max: 1150 },
+  9: { min: 1000, max: 1200 },
+  10: { min: 1025, max: 1250 },
+  11: { min: 1050, max: 1300 },
+  12: { min: 1050, max: 1300 },
+};
+
+/**
+ * Get At Benchmark Lexile range for a grade level (1–12). Returns null if not 1–12.
+ */
+export function getLexileBenchmarkForGrade(gradeLevel) {
+  if (gradeLevel == null || gradeLevel < 1 || gradeLevel > 12) return null;
+  return K12_LEXILE_AT_BENCHMARK[gradeLevel] ?? null;
+}
 const MIN_RESPONSES_WITH_LEXILE = 3;
 const K_LEARNING_RATE = 0.3;
 const THETA_CONFIDENCE_HALF_WIDTH = 0.2;
