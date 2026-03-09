@@ -16,8 +16,11 @@ import {
   generateCompetencyRecommendationsEndpoint,
   generateCompetencyFeedbackEndpoint,
   getComparisonData,
+  getSubjectComparisonData,
   getAvailableTerms,
-  getLexileProgressionEndpoint
+  getLexileProgressionEndpoint,
+  getCompetencyFocusRecommendations,
+  getLexileHistory
 } from '../controllers/studentController.js';
 import {
   getStudentAssignments,
@@ -55,6 +58,7 @@ router.get('/assessment-config/:gradeId/:subjectId', validateAssessmentConfig, g
 // Competency Analytics
 router.get('/assessments/:assessmentId/competencies', validateAssessmentId, getCompetencyScores);
 router.get('/assessments/:assessmentId/lexile-progression', validateAssessmentId, getLexileProgressionEndpoint);
+router.get('/assessments/lexile-history/:subjectId', validateSubjectId, getLexileHistory);
 router.get('/assessments/competency-growth/:subjectId', validateSubjectId, getCompetencyGrowth);
 
 // Question Description (AI-generated)
@@ -71,6 +75,12 @@ router.get('/assessments/:assessmentId/competencies/:competencyId/feedback', val
 
 // Comparison Data for Reports
 router.get('/reports/comparison-data', getComparisonData);
+
+// Subject-specific Comparison Data
+router.get('/reports/comparison-data/:subjectId', getSubjectComparisonData);
+
+// Competency Focus Recommendations (AI-generated based on all competency comparisons)
+router.get('/reports/competency-focus-recommendations', getCompetencyFocusRecommendations);
 
 // Assignments
 router.get('/assignments', getStudentAssignments);

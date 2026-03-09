@@ -684,6 +684,24 @@ export const studentAPI = {
     return response.data;
   },
 
+  getLexileHistory: async (subjectId: number): Promise<{
+    assessments: Array<{
+      id: number;
+      assessment_period: string;
+      year: number;
+      date_taken: string;
+      estimated_lexile: number;
+      estimated_lexile_low: number | null;
+      estimated_lexile_high: number | null;
+      rit_score: number;
+    }>;
+    benchmarkLexile: number;
+    gradeLevel: number;
+  }> => {
+    const response = await api.get(`/student/assessments/lexile-history/${subjectId}`);
+    return response.data;
+  },
+
   getCompetencyGrowth: async (subjectId: number) => {
     const response = await api.get(`/student/assessments/competency-growth/${subjectId}`);
     return response.data;
@@ -741,6 +759,16 @@ export const studentAPI = {
 
   getComparisonData: async () => {
     const response = await api.get('/student/reports/comparison-data');
+    return response.data;
+  },
+
+  getSubjectComparisonData: async (subjectId: number) => {
+    const response = await api.get(`/student/reports/comparison-data/${subjectId}`);
+    return response.data;
+  },
+
+  getCompetencyFocusRecommendations: async () => {
+    const response = await api.get('/student/reports/competency-focus-recommendations');
     return response.data;
   }
 };

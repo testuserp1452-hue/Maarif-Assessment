@@ -1409,6 +1409,173 @@ Respond with ONLY the feedback text. No markdown, no quotes, no JSON, just the p
 }
 
 /**
+ * Generate AI-powered "Suggested Focus" recommendations based on all competency comparisons across subjects
+ * @param {Object} params - Parameters for generating focus recommendations
+ * @param {Array} params.allCompetencies - Array of all competency data across subjects, each with {competencyName, competencyCode, finalScore, subjectName, questionsAttempted, questionsCorrect, feedbackType}
+ * @param {string} params.studentName - Student's name
+ * @returns {Promise<string>} - Personalized suggested focus text (2-3 sentences)
+ */
+export async function generateCompetencyFocusRecommendations({ allCompetencies, studentName }) {
+  const apiKey = process.env.GEMINI_API_KEY;
+  
+  if (!apiKey) {
+    throw new Error('GEMINI_API_KEY is not configured in environment variables');
+  }
+
+  if (!apiKey.trim()) {
+    throw new Error('GEMINI_API_KEY is empty. Please add your Gemini API key to the .env file');
+  }
+
+  try {
+    const genAI = new GoogleGenerativeAI(apiKey);
+    
+    // Group competencies by subject and prepare summary
+    const competenciesBySubject = {};
+    allCompetencies.forEach(comp => {
+      const subject = comp.subjectName || 'General';
+      if (!competenciesBySubject[subject]) {
+        competenciesBySubject[subject] = [];
+      }
+      competenciesBySubject[subject].push({
+        competencyName: comp.competencyName,
+        competencyCode: comp.competencyCode,
+        finalScore: comp.finalScore || comp.score || 0,
+        questionsAttempted: comp.questionsAttempted || 0,
+        questionsCorrect: comp.questionsCorrect || 0,
+        feedbackType: comp.feedbackType || 'neutral'
+      });
+    });
+
+    // Find lowest scoring competencies (focus areas)
+    const sortedByScore = [...allCompetencies].sort((a, b) => {
+      const scoreA = a.finalScore || a.score || 0;
+      const scoreB = b.finalScore || b.score || 0;
+      return scoreA - scoreB;
+    });
+
+    const topFocusAreas = sortedByScore.slice(0, 3).filter(c => (c.finalScore || c.score || 0) < 70);
+    
+    // Prepare competency summary for AI
+    const competencySummary = allCompetencies.map(comp => ({
+      competencyName: comp.competencyName,
+      competencyCode: comp.competencyCode,
+      subjectName: comp.subjectName || 'General',
+      finalScore: comp.finalScore || comp.score || 0,
+      questionsAttempted: comp.questionsAttempted || 0,
+      questionsCorrect: comp.questionsCorrect || 0,
+      feedbackType: comp.feedbackType || 'neutral'
+    }));
+
+    const prompt = `You are an expert educational coach. Analyze the following competency performance data across all subjects and generate a concise, personalized "Suggested Focus" recommendation for ${studentName || 'the student'}.
+
+**Student Name:** ${studentName || 'Student'}
+
+**Competency Performance Data (across all subjects):**
+${JSON.stringify(competencySummary, null, 2)}
+
+**Your Task:**
+Generate a concise "Suggested Focus" recommendation (2-3 sentences, approximately 50-80 words) that:
+1. Identifies the top 1-2 competencies that need the most attention (lowest scores)
+2. Mentions the subject(s) where these competencies appear
+3. Provides a specific, actionable recommendation
+4. Uses encouraging, supportive language
+5. Uses second person ("you", "your") to address the student directly
+
+**Guidelines:**
+- Be specific: Reference actual competency names and subjects from the data
+- Be actionable: Suggest concrete steps (e.g., "spending 10 minutes daily on targeted exercises")
+- Be encouraging: Frame improvements positively
+- Keep it concise: 2-3 sentences maximum
+- Focus on the lowest-scoring competencies that would benefit most from practice
+
+**Response Format:**
+Respond with ONLY the suggested focus text. No markdown, no quotes, no JSON, just the plain text recommendation (2-3 sentences).`;
+
+    // Try gemini-2.5-flash-lite first, then fallback to other models
+    let model;
+    let result;
+    let response;
+    let text;
+    
+    try {
+      model = genAI.getGenerativeModel({ model: 'gemini-2.5-flash-lite' });
+      result = await model.generateContent(prompt);
+      response = await result.response;
+      text = response.text();
+    } catch (flashLiteError) {
+      if (flashLiteError.message?.includes('not found') || flashLiteError.message?.includes('404')) {
+        console.log('gemini-2.5-flash-lite not available, trying gemini-1.5-pro...');
+        try {
+          model = genAI.getGenerativeModel({ model: 'gemini-1.5-pro' });
+          result = await model.generateContent(prompt);
+          response = await result.response;
+          text = response.text();
+        } catch (proError) {
+          if (proError.message?.includes('not found') || proError.message?.includes('404')) {
+            console.log('gemini-1.5-pro not available, trying gemini-1.5-flash...');
+            try {
+              model = genAI.getGenerativeModel({ model: 'gemini-1.5-flash' });
+              result = await model.generateContent(prompt);
+              response = await result.response;
+              text = response.text();
+            } catch (flashError) {
+              throw new Error('None of the Gemini models are available. Please check your API key and model access.');
+            }
+          } else {
+            throw proError;
+          }
+        }
+      } else {
+        throw flashLiteError;
+      }
+    }
+
+    // Clean up the response text
+    let focusText = text.trim();
+    
+    // Remove markdown formatting if present
+    focusText = focusText.replace(/```/g, '').replace(/\*\*/g, '').trim();
+    
+    // Remove quotes if the entire response is wrapped in quotes
+    if ((focusText.startsWith('"') && focusText.endsWith('"')) || 
+        (focusText.startsWith("'") && focusText.endsWith("'"))) {
+      focusText = focusText.slice(1, -1);
+    }
+    
+    return focusText;
+  } catch (error) {
+    console.error('Error generating competency focus recommendations:', error);
+    
+    // Fallback recommendation based on lowest-scoring competencies
+    const sorted = [...allCompetencies].sort((a, b) => {
+      const scoreA = a.finalScore || a.score || 0;
+      const scoreB = b.finalScore || b.score || 0;
+      return scoreA - scoreB;
+    });
+    
+    if (sorted.length > 0) {
+      const topFocus = sorted[0];
+      const secondFocus = sorted.length > 1 ? sorted[1] : null;
+      
+      let fallbackText = `Focus on ${topFocus.competencyName || 'key competencies'}`;
+      if (topFocus.subjectName) {
+        fallbackText += ` in ${topFocus.subjectName}`;
+      }
+      if (secondFocus && secondFocus.subjectName !== topFocus.subjectName) {
+        fallbackText += ` and ${secondFocus.competencyName} in ${secondFocus.subjectName}`;
+      } else if (secondFocus) {
+        fallbackText += ` and ${secondFocus.competencyName}`;
+      }
+      fallbackText += ` in your next practice. Spending 10 minutes daily on targeted exercises can make a visible difference by your next assessment.`;
+      
+      return fallbackText;
+    }
+    
+    return 'Continue practicing to maintain and improve your skills across all competencies.';
+  }
+}
+
+/**
  * Generate a short (10-15 words) interpretation for one competency for the overview table.
  * Strictly about the given competency (code + name). Stored to avoid re-calling on refresh.
  * @param {Object} params

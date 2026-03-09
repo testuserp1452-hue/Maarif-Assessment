@@ -170,16 +170,16 @@ const StudentList: React.FC<StudentListProps> = ({ onStudentSelected, refreshTri
     setConfirmMessage('Are you sure you want to delete this student? This action cannot be undone.');
     setConfirmAction(() => async () => {
       setShowConfirmModal(false);
-      try {
-        setDeletingStudent(studentId);
-        await studentsAPI.delete(studentId);
-        
-        // Remove from selection if it was selected
-        setSelectedStudents(prev => {
-          const newSet = new Set(prev);
-          newSet.delete(studentId);
-          return newSet;
-        });
+    try {
+      setDeletingStudent(studentId);
+      await studentsAPI.delete(studentId);
+      
+      // Remove from selection if it was selected
+      setSelectedStudents(prev => {
+        const newSet = new Set(prev);
+        newSet.delete(studentId);
+        return newSet;
+      });
         
         // Show success message
         setDeletedCount(1);
@@ -189,23 +189,23 @@ const StudentList: React.FC<StudentListProps> = ({ onStudentSelected, refreshTri
         setTimeout(() => {
           setShowSuccessPopup(false);
         }, 3000);
-        
-        // If current page becomes empty after deletion, go to previous page
-        if (filteredStudents.length === 1 && currentPage > 1) {
-          setCurrentPage(currentPage - 1);
+      
+      // If current page becomes empty after deletion, go to previous page
+      if (filteredStudents.length === 1 && currentPage > 1) {
+        setCurrentPage(currentPage - 1);
+      } else {
+        if (hasActiveFilters) {
+          await fetchAllStudents();
         } else {
-          if (hasActiveFilters) {
-            await fetchAllStudents();
-          } else {
-            await fetchStudents(currentPage);
-          }
+          await fetchStudents(currentPage);
         }
-      } catch (err: any) {
-        const errorMessage = err.response?.data?.error || 'Failed to delete student';
-        alert(errorMessage);
-      } finally {
-        setDeletingStudent(null);
       }
+    } catch (err: any) {
+      const errorMessage = err.response?.data?.error || 'Failed to delete student';
+      alert(errorMessage);
+    } finally {
+      setDeletingStudent(null);
+    }
     });
     setShowConfirmModal(true);
   };
@@ -261,23 +261,23 @@ const StudentList: React.FC<StudentListProps> = ({ onStudentSelected, refreshTri
     setConfirmMessage(`Are you sure you want to delete ${count} student${count > 1 ? 's' : ''}? This action cannot be undone.`);
     setConfirmAction(() => async () => {
       setShowConfirmModal(false);
-      try {
-        setBulkDeleting(true);
-        const studentIds = Array.from(selectedStudents);
-        const deletePromises = studentIds.map(id => studentsAPI.delete(id));
-        
-        // Delete all selected students
-        const results = await Promise.allSettled(deletePromises);
-        
-        // Check for failures
-        const failures = results.filter(result => result.status === 'rejected');
+    try {
+      setBulkDeleting(true);
+      const studentIds = Array.from(selectedStudents);
+      const deletePromises = studentIds.map(id => studentsAPI.delete(id));
+      
+      // Delete all selected students
+      const results = await Promise.allSettled(deletePromises);
+      
+      // Check for failures
+      const failures = results.filter(result => result.status === 'rejected');
         const successCount = count - failures.length;
         
-        if (failures.length > 0) {
-          const errorMessages = failures.map((failure: any) => 
-            failure.reason?.response?.data?.error || 'Unknown error'
-          ).join(', ');
-          alert(`Failed to delete ${failures.length} student(s): ${errorMessages}`);
+      if (failures.length > 0) {
+        const errorMessages = failures.map((failure: any) => 
+          failure.reason?.response?.data?.error || 'Unknown error'
+        ).join(', ');
+        alert(`Failed to delete ${failures.length} student(s): ${errorMessages}`);
           
           // Show success message for successful deletions if any
           if (successCount > 0) {
@@ -287,7 +287,7 @@ const StudentList: React.FC<StudentListProps> = ({ onStudentSelected, refreshTri
               setShowSuccessPopup(false);
             }, 3000);
           }
-        } else {
+      } else {
           // All deletions succeeded - show success message
           setDeletedCount(count);
           setShowSuccessPopup(true);
@@ -295,27 +295,27 @@ const StudentList: React.FC<StudentListProps> = ({ onStudentSelected, refreshTri
             setShowSuccessPopup(false);
           }, 3000);
           
-          // Success - clear selection, exit selection mode, and refresh
-          setSelectedStudents(new Set());
-          setIsSelectionMode(false);
-          // If current page becomes empty after deletion, go to previous page
-          const remainingCount = filteredStudents.length - count;
-          if (remainingCount === 0 && currentPage > 1) {
-            setCurrentPage(currentPage - 1);
+        // Success - clear selection, exit selection mode, and refresh
+        setSelectedStudents(new Set());
+        setIsSelectionMode(false);
+        // If current page becomes empty after deletion, go to previous page
+        const remainingCount = filteredStudents.length - count;
+        if (remainingCount === 0 && currentPage > 1) {
+          setCurrentPage(currentPage - 1);
           } else {
             if (hasActiveFilters) {
               await fetchAllStudents();
-            } else {
-              await fetchStudents(currentPage);
+        } else {
+          await fetchStudents(currentPage);
             }
-          }
         }
-      } catch (err: any) {
-        alert('An error occurred during bulk deletion. Please try again.');
-        console.error('Bulk delete error:', err);
-      } finally {
-        setBulkDeleting(false);
       }
+    } catch (err: any) {
+      alert('An error occurred during bulk deletion. Please try again.');
+      console.error('Bulk delete error:', err);
+    } finally {
+      setBulkDeleting(false);
+    }
     });
     setShowConfirmModal(true);
   };
