@@ -787,62 +787,22 @@ const AdminReportsHub: React.FC<AdminReportsHubProps> = ({ schools, grades }) =>
 
   useEffect(() => {
     const load = async () => {
-      const all: Array<{ id: number; username: string; firstName?: string; lastName?: string; schoolName?: string; gradeName?: string }> = [];
-      if (selectedSchools.length > 0 && selectedGrades.length > 0) {
-        for (const schoolId of selectedSchools) {
-          for (const gradeId of selectedGrades) {
-            try {
-              const list = await studentsAPI.getBySchoolAndGrade(schoolId, gradeId);
-              all.push(...list);
-            } catch {
-              // skip
-            }
-          }
-        }
-      } else if (selectedGrades.length > 0) {
-        for (const school of schools) {
-          for (const gradeId of selectedGrades) {
-            try {
-              const list = await studentsAPI.getBySchoolAndGrade(school.id, gradeId);
-              all.push(...list);
-            } catch {
-              // skip
-            }
-          }
-        }
-      } else if (selectedSchools.length > 0) {
-        for (const schoolId of selectedSchools) {
-          for (const grade of grades) {
-            try {
-              const list = await studentsAPI.getBySchoolAndGrade(schoolId, grade.id);
-              all.push(...list);
-            } catch {
-              // skip
-            }
-          }
-        }
-      } else if (schools.length > 0 && grades.length > 0) {
-        // All schools & all grades: load students from every school×grade so dropdown has options (e.g. Student Analysis)
-        for (const school of schools) {
-          for (const grade of grades) {
-            try {
-              const list = await studentsAPI.getBySchoolAndGrade(school.id, grade.id);
-              all.push(...list);
-            } catch {
-              // skip
-            }
-          }
-        }
+      const schoolIds = selectedSchools.length > 0 ? selectedSchools : undefined;
+      const gradeIds = selectedGrades.length > 0 ? selectedGrades : undefined;
+      try {
+        const list = await studentsAPI.getRoster({ schoolIds, gradeIds });
+        const unique = (Array.isArray(list) ? list : []).map((s: any) => ({
+          ...s,
+          schoolName: s.schoolName ?? s.school_name ?? undefined,
+          gradeName: s.gradeName ?? s.grade_name ?? undefined,
+        }));
+        setFilteredStudents(unique);
+      } catch {
+        setFilteredStudents([]);
       }
-      const unique = Array.from(new Map(all.map((s) => [s.id, s])).values()).map((s: any) => ({
-        ...s,
-        schoolName: s.schoolName ?? s.school_name ?? undefined,
-        gradeName: s.gradeName ?? s.grade_name ?? undefined,
-      }));
-      setFilteredStudents(unique);
     };
     load();
-  }, [selectedSchools, selectedGrades, schools, grades]);
+  }, [selectedSchools, selectedGrades]);
 
   // When leaving Student Analysis, clear student selection; when filteredStudents change, keep only valid IDs
   useEffect(() => {

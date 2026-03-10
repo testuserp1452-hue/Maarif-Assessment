@@ -2,8 +2,8 @@ import axios from 'axios';
 import { Subject, Question, Assessment, AssessmentResponse, DashboardData, AdminStats, School, Grade, AssessmentConfiguration, Competency, CompetencyStats, PaginationInfo, StartAssessmentResponse, AssessmentSubmission } from '../types';
 
 // const API_BASE_URL = 'https://maarif-assessment.legatolxp.online/api/';
-// const API_BASE_URL = 'https://maarif-test.legatolxp.online/api/';
- const API_BASE_URL = 'http://localhost:5000/api';
+const API_BASE_URL = 'https://maarif-test.legatolxp.online/api/';
+//  const API_BASE_URL = 'http://localhost:5000/api';
 
 const api = axios.create({
   baseURL: API_BASE_URL,
@@ -939,6 +939,16 @@ export const studentsAPI = {
 
   getBySchoolAndGrade: async (schoolId: number, gradeId: number) => {
     const response = await api.get(`/admin/students/school/${schoolId}/grade/${gradeId}`);
+    return response.data;
+  },
+
+  /** Single request for student roster; optional schoolIds/gradeIds arrays (empty = all). */
+  getRoster: async (filters?: { schoolIds?: number[]; gradeIds?: number[] }) => {
+    const params = new URLSearchParams();
+    if (filters?.schoolIds?.length) params.set('schoolIds', filters.schoolIds.join(','));
+    if (filters?.gradeIds?.length) params.set('gradeIds', filters.gradeIds.join(','));
+    const q = params.toString();
+    const response = await api.get(`/admin/students/roster${q ? `?${q}` : ''}`);
     return response.data;
   },
 

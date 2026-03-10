@@ -4,6 +4,7 @@ import {
   getStudents,
   getStudentGrowth,
   getGrowthData,
+  getStudentsRoster,
   getStudentsBySchoolAndGrade,
   createStudent,
   updateStudent,
@@ -77,6 +78,7 @@ router.get('/subject-wise-assignment-report', getSubjectWiseAssignmentReport);
 
 // Students
 router.get('/students', getStudents);
+router.get('/students/roster', getStudentsRoster);
 router.get('/students/:studentId/growth/:subjectId', getStudentGrowth);
 router.get('/students/school/:schoolId/grade/:gradeId', getStudentsBySchoolAndGrade);
 

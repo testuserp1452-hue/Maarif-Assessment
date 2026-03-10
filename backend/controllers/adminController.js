@@ -3814,6 +3814,68 @@ export const deleteStudent = async (req, res) => {
   }
 };
 
+// Get students roster in one request (optional filters: schoolIds, gradeIds as comma-separated)
+export const getStudentsRoster = async (req, res) => {
+  try {
+    const schoolIdsParam = req.query.schoolIds;
+    const gradeIdsParam = req.query.gradeIds;
+    const schoolIds = [];
+    if (schoolIdsParam) {
+      const arr = Array.isArray(schoolIdsParam) ? schoolIdsParam : String(schoolIdsParam).split(',');
+      for (const v of arr) {
+        const id = parseInt(v, 10);
+        if (!isNaN(id)) schoolIds.push(id);
+      }
+    }
+    const gradeIds = [];
+    if (gradeIdsParam) {
+      const arr = Array.isArray(gradeIdsParam) ? gradeIdsParam : String(gradeIdsParam).split(',');
+      for (const v of arr) {
+        const id = parseInt(v, 10);
+        if (!isNaN(id)) gradeIds.push(id);
+      }
+    }
+
+    let sql = `
+      SELECT 
+        u.id, 
+        u.username, 
+        u.first_name, 
+        u.last_name, 
+        u.role, 
+        u.created_at,
+        s.name as school_name, 
+        s.id as school_id,
+        g.display_name as grade_name, 
+        g.id as grade_id, 
+        g.grade_level
+      FROM users u
+      LEFT JOIN schools s ON u.school_id = s.id
+      LEFT JOIN grades g ON u.grade_id = g.id
+      WHERE u.role = 'student'
+    `;
+    const params = [];
+    if (schoolIds.length > 0) {
+      sql += ` AND u.school_id IN (${schoolIds.map(() => '?').join(',')})`;
+      params.push(...schoolIds);
+    }
+    if (gradeIds.length > 0) {
+      sql += ` AND u.grade_id IN (${gradeIds.map(() => '?').join(',')})`;
+      params.push(...gradeIds);
+    }
+    sql += ` ORDER BY u.first_name, u.last_name, u.username`;
+
+    const students = await executeQuery(sql, params);
+    res.json(students);
+  } catch (error) {
+    console.error('Error fetching students roster:', error);
+    res.status(500).json({
+      error: 'Failed to fetch students roster',
+      code: 'FETCH_STUDENTS_ROSTER_ERROR'
+    });
+  }
+};
+
 // Get students by school and grade
 export const getStudentsBySchoolAndGrade = async (req, res) => {
   try {
