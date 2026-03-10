@@ -1,6 +1,7 @@
 import { executeQuery } from '../config/database.js';
-import { gradeAnswerWithAI, generateQuestionDescription, generatePerformanceAnalysis, generateCompetencyRecommendations, generateCompetencyFeedback, generateCompetencyInterpretation, generateStudentArchetype } from '../utils/geminiService.js';
+import { gradeAnswerWithAI, generateQuestionDescription, generatePerformanceAnalysis, generateCompetencyRecommendations, generateCompetencyFeedback, generateCompetencyInterpretation, generateStudentArchetype, generateCompetencyFocusRecommendations } from '../utils/geminiService.js';
 import { computeAndSaveEstimatedLexile, getLexileProgression } from '../utils/lexileEstimation.js';
+import { calculateAssessmentGrowthMetric } from '../services/scoring/calculateAssessmentGrowthMetric.js';
 
 /**
  * Build standards-level performance from questions_competencies + competencies (all competencies per question).
@@ -1070,13 +1071,23 @@ export const submitAnswer = async (req, res) => {
         console.log(`[TIME-SCORE-Adaptive] Assessment ${assessmentId}: avgDifficulty=${avgResult[0].avg_difficulty}, score=${ritScore}`);
       }
 
-      // Update assessment with Growth Metric score
+      // Update assessment with legacy RIT score
       await executeQuery(
         'UPDATE assessments SET rit_score = ?, correct_answers = ?, duration_minutes = ? WHERE id = ?',
         [ritScore, correctAnswers, duration, assessmentId]
       );
 
-      // Lexile estimation (English only, IRT)
+      // Calculate and save advanced growth metric (includes all components)
+      try {
+        console.log(`[GROWTH-METRIC] Calculating advanced growth metric for assessment ${assessmentId}`);
+        await calculateAssessmentGrowthMetric(executeQuery, assessmentId);
+        console.log(`[GROWTH-METRIC] Successfully calculated growth metric for assessment ${assessmentId}`);
+      } catch (growthMetricErr) {
+        console.error(`[GROWTH-METRIC] Error calculating growth metric for assessment ${assessmentId}:`, growthMetricErr);
+        // Non-critical: continue even if growth metric calculation fails
+      }
+
+      // Lexile estimation (English only, IRT) - may be redundant with new system but keeping for compatibility
       try {
         await computeAndSaveEstimatedLexile(assessmentId);
       } catch (lexileErr) {
@@ -1369,13 +1380,23 @@ export const submitAnswer = async (req, res) => {
       );
       const correctAnswers = correctAnswersResult[0].correct_count;
 
-      // Update assessment with Growth Metric score
+      // Update assessment with legacy RIT score
       await executeQuery(
         'UPDATE assessments SET rit_score = ?, correct_answers = ?, duration_minutes = ? WHERE id = ?',
         [ritScore, correctAnswers, duration, assessmentId]
       );
 
-      // Lexile estimation (English only, IRT)
+      // Calculate and save advanced growth metric (includes all components)
+      try {
+        console.log(`[GROWTH-METRIC] Calculating advanced growth metric for assessment ${assessmentId}`);
+        await calculateAssessmentGrowthMetric(executeQuery, assessmentId);
+        console.log(`[GROWTH-METRIC] Successfully calculated growth metric for assessment ${assessmentId}`);
+      } catch (growthMetricErr) {
+        console.error(`[GROWTH-METRIC] Error calculating growth metric for assessment ${assessmentId}:`, growthMetricErr);
+        // Non-critical: continue even if growth metric calculation fails
+      }
+
+      // Lexile estimation (English only, IRT) - may be redundant with new system but keeping for compatibility
       try {
         await computeAndSaveEstimatedLexile(assessmentId);
       } catch (lexileErr) {
@@ -2916,6 +2937,85 @@ export const getLexileProgressionEndpoint = async (req, res) => {
   }
 };
 
+// Get Lexile history for English subject
+export const getLexileHistory = async (req, res) => {
+  try {
+    const studentId = req.user.id;
+    const { subjectId } = req.params;
+
+    // Verify this is English subject
+    const subjectInfo = await executeQuery(
+      'SELECT id, name FROM subjects WHERE id = ?',
+      [subjectId]
+    );
+
+    if (subjectInfo.length === 0) {
+      return res.status(404).json({ error: 'Subject not found' });
+    }
+
+    const subjectName = subjectInfo[0].name;
+    const isEnglish = subjectName && String(subjectName).toLowerCase().includes('english');
+
+    if (!isEnglish) {
+      return res.status(400).json({ error: 'Lexile data is only available for English subject' });
+    }
+
+    // Get student's grade for benchmark calculation
+    const studentInfo = await executeQuery(
+      'SELECT grade_id FROM users WHERE id = ?',
+      [studentId]
+    );
+
+    const gradeId = studentInfo.length > 0 ? studentInfo[0].grade_id : null;
+
+    // Get all assessments with Lexile data for this student and subject
+    const lexileAssessments = await executeQuery(`
+      SELECT 
+        a.id,
+        a.assessment_period,
+        a.year,
+        a.date_taken,
+        a.estimated_lexile,
+        a.estimated_lexile_low,
+        a.estimated_lexile_high,
+        a.rit_score
+      FROM assessments a
+      WHERE a.student_id = ? 
+        AND a.subject_id = ? 
+        AND a.estimated_lexile IS NOT NULL
+        AND a.rit_score IS NOT NULL
+      ORDER BY a.year ASC,
+        CASE a.assessment_period 
+          WHEN 'BOY' THEN 1 
+          WHEN 'EOY' THEN 2 
+        END ASC,
+        a.date_taken ASC
+    `, [studentId, subjectId]);
+
+    // Get grade benchmark Lexile (approximate based on grade level)
+    // Grade 1: 200L, Grade 2: 300L, Grade 3: 400L, Grade 4: 500L, Grade 5: 600L, etc.
+    const gradeBenchmarks = {
+      1: 200, 2: 300, 3: 400, 4: 500, 5: 600, 6: 700, 7: 800, 8: 900, 9: 1000, 10: 1100, 11: 1200, 12: 1300
+    };
+
+    const gradeLevel = gradeId && gradeId >= 1 && gradeId <= 12 ? gradeId : 5;
+    const benchmarkLexile = gradeBenchmarks[gradeLevel] || 600;
+
+    res.json({
+      assessments: lexileAssessments,
+      benchmarkLexile,
+      gradeLevel
+    });
+  } catch (error) {
+    console.error('Error fetching Lexile history:', error);
+    res.status(500).json({
+      error: 'Failed to fetch Lexile history',
+      code: 'FETCH_LEXILE_HISTORY_ERROR',
+      message: error.message
+    });
+  }
+};
+
 // Get competency growth data for a subject
 export const getCompetencyGrowth = async (req, res) => {
   try {
@@ -3524,7 +3624,22 @@ export const getComparisonData = async (req, res) => {
     const gradeId = student.grade_id;
     const schoolId = student.school_id;
 
-    // Get student's most recent assessment score
+    // Get student's average score across all subjects (for "All Subjects" percentile calculation)
+    const studentAverageScore = await executeQuery(`
+      SELECT AVG(subject_avg.avg_score) as average_score
+      FROM (
+        SELECT subject_id, MAX(rit_score) as avg_score
+        FROM assessments
+        WHERE student_id = ? AND rit_score IS NOT NULL
+        GROUP BY subject_id
+      ) subject_avg
+    `, [studentId]);
+
+    const studentAvgScore = studentAverageScore.length > 0 && studentAverageScore[0].average_score
+      ? Math.round(studentAverageScore[0].average_score)
+      : 0;
+
+    // Get student's most recent assessment score (for single subject percentile)
     const studentScore = await executeQuery(`
       SELECT rit_score
       FROM assessments
@@ -3535,8 +3650,27 @@ export const getComparisonData = async (req, res) => {
 
     const currentScore = studentScore.length > 0 ? studentScore[0].rit_score : 0;
 
-    // Calculate percentile based on all students in the same grade
-    const percentileData = await executeQuery(`
+    // Calculate percentile based on average scores across all subjects for all students in the same grade
+    const percentileDataAllSubjects = await executeQuery(`
+      SELECT COUNT(*) as total_students,
+             SUM(CASE WHEN student_avg.avg_score < ? THEN 1 ELSE 0 END) as students_below
+      FROM (
+        SELECT u.id as student_id, AVG(subject_avg.avg_score) as avg_score
+        FROM users u
+        LEFT JOIN (
+          SELECT student_id, subject_id, MAX(rit_score) as avg_score
+          FROM assessments
+          WHERE rit_score IS NOT NULL
+          GROUP BY student_id, subject_id
+        ) subject_avg ON u.id = subject_avg.student_id
+        WHERE u.grade_id = ? AND u.role = 'student'
+        GROUP BY u.id
+        HAVING AVG(subject_avg.avg_score) IS NOT NULL
+      ) student_avg
+    `, [studentAvgScore, gradeId]);
+
+    // Calculate percentile based on single score for individual subject comparison
+    const percentileDataSingle = await executeQuery(`
       SELECT COUNT(*) as total_students,
              SUM(CASE WHEN a.rit_score < ? THEN 1 ELSE 0 END) as students_below
       FROM (
@@ -3548,8 +3682,14 @@ export const getComparisonData = async (req, res) => {
       ) a
     `, [currentScore, gradeId]);
 
-    const percentile = percentileData[0].total_students > 0
-      ? Math.round((percentileData[0].students_below / percentileData[0].total_students) * 100)
+    // Percentile for "All Subjects" (based on average scores)
+    const percentileAllSubjects = percentileDataAllSubjects[0].total_students > 0
+      ? Math.round((percentileDataAllSubjects[0].students_below / percentileDataAllSubjects[0].total_students) * 100)
+      : 50;
+
+    // Percentile for single subject (based on single score)
+    const percentile = percentileDataSingle[0].total_students > 0
+      ? Math.round((percentileDataSingle[0].students_below / percentileDataSingle[0].total_students) * 100)
       : 50;
 
     // Determine state achievement level
@@ -3594,17 +3734,32 @@ export const getComparisonData = async (req, res) => {
       ? Math.round(schoolAverageData[0].school_average)
       : 0;
 
-    // National average (you can adjust this based on actual data or keep as constant)
-    const nationalAverage = 230;
+    // Get national average (average of most recent scores for all students across all schools)
+    const nationalAverageData = await executeQuery(`
+      SELECT AVG(latest_scores.rit_score) as national_average
+      FROM (
+        SELECT student_id, MAX(rit_score) as rit_score
+        FROM assessments a
+        JOIN users u ON a.student_id = u.id
+        WHERE u.role = 'student' AND a.rit_score IS NOT NULL
+        GROUP BY student_id
+      ) latest_scores
+    `, []);
+
+    const nationalAverage = nationalAverageData.length > 0 && nationalAverageData[0].national_average
+      ? Math.round(nationalAverageData[0].national_average)
+      : 0;
 
     res.json({
       percentile,
+      percentileAllSubjects, // Percentile based on average score across all subjects
       stateAchievement,
       collegeReadiness,
       gradeAverage,
       schoolAverage,
       nationalAverage,
-      currentScore
+      currentScore,
+      averageScore: studentAvgScore // Student's average score across all subjects
     });
 
   } catch (error) {
@@ -3612,6 +3767,284 @@ export const getComparisonData = async (req, res) => {
     res.status(500).json({
       error: 'Failed to fetch comparison data',
       code: 'FETCH_COMPARISON_DATA_ERROR',
+      message: error.message
+    });
+  }
+};
+
+// Get comparison data for a specific subject
+export const getSubjectComparisonData = async (req, res) => {
+  try {
+    const studentId = req.user.id;
+    const { subjectId } = req.params;
+
+    if (!subjectId) {
+      return res.status(400).json({ error: 'Subject ID is required' });
+    }
+
+    // Get student info
+    const studentInfo = await executeQuery(`
+      SELECT u.id, u.grade_id, u.school_id, g.display_name as grade_name, s.name as school_name
+      FROM users u
+      LEFT JOIN grades g ON u.grade_id = g.id
+      LEFT JOIN schools s ON u.school_id = s.id
+      WHERE u.id = ?
+    `, [studentId]);
+
+    if (studentInfo.length === 0) {
+      return res.status(404).json({ error: 'Student not found' });
+    }
+
+    const student = studentInfo[0];
+    const gradeId = student.grade_id;
+    const schoolId = student.school_id;
+
+    // Get student's AVERAGE score for this specific subject (across all assessments)
+    const studentSubjectAverage = await executeQuery(`
+      SELECT AVG(rit_score) as average_score
+      FROM assessments
+      WHERE student_id = ? AND subject_id = ? AND rit_score IS NOT NULL
+    `, [studentId, subjectId]);
+
+    const studentAverageScore = studentSubjectAverage.length > 0 && studentSubjectAverage[0].average_score
+      ? Math.round(studentSubjectAverage[0].average_score)
+      : 0;
+
+    // Get student's most recent score for display purposes
+    const studentSubjectScore = await executeQuery(`
+      SELECT rit_score
+      FROM assessments
+      WHERE student_id = ? AND subject_id = ?
+      ORDER BY date_taken DESC
+      LIMIT 1
+    `, [studentId, subjectId]);
+
+    const studentLatestScore = studentSubjectScore.length > 0 && studentSubjectScore[0].rit_score
+      ? studentSubjectScore[0].rit_score
+      : 0;
+
+    // Calculate percentile based on AVERAGE scores in this subject for all students in the same grade
+    const percentileData = await executeQuery(`
+      SELECT COUNT(*) as total_students,
+             SUM(CASE WHEN student_avg.avg_score < ? THEN 1 ELSE 0 END) as students_below
+      FROM (
+        SELECT a.student_id, AVG(a.rit_score) as avg_score
+        FROM assessments a
+        JOIN users u ON a.student_id = u.id
+        WHERE u.grade_id = ? AND a.subject_id = ? AND a.rit_score IS NOT NULL
+        GROUP BY a.student_id
+        HAVING AVG(a.rit_score) IS NOT NULL
+      ) student_avg
+    `, [studentAverageScore, gradeId, subjectId]);
+
+    // Calculate percentile
+    const percentile = percentileData[0].total_students > 0
+      ? Math.round((percentileData[0].students_below / percentileData[0].total_students) * 100)
+      : 0;
+
+    // Get grade average for this specific subject (average of all students' average scores in this subject)
+    const gradeAverageData = await executeQuery(`
+      SELECT AVG(student_avg.avg_score) as grade_average
+      FROM (
+        SELECT a.student_id, AVG(a.rit_score) as avg_score
+        FROM assessments a
+        JOIN users u ON a.student_id = u.id
+        WHERE u.grade_id = ? AND a.subject_id = ? AND a.rit_score IS NOT NULL
+        GROUP BY a.student_id
+        HAVING AVG(a.rit_score) IS NOT NULL
+      ) student_avg
+    `, [gradeId, subjectId]);
+
+    const gradeAverage = gradeAverageData.length > 0 && gradeAverageData[0].grade_average
+      ? Math.round(gradeAverageData[0].grade_average)
+      : 0;
+
+    // Get school average for this specific subject (average of all students' average scores in this subject)
+    const schoolAverageData = await executeQuery(`
+      SELECT AVG(student_avg.avg_score) as school_average
+      FROM (
+        SELECT a.student_id, AVG(a.rit_score) as avg_score
+        FROM assessments a
+        JOIN users u ON a.student_id = u.id
+        WHERE u.school_id = ? AND a.subject_id = ? AND a.rit_score IS NOT NULL
+        GROUP BY a.student_id
+        HAVING AVG(a.rit_score) IS NOT NULL
+      ) student_avg
+    `, [schoolId, subjectId]);
+
+    const schoolAverage = schoolAverageData.length > 0 && schoolAverageData[0].school_average
+      ? Math.round(schoolAverageData[0].school_average)
+      : 0;
+
+    // Get national average for this specific subject (average of all students' average scores in this subject across all schools)
+    const nationalAverageData = await executeQuery(`
+      SELECT AVG(student_avg.avg_score) as national_average
+      FROM (
+        SELECT a.student_id, AVG(a.rit_score) as avg_score
+        FROM assessments a
+        JOIN users u ON a.student_id = u.id
+        WHERE a.subject_id = ? AND a.rit_score IS NOT NULL AND u.role = 'student'
+        GROUP BY a.student_id
+        HAVING AVG(a.rit_score) IS NOT NULL
+      ) student_avg
+    `, [subjectId]);
+
+    const nationalAverage = nationalAverageData.length > 0 && nationalAverageData[0].national_average
+      ? Math.round(nationalAverageData[0].national_average)
+      : 0;
+
+    res.json({
+      percentile,
+      gradeAverage,
+      schoolAverage,
+      nationalAverage,
+      studentScore: studentLatestScore, // Latest score for display
+      studentAverageScore // Average score used for percentile calculation
+    });
+
+  } catch (error) {
+    console.error('Error fetching subject comparison data:', error);
+    res.status(500).json({
+      error: 'Failed to fetch subject comparison data',
+      code: 'FETCH_SUBJECT_COMPARISON_DATA_ERROR',
+      message: error.message
+    });
+  }
+};
+
+// Get AI-generated competency focus recommendations based on all competency comparisons
+export const getCompetencyFocusRecommendations = async (req, res) => {
+  try {
+    const studentId = req.user.id;
+
+    // Get student info
+    const studentInfo = await executeQuery(`
+      SELECT u.id, u.first_name, u.last_name, u.username
+      FROM users u
+      WHERE u.id = ?
+    `, [studentId]);
+
+    if (studentInfo.length === 0) {
+      return res.status(404).json({ error: 'Student not found' });
+    }
+
+    const student = studentInfo[0];
+    const studentName = student.first_name && student.last_name
+      ? `${student.first_name} ${student.last_name}`
+      : student.username || 'Student';
+
+    // Get all competencies from the most recent assessment for each subject
+    const allCompetencies = await executeQuery(`
+      SELECT DISTINCT
+        c.id as competencyId,
+        c.code as competencyCode,
+        c.name as competencyName,
+        s.name as subjectName,
+        COALESCE(scs.final_score, acb.competency_score, 0) as finalScore,
+        COALESCE(scs.questions_attempted, acb.questions_attempted, 0) as questionsAttempted,
+        COALESCE(scs.questions_correct, acb.questions_correct, 0) as questionsCorrect,
+        CASE 
+          WHEN COALESCE(scs.final_score, acb.competency_score, 0) >= c.strong_threshold THEN 'strong'
+          WHEN COALESCE(scs.final_score, acb.competency_score, 0) >= c.neutral_threshold THEN 'neutral'
+          ELSE 'growth'
+        END as feedbackType
+      FROM (
+        SELECT a.id as assessment_id, a.subject_id, a.student_id,
+               ROW_NUMBER() OVER (PARTITION BY a.subject_id ORDER BY a.date_taken DESC) as rn
+        FROM assessments a
+        WHERE a.student_id = ?
+      ) latest_assessments
+      JOIN subjects s ON latest_assessments.subject_id = s.id
+      LEFT JOIN student_competency_scores scs ON scs.assessment_id = latest_assessments.assessment_id
+      LEFT JOIN competencies c ON (scs.competency_id = c.id OR c.id IN (
+        SELECT qc.competency_id
+        FROM questions q
+        JOIN questions_competencies qc ON q.id = qc.question_id
+        JOIN assessment_responses ar ON ar.question_id = q.id
+        WHERE ar.assessment_id = latest_assessments.assessment_id
+      ))
+      LEFT JOIN assessment_competency_breakdown acb ON acb.assessment_id = latest_assessments.assessment_id AND acb.competency_id = c.id
+      WHERE latest_assessments.rn = 1
+        AND (scs.id IS NOT NULL OR acb.id IS NOT NULL OR c.id IN (
+          SELECT DISTINCT qc.competency_id
+          FROM questions q
+          JOIN questions_competencies qc ON q.id = qc.question_id
+          JOIN assessment_responses ar ON ar.question_id = q.id
+          WHERE ar.assessment_id = latest_assessments.assessment_id
+        ))
+    `, [studentId]);
+
+    // If no data from student_competency_scores or assessment_competency_breakdown,
+    // try to get competencies from the most recent assessments directly
+    if (allCompetencies.length === 0) {
+      const fallbackCompetencies = await executeQuery(`
+        SELECT DISTINCT
+          c.id as competencyId,
+          c.code as competencyCode,
+          c.name as competencyName,
+          s.name as subjectName,
+          CASE 
+            WHEN COUNT(CASE WHEN ar.is_correct = 1 THEN 1 END) > 0 
+            THEN ROUND((COUNT(CASE WHEN ar.is_correct = 1 THEN 1 END) * 100.0 / COUNT(*)), 2)
+            ELSE 0 
+          END as finalScore,
+          COUNT(*) as questionsAttempted,
+          COUNT(CASE WHEN ar.is_correct = 1 THEN 1 END) as questionsCorrect,
+          CASE 
+            WHEN (COUNT(CASE WHEN ar.is_correct = 1 THEN 1 END) * 100.0 / COUNT(*)) >= c.strong_threshold THEN 'strong'
+            WHEN (COUNT(CASE WHEN ar.is_correct = 1 THEN 1 END) * 100.0 / COUNT(*)) >= c.neutral_threshold THEN 'neutral'
+            ELSE 'growth'
+          END as feedbackType
+        FROM (
+          SELECT a.id as assessment_id, a.subject_id,
+                 ROW_NUMBER() OVER (PARTITION BY a.subject_id ORDER BY a.date_taken DESC) as rn
+          FROM assessments a
+          WHERE a.student_id = ?
+        ) latest_assessments
+        JOIN subjects s ON latest_assessments.subject_id = s.id
+        JOIN assessment_responses ar ON ar.assessment_id = latest_assessments.assessment_id
+        JOIN questions q ON ar.question_id = q.id
+        JOIN questions_competencies qc ON q.id = qc.question_id
+        JOIN competencies c ON qc.competency_id = c.id
+        WHERE latest_assessments.rn = 1
+        GROUP BY c.id, c.code, c.name, s.name, c.strong_threshold, c.neutral_threshold
+      `, [studentId]);
+
+      if (fallbackCompetencies.length > 0) {
+        allCompetencies.push(...fallbackCompetencies);
+      }
+    }
+
+    if (allCompetencies.length === 0) {
+      return res.status(404).json({
+        error: 'No competency data found',
+        code: 'NO_COMPETENCY_DATA'
+      });
+    }
+
+    // Generate AI focus recommendations
+    const suggestedFocus = await generateCompetencyFocusRecommendations({
+      allCompetencies: allCompetencies.map(comp => ({
+        competencyName: comp.competencyName,
+        competencyCode: comp.competencyCode,
+        subjectName: comp.subjectName,
+        finalScore: comp.finalScore || 0,
+        questionsAttempted: comp.questionsAttempted || 0,
+        questionsCorrect: comp.questionsCorrect || 0,
+        feedbackType: comp.feedbackType || 'neutral'
+      })),
+      studentName
+    });
+
+    res.json({
+      suggestedFocus
+    });
+
+  } catch (error) {
+    console.error('Error fetching competency focus recommendations:', error);
+    res.status(500).json({
+      error: 'Failed to fetch competency focus recommendations',
+      code: 'FETCH_FOCUS_RECOMMENDATIONS_ERROR',
       message: error.message
     });
   }
