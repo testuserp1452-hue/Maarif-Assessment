@@ -2,7 +2,7 @@ import { executeQuery } from '../config/database.js';
 import bcrypt from 'bcryptjs';
 import { convertImagePlaceholders } from '../utils/imagePlaceholder.js';
 import { generateQuestions as generateQuestionsAI, checkQuestionAlignmentBatch, remediateQuestion, refactorDuplicateQuestion, generateCompetencyChartSummary, generateDokChartSummary, generateLexileChartSummary, generateAdminCompetencyInterpretationsBatch, generateCompetencyActionables } from '../utils/geminiService.js';
-import { computeAndSaveEstimatedLexile, getLexileProgression, getLexileBenchmarkForGrade } from '../utils/lexileEstimation.js';
+import { computeAndSaveEstimatedLexile, getLexileProgression, getLexileBenchmarkForGrade, getLexileChartBenchmarkForGrade } from '../utils/lexileEstimation.js';
 
 // Seeded random number generator for deterministic shuffling (for option shuffling)
 function seededRandom(seed) {
@@ -544,6 +544,273 @@ export const getGrowthData = async (req, res) => {
     console.log('[Backend] schoolAverages before mapping:', JSON.stringify(schoolAverages.slice(0, 2), null, 2));
     console.log('[Backend] studentScores before mapping:', JSON.stringify(studentScores.slice(0, 2), null, 2));
     
+    // -------------------------------------------------------------------
+    // Comparative helpers (used by Growth Metric "compare" mode UI)
+    // -------------------------------------------------------------------
+    // Latest year present in filtered growth data
+    const yearsInData = [
+      ...new Set(
+        [...(districtAverages || []), ...(schoolAverages || []), ...(classAverages || [])]
+          .map(r => Number(r.year))
+          .filter(y => !isNaN(y))
+      )
+    ];
+    const latestYear = yearsInData.length ? Math.max(...yearsInData) : null;
+
+    // School name map for selected schools, or all schools that have growth data
+    let schoolIdsInSeries = finalSchoolIds.length
+      ? finalSchoolIds.map(id => parseInt(id))
+      : [...new Set((schoolAverages || []).map(r => r.school_id).filter(Boolean).map(v => parseInt(v)))];
+    let schoolNameMap = {};
+
+    // When no schools selected: get per-school BOY/EOY for latest year so KPI cards can show real data
+    let yoyGrowthBySchool = [];
+    if (latestYear) {
+      if (Array.isArray(schoolAverages) && schoolAverages.length > 0) {
+        if (schoolIdsInSeries.length === 0) schoolIdsInSeries = [...new Set(schoolAverages.map(r => r.school_id).filter(Boolean).map(v => parseInt(v)))];
+        if (schoolIdsInSeries.length > 0 && Object.keys(schoolNameMap).length === 0) {
+          const sr = await executeQuery(
+            'SELECT id, name FROM schools WHERE id IN (' + schoolIdsInSeries.map(() => '?').join(',') + ')',
+            schoolIdsInSeries
+          );
+          schoolNameMap = Object.fromEntries(sr.map(r => [Number(r.id), r.name || `School ${r.id}`]));
+        }
+        const bySchool = new Map();
+        for (const r of schoolAverages) {
+          const sid = r.school_id != null ? parseInt(r.school_id) : (r.schoolId != null ? parseInt(r.schoolId) : null);
+          if (!sid || isNaN(sid)) continue;
+          if (Number(r.year) !== latestYear) continue;
+          const ap = String(r.assessment_period || r.assessmentPeriod || '').toUpperCase();
+          if (ap !== 'BOY' && ap !== 'EOY') continue;
+          if (!bySchool.has(sid)) bySchool.set(sid, {});
+          bySchool.get(sid)[ap] = Math.round(Number(r.averageRITScore));
+        }
+        for (const sid of bySchool.keys()) {
+          const rec = bySchool.get(sid) || {};
+          const boy = rec.BOY != null ? Number(rec.BOY) : null;
+          const eoy = rec.EOY != null ? Number(rec.EOY) : null;
+          yoyGrowthBySchool.push({
+            schoolId: sid,
+            schoolName: schoolNameMap[sid] || `School ${sid}`,
+            boyAvg: boy,
+            eoyAvg: eoy,
+            growth: boy != null && eoy != null ? eoy - boy : null
+          });
+        }
+      } else if (finalSchoolIds.length === 0 && districtAverages && districtAverages.length > 0) {
+        // District view: fetch all schools with data for latest year to show school cards
+        let allSchoolsQuery = `
+          SELECT u.school_id, a.assessment_period, a.year, AVG(a.rit_score) as averageRITScore
+          FROM assessments a
+          JOIN users u ON a.student_id = u.id
+          WHERE a.subject_id = ? AND a.rit_score IS NOT NULL AND a.year = ?
+          AND u.school_id IS NOT NULL
+        `;
+        const allSchoolsParams = [actualSubjectId, latestYear];
+        if (finalGradeIds.length > 0) {
+          allSchoolsQuery += ' AND u.grade_id IN (' + finalGradeIds.map(() => '?').join(',') + ')';
+          allSchoolsParams.push(...finalGradeIds.map(id => parseInt(id)));
+        }
+        allSchoolsQuery += ` GROUP BY u.school_id, a.assessment_period, a.year`;
+        const allSchoolsRows = await executeQuery(allSchoolsQuery, allSchoolsParams);
+        const bySchool = new Map();
+        for (const r of allSchoolsRows) {
+          const sid = r.school_id != null ? parseInt(r.school_id) : null;
+          if (!sid || isNaN(sid)) continue;
+          const ap = String(r.assessment_period || '').toUpperCase();
+          if (ap !== 'BOY' && ap !== 'EOY') continue;
+          if (!bySchool.has(sid)) bySchool.set(sid, {});
+          bySchool.get(sid)[ap] = Math.round(Number(r.averageRITScore));
+        }
+        schoolIdsInSeries = [...bySchool.keys()];
+        if (schoolIdsInSeries.length > 0) {
+          const sr = await executeQuery(
+            'SELECT id, name FROM schools WHERE id IN (' + schoolIdsInSeries.map(() => '?').join(',') + ')',
+            schoolIdsInSeries
+          );
+          schoolNameMap = Object.fromEntries(sr.map(r => [Number(r.id), r.name || `School ${r.id}`]));
+        }
+        for (const sid of bySchool.keys()) {
+          const rec = bySchool.get(sid) || {};
+          const boy = rec.BOY != null ? Number(rec.BOY) : null;
+          const eoy = rec.EOY != null ? Number(rec.EOY) : null;
+          yoyGrowthBySchool.push({
+            schoolId: sid,
+            schoolName: schoolNameMap[sid] || `School ${sid}`,
+            boyAvg: boy,
+            eoyAvg: eoy,
+            growth: boy != null && eoy != null ? eoy - boy : null
+          });
+        }
+      }
+      yoyGrowthBySchool.sort((a, b) => String(a.schoolName).localeCompare(String(b.schoolName)));
+    }
+    if (schoolIdsInSeries.length > 0 && Object.keys(schoolNameMap).length === 0) {
+      const sr = await executeQuery(
+        'SELECT id, name FROM schools WHERE id IN (' + schoolIdsInSeries.map(() => '?').join(',') + ')',
+        schoolIdsInSeries
+      );
+      schoolNameMap = Object.fromEntries(sr.map(r => [Number(r.id), r.name || `School ${r.id}`]));
+    }
+
+    // District YoY growth (latest year BOY → EOY) for KPI card
+    let districtGrowth = null;
+    if (latestYear && districtAverages && districtAverages.length > 0) {
+      const boyRow = districtAverages.find(r => Number(r.year) === latestYear && String(r.assessment_period || r.assessmentPeriod || '').toUpperCase() === 'BOY');
+      const eoyRow = districtAverages.find(r => Number(r.year) === latestYear && String(r.assessment_period || r.assessmentPeriod || '').toUpperCase() === 'EOY');
+      if (boyRow && eoyRow) {
+        const boyAvg = boyRow.averageRITScore != null ? Math.round(Number(boyRow.averageRITScore)) : null;
+        const eoyAvg = eoyRow.averageRITScore != null ? Math.round(Number(eoyRow.averageRITScore)) : null;
+        if (boyAvg != null && eoyAvg != null) districtGrowth = eoyAvg - boyAvg;
+      }
+    }
+
+    // Band shift per school for latestYear (BOY vs EOY distribution)
+    const bandShiftBySchool = (() => {
+      if (!latestYear || schoolIdsInSeries.length === 0) return [];
+      // Query distribution by school for the filtered subset (subject + schools + optional grades)
+      const placeholders = schoolIdsInSeries.map(() => '?').join(',');
+      let q = `
+        SELECT 
+          u.school_id,
+          a.assessment_period,
+          a.year,
+          COUNT(*) as total_students,
+          SUM(CASE WHEN rit_score BETWEEN 100 AND 150 THEN 1 ELSE 0 END) as red_count,
+          SUM(CASE WHEN rit_score BETWEEN 151 AND 200 THEN 1 ELSE 0 END) as orange_count,
+          SUM(CASE WHEN rit_score BETWEEN 201 AND 250 THEN 1 ELSE 0 END) as yellow_count,
+          SUM(CASE WHEN rit_score BETWEEN 251 AND 300 THEN 1 ELSE 0 END) as green_count,
+          SUM(CASE WHEN rit_score BETWEEN 301 AND 350 THEN 1 ELSE 0 END) as blue_count
+        FROM assessments a
+        JOIN users u ON a.student_id = u.id
+        WHERE a.subject_id = ?
+          AND a.rit_score IS NOT NULL
+          AND a.year = ?
+          AND u.school_id IN (${placeholders})
+      `;
+      const params = [actualSubjectId, latestYear, ...schoolIdsInSeries];
+      if (finalGradeIds.length > 0) {
+        const gp = finalGradeIds.map(() => '?').join(',');
+        q += ` AND u.grade_id IN (${gp})`;
+        params.push(...finalGradeIds.map(id => parseInt(id)));
+      }
+      q += `
+        GROUP BY u.school_id, a.assessment_period, a.year
+        ORDER BY u.school_id,
+          CASE a.assessment_period WHEN 'BOY' THEN 1 WHEN 'EOY' THEN 2 ELSE 99 END
+      `;
+      return executeQuery(q, params).then((rows) => {
+        const bySchool = new Map();
+        for (const r of rows) {
+          const sid = r.school_id != null ? parseInt(r.school_id) : null;
+          if (!sid || isNaN(sid)) continue;
+          const ap = String(r.assessment_period || '').toUpperCase();
+          if (!bySchool.has(sid)) bySchool.set(sid, { schoolId: sid, schoolName: schoolNameMap[sid] || `School ${sid}` });
+          const total = Number(r.total_students || 0) || 1;
+          const dist = {
+            red: total > 0 ? Math.round((Number(r.red_count || 0) / total) * 100) : 0,
+            orange: total > 0 ? Math.round((Number(r.orange_count || 0) / total) * 100) : 0,
+            yellow: total > 0 ? Math.round((Number(r.yellow_count || 0) / total) * 100) : 0,
+            green: total > 0 ? Math.round((Number(r.green_count || 0) / total) * 100) : 0,
+            blue: total > 0 ? Math.round((Number(r.blue_count || 0) / total) * 100) : 0,
+          };
+          bySchool.get(sid)[ap === 'BOY' ? 'boy' : 'eoy'] = dist;
+        }
+        const out = [...bySchool.values()];
+        out.sort((a, b) => String(a.schoolName).localeCompare(String(b.schoolName)));
+        return out;
+      });
+    })();
+
+    // Grade × school BOY/EOY summary for the latestYear (used by compare table + grade bars)
+    const gradeComparisonPromise = (async () => {
+      if (!latestYear) return [];
+      // Only compute when compare-like selections exist
+      if (finalSchoolIds.length === 0 && finalGradeIds.length === 0) return [];
+      const schoolClause = finalSchoolIds.length
+        ? `AND u.school_id IN (${finalSchoolIds.map(() => '?').join(',')})`
+        : '';
+      const gradeClause = finalGradeIds.length
+        ? `AND u.grade_id IN (${finalGradeIds.map(() => '?').join(',')})`
+        : '';
+      const params = [
+        actualSubjectId,
+        latestYear,
+        ...(finalSchoolIds.length ? finalSchoolIds.map(id => parseInt(id)) : []),
+        ...(finalGradeIds.length ? finalGradeIds.map(id => parseInt(id)) : []),
+      ];
+      const rows = await executeQuery(
+        `
+          SELECT 
+            u.grade_id,
+            g.display_name as grade_name,
+            g.grade_level,
+            u.school_id,
+            a.assessment_period,
+            AVG(a.rit_score) as avg_score,
+            COUNT(DISTINCT a.student_id) as student_count
+          FROM assessments a
+          JOIN users u ON a.student_id = u.id
+          LEFT JOIN grades g ON u.grade_id = g.id
+          WHERE a.subject_id = ?
+            AND a.rit_score IS NOT NULL
+            AND a.year = ?
+            ${schoolClause}
+            ${gradeClause}
+            AND a.assessment_period IN ('BOY','EOY')
+          GROUP BY u.grade_id, g.display_name, g.grade_level, u.school_id, a.assessment_period
+        `,
+        params
+      );
+      const gradeIds = [...new Set(rows.map(r => r.grade_id).filter(Boolean).map(v => parseInt(v)))];
+      const schoolIds = [...new Set(rows.map(r => r.school_id).filter(Boolean).map(v => parseInt(v)))];
+      let gradeNameMap = {};
+      if (gradeIds.length) {
+        const gr = await executeQuery(
+          'SELECT id, display_name, grade_level FROM grades WHERE id IN (' + gradeIds.map(() => '?').join(',') + ')',
+          gradeIds
+        );
+        gradeNameMap = Object.fromEntries(gr.map(r => [Number(r.id), { name: r.display_name || `Grade ${r.id}`, level: r.grade_level }]));
+      }
+      // Ensure schoolNameMap has needed entries
+      if (schoolIds.length) {
+        const missing = schoolIds.filter(sid => schoolNameMap[sid] == null);
+        if (missing.length) {
+          const sr = await executeQuery(
+            'SELECT id, name FROM schools WHERE id IN (' + missing.map(() => '?').join(',') + ')',
+            missing
+          );
+          for (const r of sr) schoolNameMap[Number(r.id)] = r.name || `School ${r.id}`;
+        }
+      }
+      const byGrade = new Map();
+      for (const r of rows) {
+        const gid = r.grade_id != null ? parseInt(r.grade_id) : null;
+        const sid = r.school_id != null ? parseInt(r.school_id) : null;
+        if (!gid || !sid) continue;
+        if (!byGrade.has(gid)) {
+          const meta = gradeNameMap[gid] || { name: r.grade_name || `Grade ${gid}`, level: r.grade_level };
+          byGrade.set(gid, { gradeId: gid, gradeName: meta.name, gradeLevel: meta.level ?? null, bySchool: [] });
+        }
+        const ap = String(r.assessment_period || '').toUpperCase();
+        const rec = byGrade.get(gid);
+        let sRec = rec.bySchool.find(x => x.schoolId === sid);
+        if (!sRec) {
+          sRec = { schoolId: sid, schoolName: schoolNameMap[sid] || `School ${sid}`, boyAvg: null, eoyAvg: null, growth: null, studentCount: 0 };
+          rec.bySchool.push(sRec);
+        }
+        const v = r.avg_score != null ? Math.round(Number(r.avg_score)) : null;
+        if (ap === 'BOY') sRec.boyAvg = v;
+        if (ap === 'EOY') sRec.eoyAvg = v;
+        sRec.studentCount = Math.max(Number(sRec.studentCount || 0), Number(r.student_count || 0));
+        if (sRec.boyAvg != null && sRec.eoyAvg != null) sRec.growth = sRec.eoyAvg - sRec.boyAvg;
+      }
+      const out = [...byGrade.values()];
+      out.sort((a, b) => (Number(a.gradeLevel ?? 999) - Number(b.gradeLevel ?? 999)) || String(a.gradeName).localeCompare(String(b.gradeName)));
+      for (const g of out) g.bySchool.sort((a, b) => String(a.schoolName).localeCompare(String(b.schoolName)));
+      return out;
+    })();
+
     // Map studentScores for response - preserve studentId
     // Note: studentScores already has the correct structure from the query mapping (line 304-316)
     // So we just need to ensure studentId is included in the response
@@ -563,6 +830,8 @@ export const getGrowthData = async (req, res) => {
     
     console.log('[Backend] studentScores after mapping:', JSON.stringify(mappedStudentScores.slice(0, 2), null, 2));
     
+    const bandShiftBySchoolResolved = await bandShiftBySchool;
+    const gradeComparisons = await gradeComparisonPromise;
     res.json({
       subjectName,
       schoolName: schoolName || null,
@@ -609,6 +878,13 @@ export const getGrowthData = async (req, res) => {
         studentCount: avg.studentCount
       })),
       periodDistributions: periodDistributions || [],
+      comparisons: {
+        latestYear,
+        yoyGrowthBySchool,
+        districtGrowth,
+        bandShiftBySchool: bandShiftBySchoolResolved || [],
+        gradeComparisons: gradeComparisons || []
+      },
       totalAssessments: studentScores.length
     });
 
@@ -4971,6 +5247,8 @@ export const getLexileDistributionReport = async (req, res) => {
       median: median != null ? Math.round(median) : null,
       p25: p25 != null ? Math.round(p25) : null,
       p75: p75 != null ? Math.round(p75) : null,
+      min: sorted.length > 0 ? Math.round(sorted[0]) : null,
+      max: sorted.length > 0 ? Math.round(sorted[sorted.length - 1]) : null,
       atBenchmarkPct,
       benchmarkMin: benchmark?.min ?? null,
       benchmarkMax: benchmark?.max ?? null,
@@ -4978,7 +5256,7 @@ export const getLexileDistributionReport = async (req, res) => {
     } : null;
 
     let lexileBySchool = [];
-    if (selectedSchools.length >= 2) {
+    if (selectedSchools.length >= 1) {
       const schoolRows = await executeQuery(
         'SELECT id, name FROM schools WHERE id IN (' + selectedSchools.map(() => '?').join(',') + ')',
         selectedSchools
@@ -5004,10 +5282,78 @@ export const getLexileDistributionReport = async (req, res) => {
           median: sMedian != null ? Math.round(sMedian) : null,
           p25: sP25 != null ? Math.round(sP25) : null,
           p75: sP75 != null ? Math.round(sP75) : null,
+          min: sn > 0 && sSorted.length > 0 ? Math.round(sSorted[0]) : null,
+          max: sn > 0 && sSorted.length > 0 ? Math.round(sSorted[sSorted.length - 1]) : null,
           atBenchmarkPct: sAtBenchmark
         });
       }
     }
+
+    // Lexile band distribution: grade-aware bands so chart is visible for all grades (e.g. Grade 1: 100–400L, Grade 3: 290–920L)
+    function getLexileBandsForGrade(level, benchMin, benchMax) {
+      if (level != null && benchMin != null && benchMax != null) {
+        const range = benchMax - benchMin;
+        const step = Math.max(50, Math.round(range / 4));
+        const bands = [];
+        const low = Math.max(0, benchMin - step);
+        const high = Math.min(10000, benchMax + step);
+        if (low < benchMin) bands.push({ key: 'below', label: low === 0 ? `<${benchMin}L` : `${low}-${benchMin}L`, min: low, max: benchMin });
+        for (let a = benchMin; a < benchMax; a += step) {
+          const b = Math.min(a + step, benchMax);
+          const key = `b_${a}`;
+          bands.push({ key, label: `${a}-${b}L`, min: a, max: b });
+        }
+        if (benchMax < high) bands.push({ key: 'above', label: `>${benchMax}L`, min: benchMax, max: 10000 });
+        if (bands.length < 3) return getLexileBandsForGrade(null, null, null);
+        return bands;
+      }
+      return [
+        { key: 'under600', label: '<600L', min: 0, max: 600 },
+        { key: 'band600_700', label: '600-700L', min: 600, max: 700 },
+        { key: 'band700_800', label: '700-800L', min: 700, max: 800 },
+        { key: 'band800_900', label: '800-900L', min: 800, max: 900 },
+        { key: 'band900_1000', label: '900-1000L', min: 900, max: 1000 },
+        { key: 'band1000_1100', label: '1000-1100L', min: 1000, max: 1100 },
+        { key: 'over1100', label: '>1100L', min: 1100, max: 10000 }
+      ];
+    }
+    const benchMin = benchmark?.min ?? null;
+    const benchMax = benchmark?.max ?? null;
+    const LEXILE_BANDS = getLexileBandsForGrade(gradeLevel, benchMin, benchMax);
+    function bucketLexile(l) {
+      for (let i = 0; i < LEXILE_BANDS.length; i++) {
+        const b = LEXILE_BANDS[i];
+        if (l >= b.min && l < b.max) return b.key;
+        if (b.max >= 10000 && l >= b.min) return b.key;
+      }
+      return LEXILE_BANDS[0]?.key ?? 'under600';
+    }
+    const districtCounts = {};
+    LEXILE_BANDS.forEach(b => { districtCounts[b.key] = 0; });
+    for (const l of allLexiles) {
+      const k = bucketLexile(l);
+      if (districtCounts[k] !== undefined) districtCounts[k]++;
+    }
+    const districtTotal = allLexiles.length || 1;
+    const districtPcts = LEXILE_BANDS.map((b, i) => ({
+      band: b.label,
+      bandOrder: i,
+      district: districtTotal > 0 ? Math.round((districtCounts[b.key] / districtTotal) * 100) : 0
+    }));
+    if (lexileBySchool.length > 0) {
+      for (const s of lexileBySchool) {
+        const schoolArr = [...latestByStudent.values()].filter(v => v.school_id === s.schoolId).map(v => v.lexile).filter(l => !isNaN(l));
+        const schoolCounts = {};
+        LEXILE_BANDS.forEach(b => { schoolCounts[b.key] = 0; });
+        for (const l of schoolArr) schoolCounts[bucketLexile(l)]++;
+        const schoolTotal = schoolArr.length;
+        for (let i = 0; i < LEXILE_BANDS.length; i++) {
+          const b = LEXILE_BANDS[i];
+          districtPcts[i][s.schoolName] = schoolTotal > 0 ? Math.round((schoolCounts[b.key] / schoolTotal) * 100) : 0;
+        }
+      }
+    }
+    const lexileBandDistribution = districtPcts;
 
     res.set({
       'Cache-Control': 'no-cache, no-store, must-revalidate',
@@ -5017,6 +5363,7 @@ export const getLexileDistributionReport = async (req, res) => {
     res.json({
       lexile,
       lexileBySchool: lexileBySchool.length ? lexileBySchool : undefined,
+      lexileBandDistribution: lexileBandDistribution ?? undefined,
       gradeLevel,
       benchmarkMin: benchmark?.min ?? null,
       benchmarkMax: benchmark?.max ?? null
@@ -5024,6 +5371,363 @@ export const getLexileDistributionReport = async (req, res) => {
   } catch (error) {
     console.error('Error in getLexileDistributionReport:', error);
     res.status(500).json({ error: 'Failed to fetch Lexile distribution' });
+  }
+};
+
+// Lexile aggregate by grade and school (no grade filter): for "Median Lexile vs Benchmark Floor" and "Benchmark Gap" when no grade selected.
+export const getLexileAggregateReport = async (req, res) => {
+  try {
+    let selectedSchools = [];
+    if (req.query.schoolIds) {
+      const raw = Array.isArray(req.query.schoolIds) ? req.query.schoolIds : [req.query.schoolIds];
+      selectedSchools = raw.map(id => parseInt(id)).filter(id => !isNaN(id));
+    } else if (req.query.schoolId) {
+      selectedSchools = [parseInt(req.query.schoolId)].filter(id => !isNaN(id));
+    }
+
+    let englishSubjectId = req.query.subjectId ? parseInt(req.query.subjectId) : null;
+    if (!englishSubjectId) {
+      const subj = await executeQuery(
+        "SELECT id FROM subjects WHERE LOWER(name) IN ('english', 'reading') LIMIT 1"
+      );
+      englishSubjectId = subj[0]?.id ? parseInt(subj[0].id) : null;
+    }
+    if (!englishSubjectId) {
+      return res.json({
+        grades: [],
+        totalStudentsEla: 0,
+        message: 'No English/Reading subject found. Lexile is only available for English.'
+      });
+    }
+
+    let schoolFilterSql = '';
+    let schoolFilterParams = [];
+    if (selectedSchools.length === 1) {
+      schoolFilterSql = 'AND (u.school_id = ? OR u.school_id IS NULL)';
+      schoolFilterParams = [selectedSchools[0]];
+    } else if (selectedSchools.length > 1) {
+      const placeholders = selectedSchools.map(() => '?').join(',');
+      schoolFilterSql = `AND u.school_id IN (${placeholders})`;
+      schoolFilterParams = [...selectedSchools];
+    }
+
+    const rows = await executeQuery(`
+      SELECT a.student_id, a.estimated_lexile AS lexile, a.date_taken, u.school_id, u.grade_id
+      FROM assessments a
+      JOIN users u ON a.student_id = u.id
+      WHERE a.subject_id = ? AND a.estimated_lexile IS NOT NULL AND a.rit_score IS NOT NULL
+        ${schoolFilterSql}
+      ORDER BY a.student_id, a.date_taken DESC, a.id DESC
+    `, [englishSubjectId, ...schoolFilterParams]);
+
+    const latestByStudent = new Map();
+    for (const r of rows) {
+      const sid = r.student_id;
+      if (!latestByStudent.has(sid)) {
+        latestByStudent.set(sid, {
+          lexile: Number(r.lexile),
+          school_id: r.school_id,
+          grade_id: r.grade_id
+        });
+      }
+    }
+
+    const entries = [...latestByStudent.values()].filter(v => !isNaN(v.lexile));
+    const gradeIdsInData = [...new Set(entries.map(e => e.grade_id).filter(Boolean))];
+
+    // Fetch all grades that appear in data, and also all grades with grade_level 1-12 so we can return all 12 for the chart
+    const allGradeRows = await executeQuery(
+      'SELECT id, grade_level, display_name FROM grades WHERE grade_level >= 1 AND grade_level <= 12 ORDER BY grade_level'
+    );
+    const gradeIdToLevel = {};
+    const levelToGradeId = {}; // first grade_id per level for CTA
+    for (const g of allGradeRows) {
+      let level = g.grade_level != null && g.grade_level >= 1 && g.grade_level <= 12 ? g.grade_level : null;
+      if (level == null && g.display_name) {
+        const m = String(g.display_name).match(/(\d+)/);
+        if (m) {
+          const num = parseInt(m[1], 10);
+          if (num >= 1 && num <= 12) level = num;
+        }
+      }
+      if (level != null) {
+        gradeIdToLevel[g.id] = level;
+        if (levelToGradeId[level] == null) levelToGradeId[level] = g.id;
+      }
+    }
+    // If DB has no grades 1-12, build levelToGradeId from data so we at least have display names
+    const gradeRowsInData = gradeIdsInData.length > 0
+      ? await executeQuery(
+          'SELECT id, grade_level, display_name FROM grades WHERE id IN (' + gradeIdsInData.map(() => '?').join(',') + ')',
+          gradeIdsInData
+        )
+      : [];
+    for (const g of gradeRowsInData) {
+      let level = g.grade_level != null && g.grade_level >= 1 && g.grade_level <= 12 ? g.grade_level : null;
+      if (level == null && g.display_name) {
+        const m = String(g.display_name).match(/(\d+)/);
+        if (m) {
+          const num = parseInt(m[1], 10);
+          if (num >= 1 && num <= 12) level = num;
+        }
+      }
+      if (level != null) {
+        gradeIdToLevel[g.id] = level;
+        if (levelToGradeId[level] == null) levelToGradeId[level] = g.id;
+      }
+    }
+
+    const schoolIds = [...new Set(entries.map(e => e.school_id).filter(Boolean))];
+    let schoolNameMap = {};
+    if (schoolIds.length > 0) {
+      const schoolRows = await executeQuery(
+        'SELECT id, name FROM schools WHERE id IN (' + schoolIds.map(() => '?').join(',') + ')',
+        schoolIds
+      );
+      schoolNameMap = Object.fromEntries(schoolRows.map(r => [r.id, r.name || `School ${r.id}`]));
+    }
+
+    // Build one row per grade level 1-12 so chart can show all 12 with connecting lines
+    const gradesOut = [];
+    for (let level = 1; level <= 12; level++) {
+      const chartBench = getLexileChartBenchmarkForGrade(level);
+      const atBench = getLexileBenchmarkForGrade(level);
+      if (!chartBench || !atBench) continue;
+
+      const inGrade = entries.filter(e => gradeIdToLevel[e.grade_id] === level);
+      const lexiles = inGrade.map(e => e.lexile);
+      const n = lexiles.length;
+
+      const sorted = n > 0 ? [...lexiles].sort((a, b) => a - b) : [];
+      const median = n > 0 ? percentile(sorted, 0.5) : null;
+      const districtAtBenchmark = n > 0 ? lexiles.filter(l => l >= atBench.min && l <= atBench.max).length : 0;
+      const atBenchmarkPct = n > 0 ? Math.round((districtAtBenchmark / n) * 100) : null;
+
+      const bySchool = [];
+      if (n > 0) {
+        const schoolsInGrade = [...new Set(inGrade.map(e => e.school_id).filter(Boolean))];
+        for (const sid of schoolsInGrade) {
+          const schoolEntries = inGrade.filter(e => e.school_id === sid);
+          const arr = schoolEntries.map(e => e.lexile);
+          const sSorted = [...arr].sort((a, b) => a - b);
+          const sn = sSorted.length;
+          const sMedian = percentile(sSorted, 0.5);
+          const inRange = arr.filter(l => l >= atBench.min && l <= atBench.max).length;
+          bySchool.push({
+            schoolId: sid,
+            schoolName: schoolNameMap[sid] || `School ${sid}`,
+            n: sn,
+            median: sMedian != null ? Math.round(sMedian) : null,
+            atBenchmarkPct: Math.round((inRange / sn) * 100)
+          });
+        }
+        bySchool.sort((a, b) => (a.schoolName || '').localeCompare(b.schoolName || ''));
+      }
+
+      gradesOut.push({
+        gradeId: levelToGradeId[level] ?? null,
+        gradeLevel: level,
+        displayName: `Grade ${level}`,
+        benchmarkMin: atBench.min,
+        benchmarkMax: atBench.max,
+        benchmarkFloor: chartBench.floor,
+        benchmarkTarget: chartBench.target,
+        district: {
+          n,
+          median: median != null ? Math.round(median) : null,
+          atBenchmarkPct
+        },
+        bySchool
+      });
+    }
+
+    const totalStudentsEla = entries.length;
+
+    res.set({
+      'Cache-Control': 'no-cache, no-store, must-revalidate',
+      'Pragma': 'no-cache',
+      'Expires': '0'
+    });
+    res.json({
+      grades: gradesOut,
+      totalStudentsEla
+    });
+  } catch (error) {
+    console.error('Error in getLexileAggregateReport:', error);
+    res.status(500).json({ error: 'Failed to fetch Lexile aggregate' });
+  }
+};
+
+// Lexile growth over time (median by assessment period) for a single grade. English only.
+export const getLexileGrowthOverTimeReport = async (req, res) => {
+  try {
+    const { schoolId, gradeId, subjectId } = req.query;
+    if (!gradeId) {
+      return res.json({ gradeLevel: null, benchmarkFloor: null, benchmarkTarget: null, periods: [] });
+    }
+
+    let selectedSchools = [];
+    if (req.query.schoolIds) {
+      const raw = Array.isArray(req.query.schoolIds) ? req.query.schoolIds : [req.query.schoolIds];
+      selectedSchools = raw.map(id => parseInt(id)).filter(id => !isNaN(id));
+    } else if (schoolId) {
+      selectedSchools = [parseInt(schoolId)].filter(id => !isNaN(id));
+    }
+
+    let englishSubjectId = subjectId ? parseInt(subjectId) : null;
+    if (!englishSubjectId) {
+      const subj = await executeQuery(
+        "SELECT id FROM subjects WHERE LOWER(name) IN ('english', 'reading') LIMIT 1"
+      );
+      englishSubjectId = subj[0]?.id ? parseInt(subj[0].id) : null;
+    }
+    if (!englishSubjectId) {
+      return res.json({
+        gradeLevel: null,
+        benchmarkFloor: null,
+        benchmarkTarget: null,
+        periods: [],
+        message: 'No English/Reading subject found. Lexile is only available for English.'
+      });
+    }
+
+    const gradeRows = await executeQuery('SELECT grade_level, display_name FROM grades WHERE id = ? LIMIT 1', [gradeId]);
+    let gradeLevel = null;
+    if (gradeRows[0]) {
+      if (gradeRows[0].grade_level != null && gradeRows[0].grade_level >= 1 && gradeRows[0].grade_level <= 12) {
+        gradeLevel = gradeRows[0].grade_level;
+      } else {
+        const m = String(gradeRows[0].display_name || '').match(/(\d+)/);
+        if (m) {
+          const num = parseInt(m[1], 10);
+          if (num >= 1 && num <= 12) gradeLevel = num;
+        }
+      }
+    }
+    const chartBench = gradeLevel ? getLexileChartBenchmarkForGrade(gradeLevel) : null;
+
+    let schoolFilterSql = '';
+    let schoolFilterParams = [];
+    if (selectedSchools.length === 1) {
+      schoolFilterSql = 'AND (u.school_id = ? OR u.school_id IS NULL)';
+      schoolFilterParams = [selectedSchools[0]];
+    } else if (selectedSchools.length > 1) {
+      const placeholders = selectedSchools.map(() => '?').join(',');
+      schoolFilterSql = `AND u.school_id IN (${placeholders})`;
+      schoolFilterParams = [...selectedSchools];
+    }
+
+    const rows = await executeQuery(
+      `
+        SELECT
+          a.student_id,
+          u.school_id,
+          a.estimated_lexile AS lexile,
+          a.date_taken,
+          COALESCE(a.year, YEAR(a.date_taken)) AS year,
+          COALESCE(a.assessment_period, '') AS assessment_period
+        FROM assessments a
+        JOIN users u ON a.student_id = u.id
+        WHERE a.subject_id = ?
+          AND a.estimated_lexile IS NOT NULL
+          AND a.rit_score IS NOT NULL
+          ${schoolFilterSql}
+          AND (u.grade_id = ? OR u.grade_id IS NULL)
+        ORDER BY year ASC, a.date_taken ASC, a.id ASC
+      `,
+      [englishSubjectId, ...schoolFilterParams, gradeId]
+    );
+
+    // Helper: normalize period if missing.
+    function normalizePeriod(p, dateTaken) {
+      const up = String(p || '').toUpperCase().trim();
+      if (up === 'BOY' || up === 'MOY' || up === 'EOY') return up;
+      const d = dateTaken ? new Date(dateTaken) : null;
+      const m = d ? (d.getMonth() + 1) : null;
+      if (m == null) return 'EOY';
+      if (m <= 4) return 'BOY';
+      if (m <= 8) return 'MOY';
+      return 'EOY';
+    }
+    const periodOrder = { BOY: 1, MOY: 2, EOY: 3 };
+    function periodLabel(period, y) {
+      const yy = String(y ?? '').slice(-2);
+      return `${period} ${yy}`;
+    }
+
+    // Group assessments by (year, period). For each group, take the latest per student to avoid duplicates.
+    const groups = new Map(); // key -> Map(studentId -> { lexile, school_id, date_taken })
+    for (const r of rows) {
+      const y = Number(r.year);
+      const p = normalizePeriod(r.assessment_period, r.date_taken);
+      const key = `${y}\t${p}`;
+      if (!groups.has(key)) groups.set(key, new Map());
+      const m = groups.get(key);
+      const sid = r.student_id;
+      const prev = m.get(sid);
+      if (!prev || new Date(r.date_taken).getTime() >= new Date(prev.date_taken).getTime()) {
+        m.set(sid, { lexile: Number(r.lexile), school_id: r.school_id, date_taken: r.date_taken });
+      }
+    }
+
+    const schoolIdsInUse = selectedSchools.length ? selectedSchools : [...new Set(rows.map(r => r.school_id).filter(Boolean))];
+    let schoolNameMap = {};
+    if (schoolIdsInUse.length > 0) {
+      const schoolRows = await executeQuery(
+        'SELECT id, name FROM schools WHERE id IN (' + schoolIdsInUse.map(() => '?').join(',') + ')',
+        schoolIdsInUse
+      );
+      schoolNameMap = Object.fromEntries(schoolRows.map(r => [r.id, r.name || `School ${r.id}`]));
+    }
+
+    const periods = [...groups.entries()]
+      .map(([key, studentMap]) => {
+        const [yStr, p] = key.split('\t');
+        const y = Number(yStr);
+        const entries = [...studentMap.values()].filter(v => !isNaN(v.lexile));
+        const lexiles = entries.map(e => e.lexile);
+        const sorted = lexiles.length ? [...lexiles].sort((a, b) => a - b) : [];
+        const districtMedian = sorted.length ? percentile(sorted, 0.5) : null;
+
+        const bySchool = [];
+        if (schoolIdsInUse.length) {
+          for (const sid of schoolIdsInUse) {
+            const arr = entries.filter(e => e.school_id === sid).map(e => e.lexile).filter(l => !isNaN(l));
+            const sSorted = arr.length ? [...arr].sort((a, b) => a - b) : [];
+            const med = sSorted.length ? percentile(sSorted, 0.5) : null;
+            bySchool.push({
+              schoolId: sid,
+              schoolName: schoolNameMap[sid] || `School ${sid}`,
+              n: arr.length,
+              median: med != null ? Math.round(med) : null
+            });
+          }
+          bySchool.sort((a, b) => (a.schoolName || '').localeCompare(b.schoolName || ''));
+        }
+        return {
+          year: y,
+          assessmentPeriod: p,
+          label: periodLabel(p, y),
+          district: { n: lexiles.length, median: districtMedian != null ? Math.round(districtMedian) : null },
+          bySchool: bySchool.length ? bySchool : undefined
+        };
+      })
+      .sort((a, b) => (a.year - b.year) || ((periodOrder[a.assessmentPeriod] || 99) - (periodOrder[b.assessmentPeriod] || 99)));
+
+    res.set({
+      'Cache-Control': 'no-cache, no-store, must-revalidate',
+      'Pragma': 'no-cache',
+      'Expires': '0'
+    });
+    res.json({
+      gradeLevel,
+      benchmarkFloor: chartBench?.floor ?? null,
+      benchmarkTarget: chartBench?.target ?? null,
+      periods
+    });
+  } catch (error) {
+    console.error('Error in getLexileGrowthOverTimeReport:', error);
+    res.status(500).json({ error: 'Failed to fetch Lexile growth over time' });
   }
 };
 

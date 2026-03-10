@@ -469,11 +469,65 @@ export const adminAPI = {
     const response = await api.get<{
       lexile: { n: number; median: number | null; p25: number | null; p75: number | null; atBenchmarkPct: number | null; benchmarkMin?: number; benchmarkMax?: number; gradeLevel?: number } | null;
       lexileBySchool?: Array<{ schoolId: number; schoolName: string; n: number; median: number | null; p25: number | null; p75: number | null; atBenchmarkPct: number | null }>;
+      lexileBandDistribution?: Array<{ band: string; bandOrder?: number; district: number; [schoolName: string]: string | number | undefined }>;
       gradeLevel?: number | null;
       benchmarkMin?: number | null;
       benchmarkMax?: number | null;
       message?: string;
     }>(`/admin/analytics/lexile-distribution?${params}`, {
+      headers: { 'Cache-Control': 'no-cache, no-store, must-revalidate', Pragma: 'no-cache', Expires: '0' }
+    });
+    return response.data;
+  },
+
+  /** Lexile aggregate by grade and school (no grade filter). For "Median vs Benchmark Floor" and "Benchmark Gap" when no grade selected. */
+  getLexileAggregate: async (filters?: { schoolId?: number; schoolIds?: number[]; subjectId?: number }) => {
+    const params = new URLSearchParams();
+    if (filters?.schoolId) params.append('schoolId', filters.schoolId.toString());
+    if (filters?.schoolIds?.length) filters.schoolIds.forEach(id => params.append('schoolIds', id.toString()));
+    if (filters?.subjectId) params.append('subjectId', filters.subjectId.toString());
+    params.append('_t', Date.now().toString());
+    const response = await api.get<{
+      grades: Array<{
+        gradeId: number | null;
+        gradeLevel: number;
+        displayName: string;
+        benchmarkMin: number;
+        benchmarkMax: number;
+        benchmarkFloor: number;
+        benchmarkTarget: number;
+        district: { n: number; median: number | null; atBenchmarkPct: number | null };
+        bySchool: Array<{ schoolId: number; schoolName: string; n: number; median: number | null; atBenchmarkPct: number }>;
+      }>;
+      totalStudentsEla: number;
+      message?: string;
+    }>(`/admin/analytics/lexile-aggregate?${params}`, {
+      headers: { 'Cache-Control': 'no-cache, no-store, must-revalidate', Pragma: 'no-cache', Expires: '0' }
+    });
+    return response.data;
+  },
+
+  /** Lexile growth over time (median by assessment period) for a single grade. */
+  getLexileGrowthOverTime: async (filters?: { schoolId?: number; schoolIds?: number[]; gradeId?: number; subjectId?: number }) => {
+    const params = new URLSearchParams();
+    if (filters?.schoolId) params.append('schoolId', filters.schoolId.toString());
+    if (filters?.schoolIds?.length) filters.schoolIds.forEach(id => params.append('schoolIds', id.toString()));
+    if (filters?.gradeId) params.append('gradeId', filters.gradeId.toString());
+    if (filters?.subjectId) params.append('subjectId', filters.subjectId.toString());
+    params.append('_t', Date.now().toString());
+    const response = await api.get<{
+      gradeLevel: number | null;
+      benchmarkFloor: number | null;
+      benchmarkTarget: number | null;
+      periods: Array<{
+        year: number;
+        assessmentPeriod: string;
+        label: string;
+        district: { n: number; median: number | null };
+        bySchool?: Array<{ schoolId: number; schoolName: string; n: number; median: number | null }>;
+      }>;
+      message?: string;
+    }>(`/admin/analytics/lexile-growth-over-time?${params}`, {
       headers: { 'Cache-Control': 'no-cache, no-store, must-revalidate', Pragma: 'no-cache', Expires: '0' }
     });
     return response.data;

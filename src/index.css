@@ -44,3 +44,92 @@
     animation: spin-slow 20s linear infinite;
   }
 }
+
+/* Admin Reports (ar-*) — light theme to match rest of app */
+.ar-card {
+  @apply flex-1 min-w-[120px] rounded-lg px-4 py-3.5;
+  background: #fff;
+  border: 1px solid #e5e7eb;
+  color: #111827;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+}
+.ar-card .ar-card-value {
+  font-family: ui-monospace, monospace;
+  font-size: 1.25rem;
+  font-weight: 700;
+  line-height: 1.3;
+  color: inherit;
+}
+.ar-card .ar-card-label {
+  font-size: 0.6875rem;
+  color: #6b7280;
+  margin-top: 2px;
+}
+.ar-card-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #111827;
+}
+.ar-table {
+  @apply w-full text-sm border-collapse;
+}
+.ar-table th {
+  @apply text-left py-2 px-3 font-semibold text-gray-600 border-b border-gray-200 bg-gray-50/80;
+}
+.ar-table td {
+  @apply py-2 px-3 border-b border-gray-100 text-gray-900;
+}
+.ar-table tbody tr:hover {
+  @apply bg-gray-50/50;
+}
+.ar-kpi-row {
+  @apply flex flex-wrap gap-3 mb-4;
+}
+.ar-takeaway {
+  @apply rounded-lg py-3 px-4 mb-4 text-[13px] leading-relaxed;
+  background: #ecfdf5;
+  border: 1px solid rgba(16, 185, 129, 0.3);
+  color: #1f2937;
+}
+.ar-title {
+  font-size: 1.375rem;
+  font-weight: 700;
+  color: #111827;
+  margin-bottom: 4px;
+}
+.ar-subtitle {
+  font-size: 0.875rem;
+  color: #6b7280;
+}
+.ar-filters {
+  @apply flex flex-wrap gap-6 mb-4;
+}
+.ar-pill {
+  @apply px-3 py-1.5 rounded-full text-sm font-medium transition-colors;
+}
+.ar-pill--active {
+  background: #0284c7;
+  color: #fff;
+}
+.ar-pill--inactive {
+  background: #f3f4f6;
+  color: #4b5563;
+}
+.ar-pill--inactive:hover {
+  background: #e5e7eb;
+}
+.ar-lexile-chart-card {
+  @apply rounded-lg p-4 border border-gray-200 shadow-sm;
+  background: #fff;
+}
+.ar-lexile-chart-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #111827;
+  margin-bottom: 4px;
+}
+.ar-lexile-chart-subtitle {
+  font-size: 11px;
+  color: #6b7280;
+  margin-bottom: 12px;
+}

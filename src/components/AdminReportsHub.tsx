@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useLayoutEffect } from 'react';
 import {
   Building,
   GraduationCap,
@@ -10,20 +10,151 @@ import {
   Target,
   Layers,
   BookMarked,
+  TrendingUp,
+  Activity,
   ChevronDown,
   ChevronRight,
+  User,
 } from 'lucide-react';
 import { adminAPI, subjectsAPI, studentsAPI, competenciesAPI } from '../services/api';
 import { School, Grade, Subject } from '../types';
 import GrowthOverTimeChart from './GrowthOverTimeChart';
 import MultiSelectDropdown from './MultiSelectDropdown';
 import { GrowthOverTimeData } from '../types';
-import { PieChart, Pie, Cell, ResponsiveContainer, RadarChart, Radar, PolarGrid, PolarAngleAxis, PolarRadiusAxis, Legend, Tooltip, BarChart, Bar, XAxis, YAxis, CartesianGrid } from 'recharts';
+import { PieChart, Pie, Cell, ResponsiveContainer, RadarChart, Radar, PolarGrid, PolarAngleAxis, PolarRadiusAxis, Legend, Tooltip, BarChart, Bar, XAxis, YAxis, CartesianGrid, ReferenceArea, ReferenceLine, LineChart, Line, ScatterChart, Scatter, ZAxis } from 'recharts';
 
 // Stable config for DOK charts (avoids re-renders from new object refs → label flicker)
 const DOK_CHART_MARGIN = { top: 12, right: 12, left: 0, bottom: 28 };
+/** Stable empty object for GrowthOverTimeChart filters (avoids label flicker from new ref every render) */
+const EMPTY_FILTERS: Record<string, never> = {};
 const DOK_TICK_STYLE = { fontSize: 11 };
 const formatPct = (v: number) => `${v}%`;
+
+/** Lexile report: distinct colors per school (blue, rose, green) */
+const LEXILE_SCHOOL_COLORS = ['#4fc3f7', '#f06292', '#10b981'];
+
+// Stable config for Lexile aggregate LineChart to prevent X-axis grade label flicker (same refs every render)
+const LEXILE_CHART_MARGIN = { top: 8, right: 16, left: 8, bottom: 24 };
+const LEXILE_X_TICK = { fontSize: 10, fill: '#374151' };
+const LEXILE_Y_TICK = { fontSize: 11, fill: '#6b7280' };
+const LEXILE_AXIS_LINE = { stroke: '#e5e7eb' };
+const LEXILE_TOOLTIP_STYLE = { backgroundColor: 'white', border: '1px solid #e5e7eb', borderRadius: 8 };
+const formatLexileTick = (v: number) => `${v}L`;
+const formatLexileTooltip = (v: number) => (v != null ? `${v}L` : '—');
+const formatLexileTooltipLabel = (l: unknown) => String(l);
+const LEXILE_DOT_SMALL = { r: 2 };
+const LEXILE_DOT_MED = { r: 3 };
+const LEXILE_GAP_CHART_MARGIN = { top: 8, right: 16, left: 8, bottom: 32 };
+const LEXILE_GAP_X_TICK = { fontSize: 11, fill: '#374151' };
+const LEXILE_GAP_Y_TICK = { fontSize: 11, fill: '#6b7280' };
+const formatGapTick = (v: number) => (v >= 0 ? `+${v}` : `${v}`);
+const formatGapTooltip = (v: number) => (v >= 0 ? `+${v}L` : `${v}L`);
+
+// Stable config for Lexile distribution + Lexile growth mini chart (avoid flicker)
+const LEXILE_DIST_MARGIN = { top: 16, right: 12, left: 12, bottom: 56 };
+const LEXILE_DIST_X_TICK = { fontSize: 10 };
+const LEXILE_DIST_Y_TICK = { fontSize: 11 };
+const LEXILE_DIST_TOOLTIP_STYLE = { fontSize: 12 };
+const LEXILE_GROWTH_MARGIN = { top: 8, right: 8, left: 8, bottom: 24 };
+const LEXILE_GROWTH_X_TICK = { fontSize: 10 };
+const LEXILE_GROWTH_Y_TICK = { fontSize: 10 };
+const LEXILE_GROWTH_TOOLTIP_STYLE = { backgroundColor: 'white', border: '1px solid #e5e7eb', borderRadius: 8 };
+
+function parseLexileBandRangeLabel(label: string): [number, number] {
+  const m = label.match(/^<(\d+)L$/);
+  if (m) return [0, parseInt(m[1], 10)];
+  const m2 = label.match(/^>(\d+)L$/);
+  if (m2) return [parseInt(m2[1], 10), 10000];
+  const m3 = label.match(/^(\d+)-(\d+)L$/);
+  if (m3) return [parseInt(m3[1], 10), parseInt(m3[2], 10)];
+  const m4 = label.match(/^(\d+)-(\d+)L?$/);
+  if (m4) return [parseInt(m4[1], 10), parseInt(m4[2], 10)];
+  return [0, 0];
+}
+
+/** Profile display bands (grade-adaptive from benchmark) */
+const LEXILE_PROFILE_BAND_COLORS = ['#f06292', '#ffb74d', '#4fc3f7', '#81c784', '#ab47bc'] as const;
+
+function buildLexileProfileBands(
+  bandRows: Array<{ band: string; district: number; [k: string]: string | number | undefined }>,
+  dataKey: string,
+  bMin: number,
+  bMax: number
+): { label: string; pct: number; color: string; urgent?: boolean }[] {
+  const range = bMax - bMin;
+  const buckets = [
+    { label: `Below ${bMin}L`, max: bMin, color: LEXILE_PROFILE_BAND_COLORS[0], urgent: true },
+    { label: `${bMin}-${Math.round(bMin + range * 0.2)}L`, max: bMin + range * 0.2, color: LEXILE_PROFILE_BAND_COLORS[1] },
+    { label: `${Math.round(bMin + range * 0.2)}-${bMax}L ✓ Benchmark`, max: bMax, color: LEXILE_PROFILE_BAND_COLORS[2] },
+    { label: `${bMax}-${bMax + 100}L`, max: bMax + 100, color: LEXILE_PROFILE_BAND_COLORS[3] },
+    { label: `>${bMax + 100}L`, max: 10000, color: LEXILE_PROFILE_BAND_COLORS[4] },
+  ];
+  const sums = [0, 0, 0, 0, 0];
+  for (const row of bandRows) {
+    const pct = Number(row[dataKey] ?? row.district ?? 0);
+    const [lo, hi] = parseLexileBandRangeLabel(row.band);
+    const mid = (lo + hi) / 2;
+    for (let i = 0; i < buckets.length; i++) {
+      if (mid < buckets[i].max) {
+        sums[i] += pct;
+        break;
+      }
+    }
+  }
+  return buckets.map((b, i) => ({
+    label: b.label,
+    pct: Math.round(sums[i]),
+    color: b.color,
+    urgent: i === 0 && sums[i] > 0,
+  }));
+}
+
+// Memoized Lexile charts so parent re-renders don't cause chart redraws (stops flicker)
+const LexileMedianChart = React.memo(function LexileMedianChart_(props: {
+  width: number;
+  height: number;
+  chartData: Record<string, string | number | null>[];
+  schoolList: { schoolId: number; schoolName: string; colorIndex: number }[];
+}) {
+  const { width, height, chartData, schoolList } = props;
+  if (width <= 0) return null;
+  return (
+    <LineChart width={width} height={height} data={chartData} margin={LEXILE_CHART_MARGIN}>
+      <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
+      <XAxis dataKey="name" ticks={chartData.map((d) => String(d.name ?? ''))} tick={LEXILE_X_TICK} interval={0} axisLine={LEXILE_AXIS_LINE} tickLine={LEXILE_AXIS_LINE} />
+      <YAxis domain={['auto', 'auto']} tick={LEXILE_Y_TICK} width={36} tickFormatter={formatLexileTick} axisLine={LEXILE_AXIS_LINE} tickLine={LEXILE_AXIS_LINE} />
+      <Tooltip formatter={formatLexileTooltip} labelFormatter={formatLexileTooltipLabel} contentStyle={LEXILE_TOOLTIP_STYLE} />
+      <Line type="monotone" dataKey="benchmarkFloor" stroke="#f59e0b" strokeDasharray="5 5" name="Benchmark floor" dot={LEXILE_DOT_SMALL} connectNulls isAnimationActive={false} />
+      <Line type="monotone" dataKey="benchmarkTarget" stroke="#22c55e" strokeDasharray="4 4" name="Target" dot={LEXILE_DOT_SMALL} connectNulls isAnimationActive={false} />
+      <Line type="monotone" dataKey="districtMean" stroke="#6366f1" strokeWidth={2} name="District Mean" dot={LEXILE_DOT_MED} connectNulls isAnimationActive={false} />
+      {schoolList.map(({ schoolId, schoolName, colorIndex }) => (
+        <Line key={schoolId} type="monotone" dataKey={`school_${schoolId}`} name={schoolName} stroke={LEXILE_SCHOOL_COLORS[colorIndex % LEXILE_SCHOOL_COLORS.length]} dot={LEXILE_DOT_MED} connectNulls isAnimationActive={false} />
+      ))}
+    </LineChart>
+  );
+});
+
+const LexileGapChart = React.memo(function LexileGapChart_(props: {
+  width: number;
+  height: number;
+  gapChartData: Record<string, string | number | null>[];
+  schoolList: { schoolId: number; schoolName: string; colorIndex: number }[];
+}) {
+  const { width, height, gapChartData, schoolList } = props;
+  if (width <= 0) return null;
+  return (
+    <BarChart width={width} height={height} data={gapChartData} margin={LEXILE_GAP_CHART_MARGIN}>
+      <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" vertical={false} />
+      <XAxis dataKey="name" ticks={gapChartData.map((d) => String(d.name ?? ''))} tick={LEXILE_GAP_X_TICK} interval={0} axisLine={LEXILE_AXIS_LINE} tickLine={LEXILE_AXIS_LINE} />
+      <YAxis type="number" tick={LEXILE_GAP_Y_TICK} width={40} tickFormatter={formatGapTick} domain={['auto', 'auto']} axisLine={LEXILE_AXIS_LINE} tickLine={LEXILE_AXIS_LINE} />
+      <Tooltip formatter={formatGapTooltip} contentStyle={LEXILE_TOOLTIP_STYLE} />
+      <ReferenceLine y={0} stroke="#94a3b8" strokeWidth={1} />
+      {schoolList.map(({ schoolId, schoolName, colorIndex }) => (
+        <Bar key={schoolId} dataKey={schoolName} fill={LEXILE_SCHOOL_COLORS[colorIndex % LEXILE_SCHOOL_COLORS.length]} radius={[4, 4, 0, 0]} isAnimationActive={false} />
+      ))}
+    </BarChart>
+  );
+});
 
 /** Memoized DOK bar chart — only re-renders when data/keys/colors change to prevent label flicker. Uses fixed width from container to avoid ResponsiveContainer resize thrashing. */
 const DOKBarChartView = React.memo(function DOKBarChartView(props: {
@@ -124,15 +255,21 @@ type ReportSection =
 /** Report sub-views from the admin Reports sidebar (HTML design): Overview, Competencies, DOK, Lexile, Growth, Student Analysis */
 type ReportSubSection = 'overview' | 'competencies' | 'dok' | 'lexile' | 'growth' | 'student-analysis';
 
-// Growth Metric and Student Analysis hidden from sidebar for now
 const REPORT_NAV_SECTIONS: { label: string; items: { id: ReportSubSection; icon: React.ReactNode; label: string }[] }[] = [
   {
-    label: 'Reports',
+    label: 'REPORTS',
     items: [
       { id: 'overview', icon: <BarChart2 className="h-4 w-4" />, label: 'Overview' },
       { id: 'competencies', icon: <Target className="h-4 w-4" />, label: 'Competencies' },
       { id: 'dok', icon: <Layers className="h-4 w-4" />, label: 'DOK Levels' },
       { id: 'lexile', icon: <BookMarked className="h-4 w-4" />, label: 'Lexile Level' },
+      { id: 'growth', icon: <TrendingUp className="h-4 w-4" />, label: 'Growth Metric' },
+    ],
+  },
+  {
+    label: 'STUDENTS',
+    items: [
+      { id: 'student-analysis', icon: <Activity className="h-4 w-4" />, label: 'Student Analysis' },
     ],
   },
 ];
@@ -176,6 +313,13 @@ const AdminReportsHub: React.FC<AdminReportsHubProps> = ({ schools, grades }) =>
     competencyMasteryBySchool?: Array<{ schoolId: number; schoolName: string; competencyMastery: any[] }>;
   } | null>(null);
   const [growthData, setGrowthData] = useState<GrowthOverTimeData | null>(null);
+  /** When on Student Analysis: growth data for all filtered students (roster scatter/table) */
+  const [studentRosterGrowthData, setStudentRosterGrowthData] = useState<GrowthOverTimeData | null>(null);
+  const [completionByGrade, setCompletionByGrade] = useState<{
+    grades: Array<{ grade: number; gradeName: string; completionRate: number; totalAssigned: number; totalCompleted: number }>;
+    summary?: { overallCompletionRate: number };
+  } | null>(null);
+  const [completionByGradeLoading, setCompletionByGradeLoading] = useState(false);
   const [competencyLoading, setCompetencyLoading] = useState(false);
   const [allCompetencies, setAllCompetencies] = useState<Array<{ id: number; parent_id?: number | null; code: string; name: string }>>([]);
   const [selectedFrameworkId, setSelectedFrameworkId] = useState<number | null>(null);
@@ -191,8 +335,9 @@ const AdminReportsHub: React.FC<AdminReportsHubProps> = ({ schools, grades }) =>
   const [dokBySubjectData, setDokBySubjectData] = useState<Array<{ subjectId: number; subjectName: string; dokLevels: Array<{ dokLevel: number; pct: number }> }>>([]);
   const [dokBySubjectLoading, setDokBySubjectLoading] = useState(false);
   const [lexileData, setLexileData] = useState<{
-    lexile: { n: number; median: number | null; p25: number | null; p75: number | null; atBenchmarkPct: number | null; benchmarkMin?: number; benchmarkMax?: number; gradeLevel?: number } | null;
-    lexileBySchool?: Array<{ schoolId: number; schoolName: string; n: number; median: number | null; p25: number | null; p75: number | null; atBenchmarkPct: number | null }>;
+    lexile: { n: number; median: number | null; p25: number | null; p75: number | null; min?: number | null; max?: number | null; atBenchmarkPct: number | null; benchmarkMin?: number; benchmarkMax?: number; gradeLevel?: number } | null;
+    lexileBySchool?: Array<{ schoolId: number; schoolName: string; n: number; median: number | null; p25: number | null; p75: number | null; min?: number | null; max?: number | null; atBenchmarkPct: number | null }>;
+    lexileBandDistribution?: Array<{ band: string; bandOrder?: number; district: number; [schoolName: string]: string | number | undefined }>;
     gradeLevel?: number | null;
     benchmarkMin?: number | null;
     benchmarkMax?: number | null;
@@ -201,6 +346,36 @@ const AdminReportsHub: React.FC<AdminReportsHubProps> = ({ schools, grades }) =>
   const [lexileLoading, setLexileLoading] = useState(false);
   const [lexileSummaryText, setLexileSummaryText] = useState<string>('');
   const [lexileSummaryLoading, setLexileSummaryLoading] = useState(false);
+  const [lexileAggregateData, setLexileAggregateData] = useState<{
+    grades: Array<{
+      gradeId: number | null;
+      gradeLevel: number;
+      displayName: string;
+      benchmarkMin: number;
+      benchmarkMax: number;
+      benchmarkFloor: number;
+      benchmarkTarget: number;
+      district: { n: number; median: number | null; atBenchmarkPct: number | null };
+      bySchool: Array<{ schoolId: number; schoolName: string; n: number; median: number | null; atBenchmarkPct: number }>;
+    }>;
+    totalStudentsEla: number;
+    message?: string;
+  } | null>(null);
+  const [lexileAggregateLoading, setLexileAggregateLoading] = useState(false);
+  const [lexileGrowthOverTimeData, setLexileGrowthOverTimeData] = useState<{
+    gradeLevel: number | null;
+    benchmarkFloor: number | null;
+    benchmarkTarget: number | null;
+    periods: Array<{
+      year: number;
+      assessmentPeriod: string;
+      label: string;
+      district: { n: number; median: number | null };
+      bySchool?: Array<{ schoolId: number; schoolName: string; n: number; median: number | null }>;
+    }>;
+    message?: string;
+  } | null>(null);
+  const [lexileGrowthOverTimeLoading, setLexileGrowthOverTimeLoading] = useState(false);
   const [bandCorrectnessData, setBandCorrectnessData] = useState<{
     bands: Array<{ band: string; total: number; correct: number; pct: number }>;
     bandsBySchool?: Array<{ schoolId: number; schoolName: string; bands: Array<{ band: string; total: number; correct: number; pct: number }> }>;
@@ -216,6 +391,380 @@ const AdminReportsHub: React.FC<AdminReportsHubProps> = ({ schools, grades }) =>
   const [competencyActionablesLoading, setCompetencyActionablesLoading] = useState(false);
   const competencyActionablesRequestKeyRef = React.useRef<string | null>(null);
   const dokBySubjectRequestKeyRef = React.useRef<string | null>(null);
+
+  // Stable refs for GrowthOverTimeChart to prevent label flicker (Reports tab re-renders often)
+  const schoolsKey = useMemo(() => schools.map((s) => `${s.id}\t${s.name ?? ''}`).join('\n'), [schools]);
+  const schoolNamesMapStable = useMemo(
+    () => Object.fromEntries(schools.map((s) => [s.id, s.name ?? ''] as [number, string])),
+    [schoolsKey]
+  );
+  const studentsKey = useMemo(
+    () =>
+      filteredStudents.map((s) => `${s.id}\t${[s.firstName, s.lastName].filter(Boolean).join(' ') || s.username}`).join('\n'),
+    [filteredStudents]
+  );
+  const studentNamesMapStable = useMemo(
+    () =>
+      Object.fromEntries(
+        filteredStudents.map((s) => [s.id, [s.firstName, s.lastName].filter(Boolean).join(' ') || s.username] as [number, string])
+      ),
+    [studentsKey]
+  );
+
+  // Lexile aggregate charts: fixed width + ResizeObserver (debounce/tolerance/throttle) to prevent flicker like GrowthOverTimeChart
+  const lexileLineChartContainerRef = useRef<HTMLDivElement>(null);
+  const lexileGapChartContainerRef = useRef<HTMLDivElement>(null);
+  const [lexileLineChartWidth, setLexileLineChartWidth] = useState(0);
+  const [lexileGapChartWidth, setLexileGapChartWidth] = useState(0);
+  const lexileLineChartLastWidthRef = useRef(0);
+  const lexileGapChartLastWidthRef = useRef(0);
+  const lexileDistChartContainerRef = useRef<HTMLDivElement>(null);
+  const lexileGrowthChartContainerRef = useRef<HTMLDivElement>(null);
+  const [lexileDistChartWidth, setLexileDistChartWidth] = useState(0);
+  const [lexileGrowthChartWidth, setLexileGrowthChartWidth] = useState(0);
+  const lexileDistChartLastWidthRef = useRef(0);
+  const lexileGrowthChartLastWidthRef = useRef(0);
+  const LEXILE_CHART_DEBOUNCE_MS = 500;
+  const LEXILE_CHART_TOLERANCE_PX = 25;
+  const LEXILE_CHART_THROTTLE_MS = 800;
+  /** Delay first chart measurement so layout can settle after reload (stops first-few-seconds flicker) */
+  const LEXILE_CHART_INITIAL_DELAY_MS = 280;
+
+  useLayoutEffect(() => {
+    const showingLexileAggregate = reportSubSection === 'lexile' && selectedGrades.length !== 1 && (lexileAggregateData?.grades?.length ?? 0) > 0;
+    if (!showingLexileAggregate) return;
+    const lineEl = lexileLineChartContainerRef.current;
+    const gapEl = lexileGapChartContainerRef.current;
+    if (!lineEl && !gapEl) return;
+    let timeoutId = 0;
+    const now = () => Date.now();
+    const updateLine = () => {
+      if (!lineEl) return;
+      const rect = lineEl.getBoundingClientRect();
+      const w = Math.floor(rect.width);
+      if (w <= 0) return;
+      setLexileLineChartWidth((prev) => {
+        if (prev === w) return prev;
+        if (prev === 0) {
+          lexileLineChartLastWidthRef.current = now();
+          return w;
+        }
+        if (Math.abs(prev - w) < LEXILE_CHART_TOLERANCE_PX) return prev;
+        if (now() - lexileLineChartLastWidthRef.current < LEXILE_CHART_THROTTLE_MS) return prev;
+        lexileLineChartLastWidthRef.current = now();
+        return w;
+      });
+    };
+    const updateGap = () => {
+      if (!gapEl) return;
+      const rect = gapEl.getBoundingClientRect();
+      const w = Math.floor(rect.width);
+      if (w <= 0) return;
+      setLexileGapChartWidth((prev) => {
+        if (prev === w) return prev;
+        if (prev === 0) {
+          lexileGapChartLastWidthRef.current = now();
+          return w;
+        }
+        if (Math.abs(prev - w) < LEXILE_CHART_TOLERANCE_PX) return prev;
+        if (now() - lexileGapChartLastWidthRef.current < LEXILE_CHART_THROTTLE_MS) return prev;
+        lexileGapChartLastWidthRef.current = now();
+        return w;
+      });
+    };
+    const update = () => {
+      updateLine();
+      updateGap();
+    };
+    const scheduleUpdate = (delay = LEXILE_CHART_DEBOUNCE_MS) => {
+      if (timeoutId) clearTimeout(timeoutId);
+      timeoutId = window.setTimeout(update, delay);
+    };
+    scheduleUpdate(LEXILE_CHART_INITIAL_DELAY_MS);
+    const ro = new ResizeObserver(() => scheduleUpdate());
+    if (lineEl) ro.observe(lineEl);
+    if (gapEl) ro.observe(gapEl);
+    return () => {
+      ro.disconnect();
+      if (timeoutId) clearTimeout(timeoutId);
+    };
+  }, [reportSubSection, selectedGrades, lexileAggregateData?.grades?.length]);
+
+  useLayoutEffect(() => {
+    const showingLexileSingleGrade = reportSubSection === 'lexile' && selectedGrades.length === 1;
+    if (!showingLexileSingleGrade) return;
+    const distEl = lexileDistChartContainerRef.current;
+    const growthEl = lexileGrowthChartContainerRef.current;
+    if (!distEl && !growthEl) return;
+    let timeoutId = 0;
+    let rafId = 0;
+    let attempts = 0;
+    const MAX_ATTEMPTS = 10;
+    const now = () => Date.now();
+    const updateDist = () => {
+      if (!distEl) return;
+      const rectW = Math.floor(distEl.getBoundingClientRect().width);
+      const w = rectW > 0 ? rectW : Math.floor(distEl.parentElement?.getBoundingClientRect().width ?? 0);
+      if (w <= 0) return;
+      setLexileDistChartWidth((prev) => {
+        if (prev === w) return prev;
+        if (prev === 0) {
+          lexileDistChartLastWidthRef.current = now();
+          return w;
+        }
+        if (Math.abs(prev - w) < LEXILE_CHART_TOLERANCE_PX) return prev;
+        if (now() - lexileDistChartLastWidthRef.current < LEXILE_CHART_THROTTLE_MS) return prev;
+        lexileDistChartLastWidthRef.current = now();
+        return w;
+      });
+    };
+    const updateGrowth = () => {
+      if (!growthEl) return;
+      const rectW = Math.floor(growthEl.getBoundingClientRect().width);
+      const w = rectW > 0 ? rectW : Math.floor(growthEl.parentElement?.getBoundingClientRect().width ?? 0);
+      if (w <= 0) return;
+      setLexileGrowthChartWidth((prev) => {
+        if (prev === w) return prev;
+        if (prev === 0) {
+          lexileGrowthChartLastWidthRef.current = now();
+          return w;
+        }
+        if (Math.abs(prev - w) < LEXILE_CHART_TOLERANCE_PX) return prev;
+        if (now() - lexileGrowthChartLastWidthRef.current < LEXILE_CHART_THROTTLE_MS) return prev;
+        lexileGrowthChartLastWidthRef.current = now();
+        return w;
+      });
+    };
+    const update = () => {
+      updateDist();
+      updateGrowth();
+    };
+    const scheduleUpdate = (delay = LEXILE_CHART_DEBOUNCE_MS) => {
+      if (timeoutId) clearTimeout(timeoutId);
+      timeoutId = window.setTimeout(update, delay);
+    };
+    const measureWidth = (el: HTMLElement | null) => {
+      if (!el) return 0;
+      const rectW = Math.floor(el.getBoundingClientRect().width);
+      if (rectW > 0) return rectW;
+      return Math.floor(el.parentElement?.getBoundingClientRect().width ?? 0);
+    };
+    const ensureNonZero = () => {
+      attempts += 1;
+      update();
+      if (attempts >= MAX_ATTEMPTS) return;
+      const needDist = !!distEl && measureWidth(distEl) === 0;
+      const needGrowth = !!growthEl && measureWidth(growthEl) === 0;
+      if (needDist || needGrowth) {
+        rafId = window.requestAnimationFrame(() => {
+          scheduleUpdate(120);
+          ensureNonZero();
+        });
+      }
+    };
+    scheduleUpdate(LEXILE_CHART_INITIAL_DELAY_MS);
+    ensureNonZero();
+    const ro = new ResizeObserver(() => scheduleUpdate());
+    if (distEl) ro.observe(distEl);
+    if (growthEl) ro.observe(growthEl);
+    return () => {
+      ro.disconnect();
+      if (timeoutId) clearTimeout(timeoutId);
+      if (rafId) cancelAnimationFrame(rafId);
+    };
+  }, [reportSubSection, selectedGrades, lexileData?.lexileBandDistribution?.length]);
+
+  // Memoized Lexile aggregate chart data. When no school selected: district-only (no school names/lines). When school(s) selected: include those schools.
+  const lexileAggregateChartStable = useMemo(() => {
+    const grades = lexileAggregateData?.grades;
+    if (!grades?.length) {
+      return {
+        chartData: [] as Record<string, string | number | null>[],
+        schoolList: [] as { schoolId: number; schoolName: string; colorIndex: number }[],
+        gapChartData: [] as Record<string, string | number>[],
+        gapSchoolList: [] as { schoolId: number; schoolName: string; colorIndex: number }[],
+      };
+    }
+    const districtOnly = selectedSchools.length === 0;
+    const allSchoolIds = districtOnly
+      ? []
+      : [...new Set(grades.flatMap((g) => g.bySchool.map((s) => s.schoolId)))].filter((sid) => selectedSchools.includes(sid));
+    const byId = new Map(grades.flatMap((g) => g.bySchool.map((s) => [s.schoolId, s] as const)));
+    const schoolListStable = districtOnly
+      ? []
+      : allSchoolIds.map((sid, idx) => ({ schoolId: sid, schoolName: byId.get(sid)?.schoolName ?? `School ${sid}`, colorIndex: idx }));
+    const chartData = grades.map((gr) => {
+      const out: Record<string, string | number | null> = {
+        name: gr.displayName,
+        benchmarkFloor: gr.benchmarkFloor,
+        benchmarkTarget: gr.benchmarkTarget,
+        districtMean: gr.district.median,
+      };
+      allSchoolIds.forEach((sid) => {
+        const s = gr.bySchool.find((x) => x.schoolId === sid);
+        out[`school_${sid}`] = s?.median ?? null;
+      });
+      return out;
+    });
+    const gapChartData = grades.map((gr) => {
+      const out: Record<string, string | number | null> = { name: gr.displayName };
+      if (districtOnly) {
+        // Only show a bar when the grade has actual district data (n > 0, median set)
+        out['District'] = gr.district.n > 0 && gr.district.median != null ? gr.district.median - gr.benchmarkFloor : null;
+      } else {
+        gr.bySchool.forEach((s) => {
+          if (selectedSchools.includes(s.schoolId)) {
+            out[s.schoolName] = s.median != null ? s.median - gr.benchmarkFloor : null;
+          }
+        });
+      }
+      return out;
+    });
+    const gapSchoolList = districtOnly
+      ? [{ schoolId: 0, schoolName: 'District', colorIndex: 0 }]
+      : schoolListStable;
+    return { chartData, schoolList: schoolListStable, gapChartData, gapSchoolList };
+  }, [lexileAggregateData, selectedSchools]);
+
+  const lexileGapSchoolList = lexileAggregateChartStable.gapSchoolList ?? lexileAggregateChartStable.schoolList;
+
+  const lexileDistributionStable = useMemo(() => {
+    if (!lexileData || selectedGrades.length !== 1) return null;
+    const bands = lexileData.lexileBandDistribution ?? [];
+    const bySchool = lexileData.lexileBySchool ?? [];
+    const schoolNames = bySchool.map((s) => s.schoolName);
+    const barKeys = schoolNames.length > 0 ? schoolNames : ['district'];
+    const colors: Record<string, string> = { district: '#6b7280' };
+    schoolNames.forEach((name, i) => {
+      colors[name] = LEXILE_SCHOOL_COLORS[i % LEXILE_SCHOOL_COLORS.length];
+    });
+
+    const bandLabels = bands.map((b) => b.band);
+    const bMin = lexileData.benchmarkMin ?? null;
+    const bMax = lexileData.benchmarkMax ?? null;
+    let benchmarkBandStart: string | null = null;
+    let benchmarkBandEnd: string | null = null;
+    if (bMin != null && bMax != null && bandLabels.length > 0) {
+      for (let i = 0; i < bandLabels.length; i++) {
+        const [bandLo, bandHi] = parseLexileBandRangeLabel(bandLabels[i]);
+        if (bandHi > bMin && bandLo < bMax) {
+          if (benchmarkBandStart == null) benchmarkBandStart = bandLabels[i];
+          benchmarkBandEnd = bandLabels[i];
+        }
+      }
+    }
+    const showBenchmarkZone = !!(benchmarkBandStart && benchmarkBandEnd);
+
+    const chartData = bands.map((row) => {
+      const out: Record<string, string | number> = { name: row.band };
+      out.district = Number(row.district);
+      schoolNames.forEach((name) => {
+        const v = row[name];
+        if (v !== undefined && v !== 'district' && v !== 'band' && v !== 'bandOrder') out[name] = Number(v);
+      });
+      return out;
+    });
+
+    const maxPct = Math.max(30, ...chartData.flatMap((r) => barKeys.map((k) => Number(r[k] ?? 0))));
+    const yDomainMax = Math.ceil(maxPct / 10) * 10 + 10;
+
+    return {
+      bandsCount: bands.length,
+      barKeys,
+      colors,
+      chartData,
+      yDomainMax,
+      showBenchmarkZone,
+      benchmarkBandStart,
+      benchmarkBandEnd,
+    };
+  }, [lexileData, selectedGrades, selectedSchools]);
+
+  // Lexile Profile cards: district first, then each school with data (real API data)
+  const lexileProfiles = useMemo(() => {
+    if (!lexileData || selectedGrades.length !== 1) return [];
+    const bands = lexileData.lexileBandDistribution ?? [];
+    const bMin = lexileData.benchmarkMin ?? 0;
+    const bMax = lexileData.benchmarkMax ?? 1000;
+    type ProfileItem = {
+      name: string;
+      median: number;
+      lowest: number;
+      p25: number;
+      p75: number;
+      highest: number;
+      atBenchmarkPct: number;
+      bands: { label: string; pct: number; color: string; urgent?: boolean }[];
+      summary: string;
+      status: 'on-track' | 'priority' | 'above-avg';
+    };
+    const list: ProfileItem[] = [];
+    const district = lexileData.lexile;
+    if (district && district.n > 0 && district.median != null && district.p25 != null && district.p75 != null) {
+      const lowest = district.min ?? district.p25;
+      const highest = district.max ?? district.p75;
+      const atBenchmarkPct = district.atBenchmarkPct ?? 0;
+      const status: ProfileItem['status'] =
+        (district.median > (lexileData.benchmarkMax ?? 0)) || atBenchmarkPct >= 65
+          ? 'above-avg'
+          : (district.median >= (lexileData.benchmarkMin ?? 0) && district.median <= (lexileData.benchmarkMax ?? 9999)) || atBenchmarkPct >= 45
+            ? 'on-track'
+            : 'priority';
+      const profileBands = buildLexileProfileBands(bands, 'district', bMin, bMax);
+      const belowPct = profileBands[0]?.pct ?? 0;
+      const summary =
+        status === 'above-avg'
+          ? `District median (${district.median}L) is above benchmark. ${atBenchmarkPct}% at benchmark.`
+          : status === 'on-track'
+            ? `District median in benchmark range. ${belowPct}% below ${bMin}L may need support. ${atBenchmarkPct}% at benchmark.`
+            : `District median below benchmark. ${belowPct}% below ${bMin}L – consider targeted intervention. ${atBenchmarkPct}% at benchmark.`;
+      list.push({
+        name: 'District',
+        median: district.median,
+        lowest,
+        p25: district.p25,
+        p75: district.p75,
+        highest,
+        atBenchmarkPct,
+        bands: profileBands,
+        summary,
+        status,
+      });
+    }
+    (lexileData.lexileBySchool ?? []).forEach((s) => {
+      if (s.n === 0 || s.median == null || s.p25 == null || s.p75 == null) return;
+      const lowest = s.min ?? s.p25;
+      const highest = s.max ?? s.p75;
+      const atBenchmarkPct = s.atBenchmarkPct ?? 0;
+      const status: ProfileItem['status'] =
+        (s.median > (lexileData.benchmarkMax ?? 0)) || atBenchmarkPct >= 65
+          ? 'above-avg'
+          : (s.median >= (lexileData.benchmarkMin ?? 0) && s.median <= (lexileData.benchmarkMax ?? 9999)) || atBenchmarkPct >= 45
+            ? 'on-track'
+            : 'priority';
+      const profileBands = buildLexileProfileBands(bands, s.schoolName, bMin, bMax);
+      const belowPct = profileBands[0]?.pct ?? 0;
+      const summary =
+        status === 'above-avg'
+          ? `${s.schoolName} median (${s.median}L) is above benchmark. ${atBenchmarkPct}% at benchmark.`
+          : status === 'on-track'
+            ? `Median in benchmark range. ${belowPct}% below ${bMin}L may need support. ${atBenchmarkPct}% at benchmark.`
+            : `${belowPct}% of students below ${bMin}L – consider intervention. Median ${s.median}L; ${atBenchmarkPct}% at benchmark.`;
+      list.push({
+        name: s.schoolName,
+        median: s.median,
+        lowest,
+        p25: s.p25,
+        p75: s.p75,
+        highest,
+        atBenchmarkPct,
+        bands: profileBands,
+        summary,
+        status,
+      });
+    });
+    return list;
+  }, [lexileData, selectedGrades, grades]);
 
   useEffect(() => {
     subjectsAPI.getAll().then(setSubjects).catch(() => setSubjects([]));
@@ -272,12 +821,38 @@ const AdminReportsHub: React.FC<AdminReportsHubProps> = ({ schools, grades }) =>
             }
           }
         }
+      } else if (schools.length > 0 && grades.length > 0) {
+        // All schools & all grades: load students from every school×grade so dropdown has options (e.g. Student Analysis)
+        for (const school of schools) {
+          for (const grade of grades) {
+            try {
+              const list = await studentsAPI.getBySchoolAndGrade(school.id, grade.id);
+              all.push(...list);
+            } catch {
+              // skip
+            }
+          }
+        }
       }
-      const unique = Array.from(new Map(all.map((s) => [s.id, s])).values());
+      const unique = Array.from(new Map(all.map((s) => [s.id, s])).values()).map((s: any) => ({
+        ...s,
+        schoolName: s.schoolName ?? s.school_name ?? undefined,
+        gradeName: s.gradeName ?? s.grade_name ?? undefined,
+      }));
       setFilteredStudents(unique);
     };
     load();
   }, [selectedSchools, selectedGrades, schools, grades]);
+
+  // When leaving Student Analysis, clear student selection; when filteredStudents change, keep only valid IDs
+  useEffect(() => {
+    if (reportSubSection !== 'student-analysis') {
+      setSelectedStudents([]);
+      return;
+    }
+    const idSet = new Set(filteredStudents.map((s) => s.id));
+    setSelectedStudents((prev) => prev.filter((id) => idSet.has(id)));
+  }, [reportSubSection, filteredStudents]);
 
   useEffect(() => {
     const filters: any = {};
@@ -538,6 +1113,42 @@ const AdminReportsHub: React.FC<AdminReportsHubProps> = ({ schools, grades }) =>
       .catch(() => setGrowthData(null));
   }, [selectedSchools, selectedGrades, selectedStudents, selectedSubjects]);
 
+  // Student Analysis roster: fetch growth for all filtered students (for scatter + table)
+  useEffect(() => {
+    if (reportSubSection !== 'student-analysis' || filteredStudents.length === 0) {
+      setStudentRosterGrowthData(null);
+      return;
+    }
+    const subjectIds = selectedSubjects.length > 0 ? selectedSubjects : (subjects[0] ? [subjects[0].id] : []);
+    const rosterStudentIds = filteredStudents.slice(0, 150).map((s) => s.id);
+    adminAPI
+      .getGrowthData({
+        schoolIds: selectedSchools.length > 0 ? selectedSchools : undefined,
+        gradeIds: selectedGrades.length > 0 ? selectedGrades : undefined,
+        studentIds: rosterStudentIds,
+        subjectIds: subjectIds.length > 0 ? subjectIds : undefined,
+      })
+      .then(setStudentRosterGrowthData)
+      .catch(() => setStudentRosterGrowthData(null));
+  }, [reportSubSection, filteredStudents, selectedSchools, selectedGrades, selectedSubjects, subjects]);
+
+  useEffect(() => {
+    if (reportSubSection !== 'growth') {
+      setCompletionByGrade((prev) => (prev ? null : prev));
+      setCompletionByGradeLoading(false);
+      return;
+    }
+    setCompletionByGradeLoading(true);
+    const schoolId = selectedSchools.length === 1 ? selectedSchools[0] : undefined;
+    adminAPI
+      .getAssessmentCompletionByGrade(schoolId)
+      .then((res: { grades?: Array<{ grade: number; gradeName: string; completionRate: number; totalAssigned: number; totalCompleted: number }>; summary?: { overallCompletionRate: number } }) => {
+        setCompletionByGrade(res?.grades?.length ? { grades: res.grades, summary: res.summary } : null);
+      })
+      .catch(() => setCompletionByGrade(null))
+      .finally(() => setCompletionByGradeLoading(false));
+  }, [reportSubSection, selectedSchools]);
+
   useEffect(() => {
     setDokLoading(true);
     adminAPI
@@ -565,6 +1176,42 @@ const AdminReportsHub: React.FC<AdminReportsHubProps> = ({ schools, grades }) =>
   }, [selectedSchools, selectedGrades, selectedSubjects]);
 
   useEffect(() => {
+    if (reportSubSection !== 'lexile') {
+      // Avoid render loops from repeatedly setting the same null value
+      setLexileAggregateData((prev) => (prev ? null : prev));
+      setLexileAggregateLoading(false);
+      return;
+    }
+    setLexileAggregateLoading(true);
+    adminAPI
+      .getLexileAggregate({
+        schoolIds: selectedSchools.length > 0 ? selectedSchools : undefined,
+        subjectId: selectedSubjects.length === 1 ? selectedSubjects[0] : undefined,
+      })
+      .then(setLexileAggregateData)
+      .catch(() => setLexileAggregateData(null))
+      .finally(() => setLexileAggregateLoading(false));
+  }, [reportSubSection, selectedSchools, selectedGrades, selectedSubjects]);
+
+  useEffect(() => {
+    if (reportSubSection !== 'lexile' || selectedGrades.length !== 1) {
+      setLexileGrowthOverTimeData((prev) => (prev ? null : prev));
+      setLexileGrowthOverTimeLoading(false);
+      return;
+    }
+    setLexileGrowthOverTimeLoading(true);
+    adminAPI
+      .getLexileGrowthOverTime({
+        schoolIds: selectedSchools.length > 0 ? selectedSchools : undefined,
+        gradeId: selectedGrades[0],
+        subjectId: selectedSubjects.length === 1 ? selectedSubjects[0] : undefined,
+      })
+      .then(setLexileGrowthOverTimeData)
+      .catch(() => setLexileGrowthOverTimeData(null))
+      .finally(() => setLexileGrowthOverTimeLoading(false));
+  }, [reportSubSection, selectedSchools, selectedGrades, selectedSubjects]);
+
+  useEffect(() => {
     setBandCorrectnessLoading(true);
     adminAPI
       .getDifficultyBandReport({
@@ -584,6 +1231,59 @@ const AdminReportsHub: React.FC<AdminReportsHubProps> = ({ schools, grades }) =>
       (growthData.schoolAverages?.length ?? 0) >= 2 ||
       (growthData.districtAverages?.length ?? 0) >= 2 ||
       (growthData.studentScores?.length ?? 0) >= 2);
+
+  /** Student Analysis: roster rows from roster growth data (score, growth, band per student) */
+  const studentAnalysisRosterRows = useMemo(() => {
+    const data = studentRosterGrowthData?.studentScores;
+    const students = filteredStudents;
+    if (!data?.length || !students.length) return [];
+    const byStudent = new Map<number, { ritScore: number; year: number; ap: string }[]>();
+    for (const row of data) {
+      const sid = row.studentId ?? (row as any).student_id;
+      if (sid == null) continue;
+      const list = byStudent.get(sid) ?? [];
+      list.push({
+        ritScore: Number(row.ritScore),
+        year: Number(row.year),
+        ap: String(row.assessmentPeriod || '').toUpperCase(),
+      });
+      byStudent.set(sid, list);
+    }
+    const studentMap = new Map(students.map((s) => [s.id, s]));
+    const out: Array<{
+      studentId: number;
+      name: string;
+      schoolName: string;
+      gradeName: string;
+      score: number;
+      growth: number;
+      band: string;
+      bandColor: string;
+      series: number[];
+    }> = [];
+    for (const [sid, points] of byStudent.entries()) {
+      const s = studentMap.get(sid);
+      if (!s) continue;
+      const sorted = [...points].sort((a, b) => a.year - b.year || (a.ap === 'BOY' ? 0 : 1) - (b.ap === 'BOY' ? 0 : 1));
+      if (sorted.length === 0) continue;
+      const first = sorted[0].ritScore;
+      const last = sorted[sorted.length - 1].ritScore;
+      const growth = last - first;
+      const { band, color: bandColor } = ritScoreToBand(last);
+      out.push({
+        studentId: sid,
+        name: [s.firstName, s.lastName].filter(Boolean).join(' ') || s.username || `Student ${sid}`,
+        schoolName: s.schoolName ?? '—',
+        gradeName: s.gradeName ?? '—',
+        score: Math.round(last),
+        growth,
+        band,
+        bandColor,
+        series: sorted.map((p) => p.ritScore),
+      });
+    }
+    return out.sort((a, b) => a.name.localeCompare(b.name));
+  }, [studentRosterGrowthData?.studentScores, filteredStudents]);
 
   const hubCards: { id: ReportSection; title: string; desc: string; cta: string; color: string }[] = [
     { id: 'overview', title: 'Overview', desc: 'School-wide performance at a glance — subject scores, band distribution, and one-line takeaway per subject.', cta: '→ How are we doing overall?', color: 'blue' },
@@ -796,7 +1496,10 @@ const AdminReportsHub: React.FC<AdminReportsHubProps> = ({ schools, grades }) =>
   // Fetch competency actionables (one call per framework + filters)
   React.useEffect(() => {
     if (reportSubSection !== 'competencies' || selectedFrameworkId == null) {
-      setCompetencyActionables([]);
+      // Avoid infinite render loops: only update state if it actually changes
+      setCompetencyActionables((prev) => (prev.length ? [] : prev));
+      setCompetencyActionablesLoading(false);
+      competencyActionablesRequestKeyRef.current = null;
       return;
     }
     const framework = allCompetencies.find((c) => c.id === selectedFrameworkId);
@@ -816,7 +1519,17 @@ const AdminReportsHub: React.FC<AdminReportsHubProps> = ({ schools, grades }) =>
       .then((res) => setCompetencyActionables(res.actionables ?? []))
       .catch(() => { competencyActionablesRequestKeyRef.current = null; })
       .finally(() => setCompetencyActionablesLoading(false));
-  }, [reportSubSection, selectedFrameworkId, allCompetencies.length, selectedSchools.join(','), selectedGrades.join(','), selectedSubjects.join(','), schools, grades, subjectNames]);
+  }, [
+    reportSubSection,
+    selectedFrameworkId,
+    allCompetencies.length,
+    selectedSchools.join(','),
+    selectedGrades.join(','),
+    selectedSubjects.join(','),
+    schoolsKey,
+    grades.length,
+    subjectNames.length,
+  ]);
 
   // Stable key for "which subject IDs to fetch" (avoids effect loop from subjectNames/subjects array refs)
   const dokSubjectIdsKey = React.useMemo(() => {
@@ -1032,7 +1745,7 @@ const AdminReportsHub: React.FC<AdminReportsHubProps> = ({ schools, grades }) =>
                         : 'text-gray-700 hover:bg-gray-50 border-l-4 border-transparent'
                     }`}
                   >
-                    <span className="flex-shrink-0 text-gray-500">{item.icon}</span>
+                    <span className={`flex-shrink-0 ${reportSubSection === item.id ? 'text-sky-600' : 'text-gray-500'}`}>{item.icon}</span>
                     <span>{item.label}</span>
                   </button>
                 ))}
@@ -1057,7 +1770,7 @@ const AdminReportsHub: React.FC<AdminReportsHubProps> = ({ schools, grades }) =>
               </button>
             </div>
             {showFilters && (
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-6 w-full">
+              <div className={`grid grid-cols-1 gap-6 w-full ${reportSubSection === 'student-analysis' ? 'sm:grid-cols-4' : 'sm:grid-cols-3'}`}>
                 <div className="min-w-0 w-full">
                   <MultiSelectDropdown
                     label="Schools"
@@ -1091,6 +1804,19 @@ const AdminReportsHub: React.FC<AdminReportsHubProps> = ({ schools, grades }) =>
                     getLabel={(o) => (o.name ?? '')}
                   />
                 </div>
+                {reportSubSection === 'student-analysis' && (
+                  <div className="min-w-0 w-full">
+                    <MultiSelectDropdown
+                      label="Student"
+                      icon={<User className="h-4 w-4" />}
+                      options={filteredStudents}
+                      selectedIds={selectedStudents.slice(0, 4)}
+                      onChange={(ids) => setSelectedStudents(ids.slice(0, 4))}
+                      placeholder="All Students"
+                      getLabel={(o) => [(o as { firstName?: string; lastName?: string }).firstName, (o as { firstName?: string; lastName?: string }).lastName].filter(Boolean).join(' ') || (o as { username?: string }).username || `Student ${o.id}`}
+                    />
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -1316,8 +2042,8 @@ const AdminReportsHub: React.FC<AdminReportsHubProps> = ({ schools, grades }) =>
               <GrowthOverTimeChart
                 data={growthData}
                 userRole="admin"
-                filters={{}}
-                schoolNamesMap={Object.fromEntries(schools.map((s) => [s.id, s.name]))}
+                filters={EMPTY_FILTERS}
+                schoolNamesMap={schoolNamesMapStable}
               />
             ) : (
               <p className="text-sm text-gray-500 py-4">
@@ -2591,21 +3317,1354 @@ const AdminReportsHub: React.FC<AdminReportsHubProps> = ({ schools, grades }) =>
       {reportSubSection === 'lexile' && (
         <>
           <button type="button" onClick={() => setReportSubSection('overview')} className="mb-4 text-sm text-gray-500 hover:text-gray-700 flex items-center gap-1">← Overview</button>
-          <p className="text-gray-600">Lexile Level — content will be wired here.</p>
+
+          <div className="mb-4">
+            <h2 className="ar-title">Lexile Level</h2>
+            <p className="ar-subtitle">• Lexile® Framework for Reading • English only • Grade benchmarks from MetaMetrics</p>
+          </div>
+
+          {(lexileData?.message || lexileAggregateData?.message) && (
+            <div className="mb-4 p-4 rounded-lg bg-amber-50 border border-amber-200 text-sm text-amber-800">
+              {lexileData?.message || lexileAggregateData?.message}
+            </div>
+          )}
+
+          {/* AGGREGATE MODE: no grade selected — show cross-grade stats, Median vs Benchmark Floor, Benchmark Gap, School Summary table */}
+          {selectedGrades.length !== 1 && (
+            <>
+              {lexileAggregateLoading ? (
+                <p className="text-sm text-gray-500 py-8 text-center">Loading Lexile aggregate…</p>
+              ) : !lexileAggregateData?.grades?.length ? (
+                <p className="text-sm text-gray-500 py-8 text-center">
+                  {lexileAggregateData?.message || 'No Lexile data for the selected filters. Complete English assessments to see Lexile estimates.'}
+                </p>
+              ) : (
+                <>
+                 <div className="ar-kpi-row mb-4">
+                    <div className="ar-card">
+                      <div className="ar-kpi-val">{lexileAggregateData.totalStudentsEla.toLocaleString()}</div>
+                      <div className="ar-kpi-lbl">Total Students (ELA)</div>
+                    </div>
+                    {lexileAggregateData.grades
+                      .filter((g) => g.district.n > 0 && g.district.atBenchmarkPct != null)
+                      .map((g) => (
+                      <div key={g.gradeLevel} className="ar-card" style={{ ['--kc' as string]: g.district.atBenchmarkPct != null ? (g.district.atBenchmarkPct >= 55 ? 'var(--proficient)' : g.district.atBenchmarkPct >= 45 ? 'var(--approaching)' : g.district.atBenchmarkPct >= 35 ? 'var(--developing)' : 'var(--beginning)') : undefined }}>
+                        <div className="ar-kpi-val" style={{ color: g.district.atBenchmarkPct != null ? (g.district.atBenchmarkPct >= 55 ? '#22c55e' : g.district.atBenchmarkPct >= 45 ? '#0ea5e9' : g.district.atBenchmarkPct >= 35 ? '#f59e0b' : '#ef4444') : undefined }}>{g.district.atBenchmarkPct != null ? `${g.district.atBenchmarkPct}%` : '—'}</div>
+                        <div className="ar-kpi-lbl">{g.displayName} At-Benchmark</div>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 mb-4">
+                    <div className="lg:col-span-2 ar-card">
+                      <div className="ar-card-title mb-1">{selectedSchools.length > 0 ? 'Median Lexile vs Grade Benchmark Floor — All Schools' : 'Median Lexile vs Grade Benchmark Floor — District'}</div>
+                      <p className="text-[11px] text-gray-500 mb-3">{selectedSchools.length > 0 ? 'Benchmark floor and target per grade (Grade 1: 250L / 400L). District mean and school medians; lines connect across grades with no data.' : 'Benchmark floor and target per grade (Grade 1: 250L / 400L). District mean only; lines connect across grades with no data.'}</p>
+                      <div ref={lexileLineChartContainerRef} className="h-[260px] w-full" style={{ minWidth: 280 }}>
+                        <LexileMedianChart
+                          width={lexileLineChartWidth}
+                          height={260}
+                          chartData={lexileAggregateChartStable.chartData}
+                          schoolList={lexileAggregateChartStable.schoolList}
+                        />
+                      </div>
+                      <div className="flex flex-wrap gap-3 mt-2 text-[11px]">
+                        <span className="flex items-center gap-1.5 text-amber-600">
+                          <span className="w-3 h-3 rounded-sm shrink-0 border border-amber-500 border-dashed" />
+                          Benchmark floor
+                        </span>
+                        <span className="flex items-center gap-1.5 text-emerald-600">
+                          <span className="w-3 h-3 rounded-sm shrink-0 border border-emerald-500 border-dashed" />
+                          Target
+                        </span>
+                        <span className="flex items-center gap-1.5 text-indigo-600">
+                          <span className="w-3 h-3 rounded-sm shrink-0" style={{ backgroundColor: '#6366f1' }} />
+                          District Mean
+                        </span>
+                        {selectedSchools.length > 0 && (() => {
+                          const schoolList = lexileAggregateData.grades.flatMap((g) => g.bySchool);
+                          const byId = new Map(schoolList.map((s) => [s.schoolId, s]));
+                          return [...byId.entries()].filter(([sid]) => selectedSchools.includes(sid)).map(([sid, s], idx) => (
+                            <span key={sid} className="flex items-center gap-1.5">
+                              <span className="w-3 h-3 rounded-sm shrink-0" style={{ backgroundColor: LEXILE_SCHOOL_COLORS[idx % LEXILE_SCHOOL_COLORS.length] }} />
+                              {s.schoolName}
+                            </span>
+                          ));
+                        })()}
+                      </div>
+                    </div>
+                    <div className="ar-card">
+                      <div className="ar-card-title mb-3">At-Benchmark % by Grade (District)</div>
+                      <div className="flex flex-col gap-2 max-h-[280px] overflow-y-auto">
+                        {lexileAggregateData.grades.map((g) => {
+                          const pct = g.district.atBenchmarkPct;
+                          const hasData = g.district.n > 0;
+                          const color = pct != null ? (pct >= 55 ? '#22c55e' : pct >= 45 ? '#0ea5e9' : pct >= 35 ? '#f59e0b' : '#ef4444') : '#e5e7eb';
+                          return (
+                            <div key={g.gradeLevel}>
+                              <div className="flex justify-between items-center mb-0.5">
+                                <span className="text-xs text-gray-600">{g.displayName}</span>
+                                <span className="font-mono text-xs font-bold" style={{ color: hasData ? color : undefined }}>{hasData && pct != null ? `${pct}%` : '—'}</span>
+                              </div>
+                              <div className="h-1.5 bg-gray-200 rounded-full overflow-hidden">
+                                <div className="h-full rounded-full transition-all" style={{ width: hasData && pct != null ? `${pct}%` : '0%', backgroundColor: hasData ? color : '#e5e7eb' }} />
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-4">
+                    <div className="ar-card">
+                      <div className="ar-card-title mb-2">{selectedSchools.length > 0 ? 'Benchmark Gap by School & Grade — Median Lexile vs Benchmark Floor' : 'Benchmark Gap by Grade (District) — Median Lexile vs Benchmark Floor'}</div>
+                      <div ref={lexileGapChartContainerRef} className="h-[220px] w-full" style={{ minWidth: 280 }}>
+                        <LexileGapChart
+                          width={lexileGapChartWidth}
+                          height={220}
+                          gapChartData={lexileAggregateChartStable.gapChartData}
+                          schoolList={lexileGapSchoolList}
+                        />
+                      </div>
+                      <p className="text-[11px] text-gray-500 mt-2">Bars above zero = above benchmark floor · below zero = deficit</p>
+                    </div>
+                    <div className="ar-card">
+                      <div className="ar-card-title mb-3">{selectedSchools.length > 0 ? 'School Summary — At-Benchmark Rate Across All Grades' : 'At-Benchmark Rate by Grade (District)'}</div>
+                      <div className="overflow-x-auto">
+                        <table className="ar-table w-full">
+                          <thead>
+                            <tr>
+                              <th>{selectedSchools.length > 0 ? 'School' : 'District'}</th>
+                              {lexileAggregateData.grades.map((g) => (
+                                <th key={g.gradeLevel}>{g.displayName}</th>
+                              ))}
+                              <th>Avg</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {selectedSchools.length > 0 && (() => {
+                              const schoolIds = [...new Set(lexileAggregateData.grades.flatMap((g) => g.bySchool.map((s) => s.schoolId)))].filter((sid) => selectedSchools.includes(sid));
+                              const schoolNames = Object.fromEntries(lexileAggregateData.grades.flatMap((g) => g.bySchool.map((s) => [s.schoolId, s.schoolName])));
+                              return schoolIds.map((sid) => {
+                                const name = schoolNames[sid] || `School ${sid}`;
+                                const rowPcts = lexileAggregateData.grades.map((g) => g.bySchool.find((s) => s.schoolId === sid)?.atBenchmarkPct ?? null);
+                                const avg = rowPcts.filter((p): p is number => p != null).length ? Math.round(rowPcts.filter((p): p is number => p != null).reduce((a, b) => a + b, 0) / rowPcts.filter((p): p is number => p != null).length) : null;
+                                return (
+                                  <tr key={sid}>
+                                    <td className="font-semibold text-sky-700">{name}</td>
+                                    {rowPcts.map((pct, i) => (
+                                      <td key={i}>
+                                        {pct != null ? (
+                                          <span className={pct >= 60 ? 'text-emerald-600' : pct >= 50 ? 'text-sky-600' : pct >= 40 ? 'text-amber-600' : 'text-rose-600'}>{pct}%</span>
+                                        ) : '—'}
+                                      </td>
+                                    ))}
+                                    <td className="font-bold">{avg != null ? `${avg}%` : '—'}</td>
+                                  </tr>
+                                );
+                              });
+                            })()}
+                            <tr className="bg-sky-50/50 font-semibold">
+                              <td className="text-gray-500">District</td>
+                              {lexileAggregateData.grades.map((g) => (
+                                <td key={g.gradeLevel}>{g.district.atBenchmarkPct != null ? `${g.district.atBenchmarkPct}%` : '—'}</td>
+                              ))}
+                              <td>
+                                {(() => {
+                                  const vals = lexileAggregateData.grades.map((g) => g.district.atBenchmarkPct).filter((p): p is number => p != null);
+                                  return vals.length ? `${Math.round(vals.reduce((a, b) => a + b, 0) / vals.length)}%` : '—';
+                                })()}
+                              </td>
+                            </tr>
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl border border-sky-200 bg-sky-50/30 p-4 mb-4 flex flex-wrap items-center gap-4">
+                    <div className="text-2xl">📊</div>
+                    <div className="flex-1 min-w-0">
+                      <div className="font-semibold text-gray-900">Select a grade above for detailed analysis</div>
+                      <p className="text-sm text-gray-500 mt-1">When a grade is selected you&apos;ll see: distribution histogram, box-and-whisker spread, school-by-school at-benchmark gauges, percentile breakdowns, Lexile growth over time, and intervention groups with recommended text ranges.</p>
+                    </div>
+                    <div className="flex gap-2 flex-wrap">
+                      {lexileAggregateData.grades.filter((g) => g.gradeId != null).map((g) => (
+                        <button
+                          key={g.gradeLevel}
+                          type="button"
+                          onClick={() => setSelectedGrades([g.gradeId!])}
+                          className="ar-pill"
+                        >
+                          {g.displayName}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </>
+              )}
+            </>
+          )}
+
+          {/* GRADE-SPECIFIC MODE: one grade selected — distribution, bands, by-school gauges, profile cards */}
+          {selectedGrades.length === 1 && (
+            <>
+          <div className="ar-takeaway">
+            {lexileSummaryLoading ? (
+              <span className="text-gray-500">Generating summary…</span>
+            ) : lexileSummaryText ? (
+              <><strong>{grades.find((g) => g.id === selectedGrades[0])?.display_name || '—'} · </strong>{lexileSummaryText}</>
+            ) : lexileLoading ? (
+              <span className="text-gray-500">Loading Lexile data…</span>
+            ) : (lexileData?.lexile || lexileData?.lexileBySchool?.length) ? (
+              <>Benchmark range and school medians below. Select one grade and two or more schools for full comparison.</>
+            ) : (
+              <>No Lexile data for the selected filters. Complete English assessments to see Lexile estimates.</>
+            )}
+          </div>
+
+          {lexileLoading ? (
+            <p className="text-sm text-gray-500 py-8 text-center">Loading Lexile data…</p>
+          ) : lexileData && (lexileData.lexile || lexileData.lexileBySchool?.length || (selectedGrades.length === 1 && (lexileData.lexileBandDistribution?.length ?? 0) > 0)) ? (
+            <>
+              {/* KPI row — ar-kpi-row, ar-card */}
+              <div className="ar-kpi-row">
+                {lexileData.benchmarkMin != null && lexileData.benchmarkMax != null && (
+                  <div className="ar-card">
+                    <div className="ar-card-value text-[18px]">{lexileData.benchmarkMin}–{lexileData.benchmarkMax}L</div>
+                    <div className="ar-card-label">{grades.find((g) => g.id === selectedGrades[0])?.display_name || '—'} Benchmark Range</div>
+                  </div>
+                )}
+                {lexileData.lexile && lexileData.lexile.n > 0 && (
+                  <div className="ar-card">
+                    <div className="ar-card-value text-[22px]">{lexileData.lexile.median}L</div>
+                    <div className="ar-card-label">District Median Lexile</div>
+                  </div>
+                )}
+                {lexileData.lexileBySchool?.map((s) => {
+                  const status = s.median != null && lexileData.benchmarkMin != null && lexileData.benchmarkMax != null
+                    ? s.median >= lexileData.benchmarkMin && s.median <= lexileData.benchmarkMax
+                      ? 'Within range'
+                      : s.median < lexileData.benchmarkMin
+                        ? `${lexileData.benchmarkMin - s.median}L below`
+                        : 'Above range'
+                    : '';
+                  const statusColor = status === 'Within range' ? 'text-emerald-400' : status.includes('below') ? 'text-rose-400' : 'text-emerald-400';
+                  return (
+                    <div key={s.schoolId} className="ar-card">
+                      <div className="ar-card-value text-[22px]">{s.median}L</div>
+                      <div className={`ar-card-label ${statusColor}`}>{s.schoolName} {status ? (status.includes('below') ? '• ' + status : status) : ''}</div>
+                    </div>
+                  );
+                })}
+                {lexileData.lexile?.atBenchmarkPct != null && (
+                  <div className="ar-card">
+                    <div className="ar-card-value text-[22px]">{lexileData.lexile.atBenchmarkPct}%</div>
+                    <div className="ar-card-label">District At-Benchmark %</div>
+                  </div>
+                )}
+              </div>
+
+              {/* Row: Lexile distribution by band + At-Benchmark rate */}
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 mb-4">
+                {/* Left: Lexile Distribution — ar-lexile-chart-card */}
+                <div className="lg:col-span-2 ar-lexile-chart-card">
+                  <h3 className="ar-lexile-chart-title">
+                    Lexile Distribution – {selectedSchools.length === 0 ? 'All Schools' : selectedSchools.length === 1 ? schools.find((s) => s.id === selectedSchools[0])?.name ?? 'School' : 'All Selected Schools'} · {selectedGrades.length === 1 && grades.length ? (grades.find((g) => g.id === selectedGrades[0])?.display_name || '—') : 'All grades'}
+                  </h3>
+                  <p className="ar-lexile-chart-subtitle">% of students per Lexile band · shaded region = {grades.find((g) => g.id === selectedGrades[0])?.display_name || '—'} benchmark ({lexileData.benchmarkMin != null && lexileData.benchmarkMax != null ? `${lexileData.benchmarkMin}–${lexileData.benchmarkMax}L` : '—'})</p>
+                  {(() => {
+                    const stable = lexileDistributionStable;
+                    const gradeLabel = selectedGrades.length === 1 && grades.length ? (grades.find((g) => g.id === selectedGrades[0])?.display_name || '—') : '—';
+                    if (!stable || stable.bandsCount === 0) {
+                      return <p className="text-sm text-gray-500 py-6 text-center">No band data for this grade. Complete English assessments to see Lexile distribution.</p>;
+                    }
+                    return (
+                      <div className="relative w-full">
+                        {stable.showBenchmarkZone && (
+                          <p className="text-[11px] font-medium text-emerald-600 mb-1 text-center">◄ {gradeLabel} Benchmark Zone ►</p>
+                        )}
+                        <div ref={lexileDistChartContainerRef} className="h-[260px] w-full" style={{ minWidth: 320 }}>
+                          {lexileDistChartWidth > 0 && (
+                            <BarChart
+                              width={lexileDistChartWidth}
+                              height={260}
+                              data={stable.chartData}
+                              margin={LEXILE_DIST_MARGIN}
+                              barCategoryGap="8%"
+                              barGap={4}
+                              barSize={stable.barKeys.length > 1 ? 24 : 32}
+                            >
+                              {stable.showBenchmarkZone && (
+                                <ReferenceArea x1={stable.benchmarkBandStart!} x2={stable.benchmarkBandEnd!} y1={0} y2={stable.yDomainMax} fill="rgba(134,239,172,0.35)" stroke="none" />
+                              )}
+                              <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" vertical={false} />
+                              <XAxis dataKey="name" tick={LEXILE_DIST_X_TICK} interval={0} axisLine={LEXILE_AXIS_LINE} tickLine={LEXILE_AXIS_LINE} />
+                              <YAxis type="number" domain={[0, stable.yDomainMax]} tick={LEXILE_DIST_Y_TICK} width={32} tickFormatter={(v) => `${v}%`} axisLine={LEXILE_AXIS_LINE} tickLine={LEXILE_AXIS_LINE} />
+                              <Tooltip formatter={(v: number) => `${v}%`} contentStyle={LEXILE_DIST_TOOLTIP_STYLE} />
+                              {stable.barKeys.map((key) => (
+                                <Bar key={key} dataKey={key} fill={stable.colors[key] ?? '#6b7280'} radius={[4, 4, 0, 0]} isAnimationActive={false} />
+                              ))}
+                            </BarChart>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-4 mt-2 text-[11px] text-gray-700">
+                          {stable.barKeys.map((key) => (
+                            <span key={key} className="flex items-center gap-1.5">
+                              <span className="w-3 h-3 rounded-sm shrink-0" style={{ backgroundColor: stable.colors[key] ?? '#6b7280' }} />
+                              {key}
+                            </span>
+                          ))}
+                          {stable.showBenchmarkZone && (
+                            <span className="flex items-center gap-1.5">
+                              <span className="w-3 h-3 rounded-sm shrink-0" style={{ backgroundColor: 'rgba(134,239,172,0.9)' }} />
+                              Benchmark zone
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })()}
+                </div>
+
+                {/* Right: At-Benchmark rate — ar-lexile-chart-card */}
+                <div className="ar-lexile-chart-card">
+                  <h3 className="text-[13px] font-semibold text-gray-900 mb-4">At-Benchmark Rate · {selectedGrades.length === 1 && grades.length ? (grades.find((g) => g.id === selectedGrades[0])?.display_name || '—') : '—'}</h3>
+                  <div className="flex flex-col gap-5">
+                    {lexileData.lexileBySchool?.map((s, idx) => {
+                      const pct = s.atBenchmarkPct ?? 0;
+                      const color = idx === 0 ? '#2563eb' : idx === 1 ? '#f06292' : '#10b981';
+                      return (
+                        <div key={s.schoolId}>
+                          <div className="flex justify-between items-center mb-1.5">
+                            <span className="text-xs font-semibold" style={{ color }}>{s.schoolName}</span>
+                            <span className="text-sm font-bold font-mono text-gray-900">{pct}%</span>
+                          </div>
+                          <div className="h-2 bg-gray-200 rounded-full overflow-hidden flex">
+                            <div className="h-full rounded-full transition-all" style={{ width: `${pct}%`, backgroundColor: color }} />
+                          </div>
+                          <div className="flex justify-between mt-1 text-[10px] text-gray-500">
+                            <span>Below benchmark: {100 - pct}%</span>
+                            <span>At/Above: {pct}%</span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                    {lexileData.lexile?.atBenchmarkPct != null && (
+                      <div className="pt-3 border-t border-gray-200">
+                        <div className="flex justify-between items-center mb-1.5">
+                          <span className="text-xs font-semibold text-gray-500">District Avg</span>
+                          <span className="text-sm font-bold font-mono text-gray-900">{lexileData.lexile.atBenchmarkPct}%</span>
+                        </div>
+                        <div className="h-2 bg-gray-200 rounded-full overflow-hidden flex">
+                          <div className="h-full rounded-full bg-gray-500" style={{ width: `${lexileData.lexile.atBenchmarkPct}%` }} />
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Lexile Profile — district first, then each school with data (real API data) */}
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 mt-6">
+                {lexileProfiles.length === 0 ? (
+                  <p className="text-sm text-gray-500 col-span-full py-4">No Lexile profile data for this grade. Complete English assessments to see district and school profiles.</p>
+                ) : (() => {
+                  const bMin = lexileData?.benchmarkMin ?? 0;
+                  const bMax = lexileData?.benchmarkMax ?? 1000;
+                  const LEX_MIN = Math.max(0, Math.floor((bMin - 100) / 100) * 100);
+                  const LEX_MAX = Math.ceil((bMax + 200) / 100) * 100;
+                  const range = Math.max(400, LEX_MAX - LEX_MIN);
+                  const step = Math.round(range / 3 / 100) * 100 || 100;
+                  const lexileTicks = [LEX_MIN, LEX_MIN + step, LEX_MIN + 2 * step, LEX_MIN + 3 * step].filter((t, i, a) => i === 0 || t !== a[i - 1]);
+                  if (lexileTicks[lexileTicks.length - 1] !== LEX_MAX) lexileTicks.push(LEX_MAX);
+                  const lexileScaleMax = lexileTicks[lexileTicks.length - 1];
+                  return lexileProfiles.map((profile) => {
+                    const xScale = (v: number) => ((Math.max(LEX_MIN, Math.min(lexileScaleMax, v)) - LEX_MIN) / (lexileScaleMax - LEX_MIN)) * 400;
+                    const statusBadge = profile.status === 'on-track' ? { text: '✔ On Track', className: 'bg-emerald-100 text-emerald-700' } : profile.status === 'priority' ? { text: 'Priority', className: 'bg-rose-100 text-rose-700' } : { text: 'Above Avg', className: 'bg-violet-100 text-violet-700' };
+                    const boxLeft = xScale(profile.p25);
+                    const boxWidth = xScale(profile.p75) - boxLeft;
+                    const gradeLabel = selectedGrades.length === 1 && grades.length ? (grades.find((g) => g.id === selectedGrades[0])?.display_name || 'Grade') : 'Grade';
+                    return (
+                      <div key={profile.name} className="rounded-xl border border-gray-200 bg-white overflow-hidden shadow-sm">
+                        <div className="p-4 pb-3 border-b border-gray-200">
+                          <div className="flex items-start justify-between gap-2">
+                            <div>
+                              <h3 className="font-semibold text-gray-900 text-[15px]">{profile.name} – Lexile Profile</h3>
+                              <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-500 mt-0.5">Score Distribution ({gradeLabel})</p>
+                            </div>
+                            <span className={`shrink-0 px-2 py-0.5 rounded text-[10px] font-semibold ${statusBadge.className}`}>{statusBadge.text}</span>
+                          </div>
+                        </div>
+                        <div className="p-4 pt-3">
+                          {/* Box plot — horizontal, grade-based scale (e.g. Grade 3: 400–1000L; Grade 1: 0–600L) */}
+                          <div className="relative h-16 mb-1">
+                            <svg width="100%" height="64" viewBox="0 0 400 64" preserveAspectRatio="none" className="overflow-visible">
+                              <line x1="0" y1="32" x2="400" y2="32" stroke="#d1d5db" strokeWidth="1" strokeDasharray="4 2" />
+                              {lexileTicks.map((tick) => {
+                                const x = ((tick - LEX_MIN) / (lexileScaleMax - LEX_MIN)) * 400;
+                                return <g key={tick}><line x1={x} y1="28" x2={x} y2="36" stroke="#9ca3af" strokeWidth="1" /><text x={x} y="54" fill="#6b7280" fontSize="10" textAnchor="middle">{tick}L</text></g>;
+                              })}
+                              <line x1={xScale(profile.lowest)} y1="32" x2={boxLeft} y2="32" stroke="#4fc3f7" strokeWidth="1.5" />
+                              <rect x={boxLeft} y="14" width={boxWidth} height="36" fill="rgba(79,195,247,0.35)" stroke="#4fc3f7" strokeWidth="1.5" rx="2" />
+                              <line x1={xScale(profile.median)} y1="14" x2={xScale(profile.median)} y2="50" stroke="#1e40af" strokeWidth="2" />
+                              <line x1={boxLeft + boxWidth} y1="32" x2={xScale(profile.highest)} y2="32" stroke="#4fc3f7" strokeWidth="1.5" />
+                              <circle cx={xScale(profile.median)} cy="32" r="4" fill="#1e40af" />
+                            </svg>
+                            <div className="absolute top-0 -translate-y-1 -translate-x-1/2 text-center" style={{ left: `${(xScale(profile.median) / 400) * 100}%` }}>
+                              <span className="text-sm font-bold font-mono text-sky-600">{profile.median}L</span>
+                            </div>
+                          </div>
+                          {/* Stats */}
+                          <div className="grid grid-cols-3 gap-2 text-[11px] mb-4">
+                            <div><div className="text-gray-500">Median</div><div className="font-mono font-semibold text-gray-900">{profile.median}L</div><div className="text-gray-500">Lowest</div><div className="font-mono text-gray-700">{profile.lowest}L</div></div>
+                            <div><div className="text-gray-500">25th %</div><div className="font-mono font-semibold text-gray-900">{profile.p25}L</div><div className="text-gray-500">Highest</div><div className="font-mono text-gray-700">{profile.highest}L</div></div>
+                            <div><div className="text-gray-500">75th %</div><div className="font-mono font-semibold text-gray-900">{profile.p75}L</div><div className="text-gray-500">% At benchmark</div><div className="font-mono text-sky-600 font-semibold">{profile.atBenchmarkPct}%</div></div>
+                          </div>
+                          {/* Range breakdown bars */}
+                          <div className="space-y-2 mb-4">
+                            {profile.bands.map((b) => (
+                              <div key={b.label} className="flex items-center gap-2">
+                                <div className="flex-1 h-5 rounded overflow-hidden bg-gray-200 flex">
+                                  <div style={{ width: `${b.pct}%`, backgroundColor: b.color, minWidth: b.pct > 0 ? 4 : 0 }} />
+                                </div>
+                                <span className="text-[10px] text-gray-600 w-28 shrink-0">{b.label}{b.urgent ? ' – Urgent' : ''}</span>
+                                <span className="text-[10px] font-mono text-gray-500 w-6 text-right">{b.pct}%</span>
+                              </div>
+                            ))}
+                          </div>
+                          {/* Summary */}
+                          <div className="rounded-lg bg-gray-100 border border-gray-200 p-2.5 text-[11px] text-gray-700 leading-relaxed">
+                            {profile.summary}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  });
+                })()}
+              </div>
+
+              {/* Lexile Growth Over Time + Benchmark Status by Grade — white background */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mt-6">
+                {/* Left: Lexile Growth Over Time line chart */}
+                <div className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
+                  <h3 className="text-[13px] font-semibold text-gray-900 mb-0.5">
+                    Lexile Growth Over Time{selectedGrades.length === 1 && grades.length ? ` – ${(grades.find((g) => g.id === selectedGrades[0])?.display_name || 'Selected Grade')}` : ''}
+                  </h3>
+                  <p className="text-[11px] text-gray-500 mb-3">Median Lexile score across assessment periods</p>
+                  {(() => {
+                    if (selectedGrades.length !== 1) {
+                      return <p className="text-xs text-gray-500 py-6">Select exactly one grade to see growth over time.</p>;
+                    }
+                    if (lexileGrowthOverTimeLoading) {
+                      return <p className="text-xs text-gray-500 py-6">Loading growth trend…</p>;
+                    }
+                    const periods = lexileGrowthOverTimeData?.periods ?? [];
+                    if (!periods.length) {
+                      return <p className="text-xs text-gray-500 py-6">No growth-over-time data available for this grade yet.</p>;
+                    }
+
+                    const benchmarkFloor = lexileGrowthOverTimeData?.benchmarkFloor ?? null;
+                    const selectedSchoolIds = selectedSchools.length ? selectedSchools : [];
+                    const schoolSeries =
+                      selectedSchoolIds.length > 0
+                        ? selectedSchoolIds.map((sid, idx) => ({
+                            key: `s_${sid}`,
+                            id: sid,
+                            name: schoolNamesMapStable[sid] || `School ${sid}`,
+                            color: LEXILE_SCHOOL_COLORS[idx % LEXILE_SCHOOL_COLORS.length]
+                          }))
+                        : [];
+
+                    const growthChartData = periods.map((p) => {
+                      const row: Record<string, string | number | null> = {
+                        period: p.label,
+                        district: p.district?.median ?? null,
+                      };
+                      if (benchmarkFloor != null) row.benchmark = benchmarkFloor;
+                      for (const s of schoolSeries) {
+                        const med = p.bySchool?.find((x) => x.schoolId === s.id)?.median ?? null;
+                        row[s.key] = med;
+                      }
+                      return row;
+                    });
+
+                    const allVals: number[] = [];
+                    for (const r of growthChartData) {
+                      for (const k of Object.keys(r)) {
+                        const v = r[k];
+                        if (typeof v === 'number' && !isNaN(v)) allVals.push(v);
+                      }
+                    }
+                    const minV = allVals.length ? Math.min(...allVals) : 0;
+                    const maxV = allVals.length ? Math.max(...allVals) : 1000;
+                    const yMin = Math.max(0, Math.floor((minV - 50) / 50) * 50);
+                    const yMax = Math.ceil((maxV + 50) / 50) * 50;
+
+                    const first = growthChartData[0] || null;
+                    const last = growthChartData[growthChartData.length - 1] || null;
+                    const delta = (k: string) => {
+                      const a = first && typeof first[k] === 'number' ? Number(first[k]) : null;
+                      const b = last && typeof last[k] === 'number' ? Number(last[k]) : null;
+                      if (a == null || b == null) return null;
+                      return b - a;
+                    };
+                    const districtDelta = delta('district');
+                    const bestSchool = schoolSeries
+                      .map((s) => ({ ...s, d: delta(s.key) }))
+                      .filter((x) => x.d != null)
+                      .sort((a, b) => Number(b.d) - Number(a.d))[0];
+
+                    return (
+                      <>
+                        <div ref={lexileGrowthChartContainerRef} className="h-[220px] w-full" style={{ minWidth: 320 }}>
+                          {lexileGrowthChartWidth > 0 && (
+                            <LineChart width={lexileGrowthChartWidth} height={220} data={growthChartData} margin={LEXILE_GROWTH_MARGIN}>
+                              <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
+                              <XAxis dataKey="period" tick={LEXILE_GROWTH_X_TICK} axisLine={LEXILE_AXIS_LINE} tickLine={LEXILE_AXIS_LINE} />
+                              <YAxis domain={[yMin, yMax]} tick={LEXILE_GROWTH_Y_TICK} width={38} axisLine={LEXILE_AXIS_LINE} tickLine={LEXILE_AXIS_LINE} />
+                              <Tooltip formatter={(v: number) => `${v}L`} contentStyle={LEXILE_GROWTH_TOOLTIP_STYLE} />
+                              <Legend wrapperStyle={{ fontSize: 11 }} />
+                              <Line type="monotone" dataKey="district" name="District" stroke="#2563eb" strokeWidth={2} dot={LEXILE_DOT_MED} connectNulls isAnimationActive={false} />
+                              {schoolSeries.map((s) => (
+                                <Line key={s.key} type="monotone" dataKey={s.key} name={s.name} stroke={s.color} strokeWidth={2} dot={LEXILE_DOT_MED} connectNulls isAnimationActive={false} />
+                              ))}
+                              {benchmarkFloor != null && (
+                                <Line type="monotone" dataKey="benchmark" name="Benchmark floor" stroke="#f59e0b" strokeWidth={2} strokeDasharray="6 4" dot={LEXILE_DOT_SMALL} connectNulls isAnimationActive={false} />
+                              )}
+                            </LineChart>
+                          )}
+                        </div>
+                        <div className="mt-3 rounded-lg bg-gray-50 border border-gray-200 p-3">
+                          <p className="text-[11px] font-semibold text-gray-700 mb-2">Growth Insights</p>
+                          <ul className="space-y-1.5 text-[11px] text-gray-600">
+                            <li className="flex gap-2">
+                              <span className="text-amber-500 shrink-0">→</span>
+                              District change: <span className="font-mono font-semibold">{districtDelta == null ? '—' : `${districtDelta >= 0 ? '+' : ''}${districtDelta}L`}</span> from {first?.period ?? 'start'} to {last?.period ?? 'end'}.
+                            </li>
+                            {bestSchool ? (
+                              <li className="flex gap-2">
+                                <span className="text-amber-500 shrink-0">→</span>
+                                Biggest change: <span className="font-semibold">{bestSchool.name}</span> ({bestSchool.d != null ? `${bestSchool.d >= 0 ? '+' : ''}${bestSchool.d}L` : '—'}).
+                              </li>
+                            ) : (
+                              <li className="flex gap-2"><span className="text-amber-500 shrink-0">→</span>Select schools to compare growth lines.</li>
+                            )}
+                            {benchmarkFloor != null ? (
+                              <li className="flex gap-2"><span className="text-amber-500 shrink-0">→</span>Dashed line shows the grade’s benchmark floor ({benchmarkFloor}L).</li>
+                            ) : null}
+                          </ul>
+                        </div>
+                      </>
+                    );
+                  })()}
+                </div>
+
+                {/* Right: Benchmark Status by Grade table */}
+                <div className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
+                  <h3 className="text-[13px] font-semibold text-gray-900 mb-3">
+                    Benchmark Status by Grade{selectedSchools.length ? ' – Selected Schools' : ' – District'}
+                  </h3>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-[11px] border-collapse">
+                      <thead>
+                        <tr className="border-b border-gray-200">
+                          <th className="text-left py-2 px-2 font-semibold text-gray-600">Grade</th>
+                          <th className="text-left py-2 px-2 font-semibold text-gray-600">Benchmark</th>
+                          <th className="text-left py-2 px-2 font-semibold text-gray-600">District</th>
+                          {selectedSchools.map((sid) => (
+                            <th key={sid} className="text-left py-2 px-2 font-semibold text-gray-600">{schoolNamesMapStable[sid] || `School ${sid}`}</th>
+                          ))}
+                          <th className="text-left py-2 px-2 font-semibold text-gray-600">At Bench.</th>
+                          <th className="text-left py-2 px-2 font-semibold text-gray-600">Gap</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {(() => {
+                          if (lexileAggregateLoading) {
+                            return (
+                              <tr><td colSpan={6 + selectedSchools.length} className="py-6 text-center text-xs text-gray-500">Loading benchmark status…</td></tr>
+                            );
+                          }
+                          const rows = (lexileAggregateData?.grades ?? []).filter((g) => (g.district?.n ?? 0) > 0 && g.district.median != null);
+                          if (!rows.length) {
+                            return (
+                              <tr><td colSpan={6 + selectedSchools.length} className="py-6 text-center text-xs text-gray-500">No benchmark status data available yet.</td></tr>
+                            );
+                          }
+                          const statusClassForMedian = (median: number | null, bMin: number, bMax: number) => {
+                            if (median == null) return 'bg-gray-100 text-gray-500';
+                            if (median >= bMin && median <= bMax) return 'bg-sky-100 text-sky-700';
+                            if (median > bMax) return 'bg-violet-100 text-violet-700';
+                            const diff = bMin - median;
+                            return diff < 50 ? 'bg-amber-100 text-amber-700' : 'bg-rose-100 text-rose-700';
+                          };
+                          const gapBadge = (median: number | null, floor: number) => {
+                            if (median == null) return { text: '—', cls: 'bg-gray-100 text-gray-600' };
+                            const diff = floor - median;
+                            if (diff <= 0) return { text: '✔ On track', cls: 'bg-emerald-100 text-emerald-700' };
+                            if (diff <= 50) return { text: '↗ Monitor', cls: 'bg-sky-100 text-sky-700' };
+                            if (diff <= 100) return { text: '↗ Reinforce', cls: 'bg-sky-100 text-sky-700' };
+                            return { text: '↗ Priority', cls: 'bg-rose-100 text-rose-700' };
+                          };
+                          return rows.map((g) => {
+                            const isSelectedGrade = selectedGrades.length === 1 && g.gradeId === selectedGrades[0];
+                            const districtMed = g.district?.median ?? null;
+                            const gap = gapBadge(districtMed, g.benchmarkFloor);
+                            return (
+                              <tr key={g.gradeLevel} className={`border-b border-gray-100 ${isSelectedGrade ? 'bg-sky-50/60' : ''}`}>
+                                <td className="py-2 px-2 font-medium text-gray-900">{`Gr ${g.gradeLevel}`}</td>
+                                <td className="py-2 px-2 text-gray-600">{`${g.benchmarkMin}-${g.benchmarkMax}L`}</td>
+                                <td className="py-2 px-2">
+                                  <span className={`inline-block px-1.5 py-0.5 rounded font-mono ${statusClassForMedian(districtMed, g.benchmarkMin, g.benchmarkMax)}`}>{districtMed == null ? '—' : `${districtMed}L`}</span>
+                                </td>
+                                {selectedSchools.map((sid) => {
+                                  const s = g.bySchool?.find((x) => x.schoolId === sid);
+                                  const med = s?.median ?? null;
+                                  return (
+                                    <td key={sid} className="py-2 px-2">
+                                      <span className={`inline-block px-1.5 py-0.5 rounded font-mono ${statusClassForMedian(med, g.benchmarkMin, g.benchmarkMax)}`}>{med == null ? '—' : `${med}L`}</span>
+                                    </td>
+                                  );
+                                })}
+                                <td className="py-2 px-2 font-mono text-gray-700">{g.district?.atBenchmarkPct != null ? `${g.district.atBenchmarkPct}%` : '—'}</td>
+                                <td className="py-2 px-2"><span className={`inline-block px-1.5 py-0.5 rounded text-[10px] font-medium ${gap.cls}`}>{gap.text}</span></td>
+                              </tr>
+                            );
+                          });
+                        })()}
+                      </tbody>
+                    </table>
+                  </div>
+                  <div className="flex flex-wrap gap-3 mt-3 pt-3 border-t border-gray-200 text-[10px] text-gray-600">
+                    <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded bg-sky-200" /> Within benchmark</span>
+                    <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded bg-amber-200" /> &lt;50L below</span>
+                    <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded bg-rose-200" /> 50L+ below</span>
+                    <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded bg-violet-200" /> Above benchmark</span>
+                  </div>
+                </div>
+              </div>
+            </>
+          ) : (
+            <p className="text-sm text-gray-500 py-8 text-center">No Lexile data for the selected filters. Ensure English assessments are completed (Lexile is estimated for English only). Select one grade and two or more schools for full reports.</p>
+          )}
+            </>
+          )}
         </>
       )}
-      {/* {reportSubSection === 'growth' && (
+      {reportSubSection === 'growth' && (() => {
+        const ns = selectedSchools.length;
+        const ng = selectedGrades.length;
+        const growthMode: 'district' | 'focus' | 'compare' =
+          ns === 0 && ng === 0 ? 'district' : ns + ng === 1 ? 'focus' : 'compare';
+        const growthModeLabel = growthMode === 'district' ? 'District Overview' : growthMode === 'focus' ? 'Single Focus' : 'Comparative';
+        const focusSchoolName = ns === 1 && schools.length ? (schools.find((s) => s.id === selectedSchools[0])?.name ?? `School ${selectedSchools[0]}`) : '';
+        const focusGradeName = ng === 1 && grades.length ? (grades.find((g) => g.id === selectedGrades[0])?.display_name ?? `Grade`) : '';
+        return (
         <>
           <button type="button" onClick={() => setReportSubSection('overview')} className="mb-4 text-sm text-gray-500 hover:text-gray-700 flex items-center gap-1">← Overview</button>
-          <p className="text-gray-600">Growth Metric — content will be wired here.</p>
+          <div className="mb-4 flex flex-wrap items-center gap-3">
+            <div>
+              <h2 className="ar-title">Growth Metric</h2>
+              <p className="ar-subtitle flex items-center gap-1.5"><span className="w-1.5 h-1.5 rounded-full bg-sky-500 shrink-0" /> 100–350 Growth Metric · BOY = Beginning of Year · EOY = End of Year · 5 performance bands</p>
+            </div>
+            <span className={`ml-auto shrink-0 px-2.5 py-1 rounded-md text-xs font-semibold ${growthMode === 'district' ? 'bg-sky-100 text-sky-700' : growthMode === 'focus' ? 'bg-emerald-100 text-emerald-700' : 'bg-violet-100 text-violet-700'}`}>
+              {growthModeLabel}
+            </span>
+          </div>
+          <div className="ar-takeaway">
+            <span className="mr-2 text-sky-600">◈</span>
+            <span>
+              <strong>Key takeaway:</strong>{' '}
+              {growthMode === 'district' && (
+                growthData?.classAverages?.length || growthData?.schoolAverages?.length
+                  ? 'District overview: growth data loaded. Select one school to focus or multiple schools to compare.'
+                  : 'Select schools and a subject to see growth over time. All schools show positive growth in English when data is available.'
+              )}
+              {growthMode === 'focus' && (
+                growthData?.schoolAverages?.length
+                  ? `Single focus: viewing growth for ${focusSchoolName}. Select more schools to compare, or clear to see district.`
+                  : `Viewing ${focusSchoolName}. Load data by selecting subject and period.`
+              )}
+              {growthMode === 'compare' && (
+                growthData?.schoolAverages?.length
+                  ? `Comparing ${selectedSchools.length} schools. Growth Over Time chart and grade table reflect selected schools.`
+                  : 'Comparing multiple schools. Select subject and period to load comparison data.'
+              )}
+            </span>
+          </div>
+          <div className="ar-kpi-row mb-4">
+            {(() => {
+              const yoy = growthData?.comparisons?.yoyGrowthBySchool ?? [];
+              const districtGrowth = growthData?.comparisons?.districtGrowth ?? null;
+              const formatGrowth = (v: number | null) => v == null ? '—' : (v >= 0 ? `+${v}` : `${v}`);
+              const districtCard = (
+                <div key="district" className="ar-card">
+                  <div className="ar-card-value text-[18px]" style={{ color: '#6b7280' }}>{formatGrowth(districtGrowth)}</div>
+                  <div className="ar-card-label">District Avg Growth</div>
+                </div>
+              );
+              if (growthMode === 'district') {
+                const schoolCards = yoy.slice(0, 3).map((s, idx) => (
+                  <div key={s.schoolId} className="ar-card">
+                    <div className="ar-card-value text-[18px]" style={{ color: LEXILE_SCHOOL_COLORS[idx % LEXILE_SCHOOL_COLORS.length] }}>{formatGrowth(s.growth)}</div>
+                    <div className="ar-card-label">{s.schoolName} YoY Growth</div>
+                  </div>
+                ));
+                return <>{schoolCards}{districtCard}</>;
+              }
+              if (growthMode === 'focus' && (focusSchoolName || focusGradeName)) {
+                const focusSchoolId = selectedSchools.length === 1 ? selectedSchools[0] : null;
+                const focusRow = focusSchoolId ? yoy.find(s => s.schoolId === focusSchoolId) : null;
+                const growth = focusRow?.growth ?? districtGrowth;
+                return (
+                  <>
+                    <div className="ar-card">
+                      <div className="ar-card-value text-[18px]" style={{ color: '#4fc3f7' }}>{formatGrowth(growth)}</div>
+                      <div className="ar-card-label">{focusSchoolName || focusGradeName} YoY Growth</div>
+                    </div>
+                    {districtCard}
+                  </>
+                );
+              }
+              if (growthMode === 'compare') {
+                const schoolCards = selectedSchools.slice(0, 4).map((sid, idx) => {
+                  const s = yoy.find(x => x.schoolId === sid);
+                  const name = schoolNamesMapStable[sid] || s?.schoolName || `School ${sid}`;
+                  return (
+                    <div key={sid} className="ar-card">
+                      <div className="ar-card-value text-[18px]" style={{ color: LEXILE_SCHOOL_COLORS[idx % LEXILE_SCHOOL_COLORS.length] }}>{formatGrowth(s?.growth ?? null)}</div>
+                      <div className="ar-card-label">{name} YoY</div>
+                    </div>
+                  );
+                });
+                return <>{schoolCards}{districtCard}</>;
+              }
+              return null;
+            })()}
+          </div>
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 mb-4">
+            <div className="lg:col-span-2 ar-lexile-chart-card">
+              <h3 className="ar-lexile-chart-title">
+                {growthMode === 'district' && 'Growth Over Time — All Schools · District'}
+                {growthMode === 'focus' && `Growth Over Time — ${focusSchoolName || focusGradeName}`}
+                {growthMode === 'compare' && `Growth Over Time — Comparing ${Math.max(2, ns + ng)} Selections`}
+              </h3>
+              <p className="ar-lexile-chart-subtitle">English · Growth Metric Score progression across assessment periods</p>
+              {hasEnoughGrowthData && growthData ? (
+                <GrowthOverTimeChart data={growthData} schoolNamesMap={schoolNamesMapStable} />
+              ) : (
+                <div className="h-[240px] flex items-center justify-center text-gray-500 text-sm">
+                  {selectedSubjects.length === 0 ? 'Select a subject to load the growth chart.' : 'No growth data available for the selected filters yet.'}
+                </div>
+              )}
+            </div>
+            <div className="flex flex-col gap-3">
+              {growthMode === 'compare' ? (
+                <>
+                  <div className="ar-lexile-chart-card">
+                    <h3 className="ar-lexile-chart-title mb-3">EOY Score Comparison by Grade</h3>
+                    {(() => {
+                      const gc = growthData?.comparisons?.gradeComparisons ?? [];
+                      if (!gc.length || selectedSchools.length < 2) {
+                        return <p className="text-xs text-gray-500 py-2">Select 2+ schools to compare EOY scores by grade.</p>;
+                      }
+                      const data = gc.map((g) => {
+                        const row: Record<string, string | number | null> = { grade: g.gradeLevel != null ? `Gr ${g.gradeLevel}` : g.gradeName };
+                        for (const s of g.bySchool) row[s.schoolName] = s.eoyAvg ?? null;
+                        return row;
+                      });
+                      const schoolKeys = [...new Set(gc.flatMap((g) => g.bySchool.map((s) => s.schoolName)))];
+                      return (
+                        <div className="h-[200px] w-full">
+                          <ResponsiveContainer width="100%" height="100%">
+                            <BarChart data={data} margin={{ top: 8, right: 12, left: 0, bottom: 24 }}>
+                              <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
+                              <XAxis dataKey="grade" tick={{ fontSize: 10 }} />
+                              <YAxis tick={{ fontSize: 10 }} />
+                              <Tooltip />
+                              <Legend wrapperStyle={{ fontSize: 10 }} />
+                              {schoolKeys.slice(0, 4).map((k, idx) => (
+                                <Bar key={k} dataKey={k} fill={LEXILE_SCHOOL_COLORS[idx % LEXILE_SCHOOL_COLORS.length]} isAnimationActive={false} />
+                              ))}
+                            </BarChart>
+                          </ResponsiveContainer>
+                        </div>
+                      );
+                    })()}
+                  </div>
+
+                  <div className="ar-lexile-chart-card">
+                    <h3 className="ar-lexile-chart-title mb-3">YoY Growth Rate Comparison</h3>
+                    {(() => {
+                      const ys = growthData?.comparisons?.yoyGrowthBySchool ?? [];
+                      if (!ys.length) return <p className="text-xs text-gray-500 py-2">No per-school YoY growth available yet.</p>;
+                      const data = ys.map((s) => ({ name: s.schoolName, growth: s.growth ?? null }));
+                      return (
+                        <div className="h-[180px] w-full">
+                          <ResponsiveContainer width="100%" height="100%">
+                            <BarChart data={data} margin={{ top: 8, right: 12, left: 0, bottom: 24 }}>
+                              <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
+                              <XAxis dataKey="name" tick={{ fontSize: 10 }} interval={0} angle={-25} height={50} textAnchor="end" />
+                              <YAxis tick={{ fontSize: 10 }} />
+                              <Tooltip formatter={(v: number) => (v != null ? `${v}` : '—')} />
+                              <Bar dataKey="growth" fill="#ab47bc" isAnimationActive={false} />
+                            </BarChart>
+                          </ResponsiveContainer>
+                        </div>
+                      );
+                    })()}
+                  </div>
+
+                  <div className="ar-lexile-chart-card">
+                    <h3 className="ar-lexile-chart-title mb-2">BOY → EOY Band Shift Comparison</h3>
+                    {(() => {
+                      const bs = growthData?.comparisons?.bandShiftBySchool ?? [];
+                      if (!bs.length) return <p className="text-xs text-gray-500 py-2">No band shift data available.</p>;
+                      return (
+                        <div className="flex flex-col gap-3">
+                          {bs.slice(0, 4).map((s, idx) => {
+                            const boy = s.boy ?? { red: 0, orange: 0, yellow: 0, green: 0, blue: 0 };
+                            const eoy = s.eoy ?? { red: 0, orange: 0, yellow: 0, green: 0, blue: 0 };
+                            const totalBoy = boy.red + boy.orange + boy.yellow + boy.green + boy.blue || 1;
+                            const totalEoy = eoy.red + eoy.orange + eoy.yellow + eoy.green + eoy.blue || 1;
+                            return (
+                              <div key={s.schoolId} className="rounded-lg border border-gray-200 bg-white p-3">
+                                <div className="text-xs font-semibold text-gray-800 mb-2" style={{ color: LEXILE_SCHOOL_COLORS[idx % LEXILE_SCHOOL_COLORS.length] }}>{s.schoolName}</div>
+                                <div className="text-[11px] text-gray-500 mb-1">BOY</div>
+                                <div className="flex h-3 rounded overflow-hidden mb-2">
+                                  <div className="h-full bg-rose-400" style={{ width: `${(boy.red / totalBoy) * 100}%` }} />
+                                  <div className="h-full bg-amber-400" style={{ width: `${(boy.orange / totalBoy) * 100}%` }} />
+                                  <div className="h-full bg-sky-400" style={{ width: `${(boy.yellow / totalBoy) * 100}%` }} />
+                                  <div className="h-full bg-emerald-400" style={{ width: `${(boy.green / totalBoy) * 100}%` }} />
+                                  <div className="h-full bg-violet-400" style={{ width: `${(boy.blue / totalBoy) * 100}%` }} />
+                                </div>
+                                <div className="text-[11px] text-gray-500 mb-1">EOY</div>
+                                <div className="flex h-3 rounded overflow-hidden">
+                                  <div className="h-full bg-rose-400" style={{ width: `${(eoy.red / totalEoy) * 100}%` }} />
+                                  <div className="h-full bg-amber-400" style={{ width: `${(eoy.orange / totalEoy) * 100}%` }} />
+                                  <div className="h-full bg-sky-400" style={{ width: `${(eoy.yellow / totalEoy) * 100}%` }} />
+                                  <div className="h-full bg-emerald-400" style={{ width: `${(eoy.green / totalEoy) * 100}%` }} />
+                                  <div className="h-full bg-violet-400" style={{ width: `${(eoy.blue / totalEoy) * 100}%` }} />
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      );
+                    })()}
+                  </div>
+                </>
+              ) : (
+                <>
+              <div className="ar-lexile-chart-card">
+                <h3 className="ar-lexile-chart-title mb-3">Assessment Completion</h3>
+                {completionByGradeLoading ? (
+                  <p className="text-xs text-gray-500 py-2">Loading…</p>
+                ) : completionByGrade?.grades?.length ? (
+                  <div className="flex flex-col gap-2">
+                    {[...completionByGrade.grades]
+                      .sort((a, b) => (a.grade ?? 0) - (b.grade ?? 0))
+                      .map((row) => {
+                        const pct = row.completionRate ?? 0;
+                        const barColor = pct >= 70 ? 'bg-emerald-500' : pct >= 50 ? 'bg-sky-500' : pct >= 40 ? 'bg-amber-500' : 'bg-rose-500';
+                        const label = row.gradeName?.replace(/^Grade\s+/i, 'Gr ') || (row.grade != null ? `Gr ${row.grade}` : '—');
+                        return (
+                          <div key={row.grade ?? row.gradeName ?? label} className="flex items-center gap-2">
+                            <span className="text-xs w-12 shrink-0">{label}</span>
+                            <div className="flex-1 h-2.5 bg-gray-200 rounded-full overflow-hidden">
+                              <div className={`h-full ${barColor} rounded-full transition-all`} style={{ width: `${Math.min(100, Math.max(0, pct))}%` }} />
+                            </div>
+                            <span className="text-xs font-mono w-10 text-right font-medium">{pct}%</span>
+                          </div>
+                        );
+                      })}
+                  </div>
+                ) : (
+                  <p className="text-xs text-gray-500 py-2">No completion data. Complete assessments to see rates by grade.</p>
+                )}
+              </div>
+              <div className="ar-lexile-chart-card">
+                <h3 className="ar-lexile-chart-title mb-2">BOY → EOY Band Shift</h3>
+                {(() => {
+                  const dist = growthData?.periodDistributions ?? [];
+                  const avgs = growthData?.districtAverages ?? growthData?.classAverages ?? [];
+                  const periods = dist.length >= 2 ? [dist[0], dist[dist.length - 1]] : dist.length === 1 ? [dist[0]] : [];
+                  const getAvg = (year: number, ap: string) => {
+                    const a = avgs.find((x: { year: number; assessmentPeriod: string }) => x.year === year && String(x.assessmentPeriod).toUpperCase() === String(ap).toUpperCase());
+                    return a?.averageRITScore ?? null;
+                  };
+                  if (periods.length === 0) {
+                    return <p className="text-xs text-gray-500 py-2">No band distribution data yet. Growth data will show BOY vs EOY once available.</p>;
+                  }
+                  const [first, second] = periods;
+                  const d1 = first.distributions || { red: 0, orange: 0, yellow: 0, green: 0, blue: 0 };
+                  const d2 = second?.distributions || { red: 0, orange: 0, yellow: 0, green: 0, blue: 0 };
+                  const avg1 = getAvg(first.year, first.assessmentPeriod) ?? '—';
+                  const avg2 = second ? getAvg(second.year, second.assessmentPeriod) ?? '—' : '—';
+                  const beg1 = d1.red ?? 0; const beg2 = d2.red ?? 0;
+                  const prof1 = (d1.green ?? 0) + (d1.blue ?? 0); const prof2 = (d2.green ?? 0) + (d2.blue ?? 0);
+                  const begChange = beg2 - beg1;
+                  const profChange = prof2 - prof1;
+                  const scoreGain = typeof avg2 === 'number' && typeof avg1 === 'number' ? (avg2 as number) - (avg1 as number) : null;
+                  const total1 = (d1.red ?? 0) + (d1.orange ?? 0) + (d1.yellow ?? 0) + (d1.green ?? 0) + (d1.blue ?? 0) || 1;
+                  const total2 = (d2.red ?? 0) + (d2.orange ?? 0) + (d2.yellow ?? 0) + (d2.green ?? 0) + (d2.blue ?? 0) || 1;
+                  return (
+                    <>
+                      <div className="text-[11px] text-gray-500 mb-1">{first.assessmentPeriod} {first.year} · Avg {avg1}</div>
+                      <div className="flex h-3 rounded overflow-hidden mb-2">
+                        <div className="h-full bg-rose-400" style={{ width: `${((d1.red ?? 0) / total1) * 100}%` }} />
+                        <div className="h-full bg-amber-400" style={{ width: `${((d1.orange ?? 0) / total1) * 100}%` }} />
+                        <div className="h-full bg-sky-400" style={{ width: `${((d1.yellow ?? 0) / total1) * 100}%` }} />
+                        <div className="h-full bg-emerald-400" style={{ width: `${((d1.green ?? 0) / total1) * 100}%` }} />
+                        <div className="h-full bg-violet-400" style={{ width: `${((d1.blue ?? 0) / total1) * 100}%` }} />
+                      </div>
+                      {second && (
+                        <>
+                          <div className="text-[11px] text-gray-500 mb-1">{second.assessmentPeriod} {second.year} · Avg {avg2}</div>
+                          <div className="flex h-3 rounded overflow-hidden mb-2">
+                            <div className="h-full bg-rose-400" style={{ width: `${((d2.red ?? 0) / total2) * 100}%` }} />
+                            <div className="h-full bg-amber-400" style={{ width: `${((d2.orange ?? 0) / total2) * 100}%` }} />
+                            <div className="h-full bg-sky-400" style={{ width: `${((d2.yellow ?? 0) / total2) * 100}%` }} />
+                            <div className="h-full bg-emerald-400" style={{ width: `${((d2.green ?? 0) / total2) * 100}%` }} />
+                            <div className="h-full bg-violet-400" style={{ width: `${((d2.blue ?? 0) / total2) * 100}%` }} />
+                          </div>
+                        </>
+                      )}
+                      {second && (
+                        <div className="mt-2 px-2.5 py-1.5 rounded border border-sky-200 bg-sky-50/50 text-xs text-gray-700">
+                          Beginning {begChange <= 0 ? '↓' : '↑'} {begChange <= 0 ? Math.abs(begChange) : begChange}%
+                          {' · '}Proficient+ {profChange >= 0 ? '↑' : '↓'} {profChange >= 0 ? '+' : ''}{profChange}%
+                          {typeof scoreGain === 'number' && <> · avg score gain {scoreGain >= 0 ? '+' : ''}{scoreGain}</>}
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
+              </div>
+                </>
+              )}
+            </div>
+          </div>
+          <div className="ar-lexile-chart-card">
+            <h3 className="ar-lexile-chart-title mb-3">
+              Grade-Wise Performance — English · 2024–25
+              {growthMode === 'district' && ' · All Schools'}
+              {growthMode === 'focus' && focusSchoolName && ` · ${focusSchoolName}`}
+              {growthMode === 'compare' && ` · Comparative`}
+            </h3>
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm border-collapse">
+                <thead>
+                  {growthMode === 'compare' ? (
+                    <tr className="border-b border-gray-200">
+                      <th className="text-left py-2 px-2 font-semibold text-gray-700">Grade</th>
+                      {selectedSchools.slice(0, 6).map((sid) => (
+                        <th key={sid} className="text-left py-2 px-2 font-semibold text-gray-700">{schoolNamesMapStable[sid] || `School ${sid}`}</th>
+                      ))}
+                      <th className="text-left py-2 px-2 font-semibold text-gray-700">District</th>
+                    </tr>
+                  ) : (
+                    <tr className="border-b border-gray-200"><th className="text-left py-2 px-2 font-semibold text-gray-700">Grade</th><th className="text-left py-2 px-2 font-semibold text-gray-700">Students</th><th className="text-left py-2 px-2 font-semibold text-gray-700">BOY Avg</th><th className="text-left py-2 px-2 font-semibold text-gray-700">EOY Avg</th><th className="text-left py-2 px-2 font-semibold text-gray-700">Growth</th><th className="text-left py-2 px-2 font-semibold text-gray-700">Band</th><th className="text-left py-2 px-2 font-semibold text-gray-700">Proficient+</th><th className="text-left py-2 px-2 font-semibold text-gray-700">Action</th></tr>
+                  )}
+                </thead>
+                <tbody>
+                  {(() => {
+                    if (growthMode === 'compare') {
+                      const gc = growthData?.comparisons?.gradeComparisons ?? [];
+                      if (!gc.length) {
+                        return <tr><td colSpan={2 + Math.min(6, selectedSchools.length)} className="py-6 text-center text-xs text-gray-500">No comparative grade data available for the selected filters.</td></tr>;
+                      }
+                      // District fallback: use classAverages/districtAverages deltas if present (overall, not per-grade)
+                      return gc.map((g) => {
+                        const label = g.gradeLevel != null ? `Gr ${g.gradeLevel}` : g.gradeName;
+                        return (
+                          <tr key={g.gradeId} className="border-b border-gray-100">
+                            <td className="py-2 px-2 font-medium text-gray-900">{label}</td>
+                            {selectedSchools.slice(0, 6).map((sid) => {
+                              const s = g.bySchool.find((x) => x.schoolId === sid);
+                              const eoy = s?.eoyAvg;
+                              const boy = s?.boyAvg;
+                              const growth = s?.growth;
+                              return (
+                                <td key={sid} className="py-2 px-2">
+                                  <div className="font-mono text-gray-800">{eoy == null ? '—' : `${eoy}`}</div>
+                                  <div className="text-[10px] text-gray-500">
+                                    {boy == null || growth == null ? '—' : `BOY ${boy} → +${growth}`}
+                                  </div>
+                                </td>
+                              );
+                            })}
+                            <td className="py-2 px-2 text-gray-500 text-xs">—</td>
+                          </tr>
+                        );
+                      });
+                    }
+                    return [{ grade: 'Grade 3', n: 267, boy: 188, eoy: 208, growth: '+20', band: 'Developing', pct: '24%', action: 'Priority' }, { grade: 'Grade 4', n: 274, boy: 214, eoy: 231, growth: '+17', band: 'Approaching', pct: '38%', action: 'Reinforce' }, { grade: 'Grade 5', n: 256, boy: 233, eoy: 247, growth: '+14', band: 'Approaching', pct: '46%', action: 'Monitor' }, { grade: 'Grade 6', n: 241, boy: 248, eoy: 263, growth: '+15', band: 'Proficient', pct: '52%', action: 'Maintain' }, { grade: 'Grade 7', n: 246, boy: 261, eoy: 278, growth: '+17', band: 'Proficient', pct: '57%', action: 'Maintain' }].map((r) => (
+                      <tr key={r.grade} className="border-b border-gray-100"><td className="py-2 px-2">{r.grade}</td><td className="py-2 px-2">{r.n}</td><td className="py-2 px-2">{r.boy}</td><td className="py-2 px-2">{r.eoy}</td><td className="py-2 px-2"><span className="text-emerald-600 font-medium">{r.growth}</span></td><td className="py-2 px-2"><span className="px-1.5 py-0.5 rounded text-xs bg-sky-100 text-sky-700">{r.band}</span></td><td className="py-2 px-2">{r.pct}</td><td className="py-2 px-2"><span className="text-xs text-gray-600">{r.action}</span></td></tr>
+                    ));
+                  })()}
+                </tbody>
+              </table>
+            </div>
+          </div>
         </>
-      )}
-      {reportSubSection === 'student-analysis' && (
-        <>
-          <button type="button" onClick={() => setReportSubSection('overview')} className="mb-4 text-sm text-gray-500 hover:text-gray-700 flex items-center gap-1">← Overview</button>
-          <p className="text-gray-600">Student Analysis — content will be wired here.</p>
-        </>
-      )} */}
+        );
+      })()}
+      {reportSubSection === 'student-analysis' && (() => {
+        const saMode = selectedStudents.length === 0 ? 'roster' : selectedStudents.length === 1 ? 'profile' : 'compare';
+        const rosterRows = studentAnalysisRosterRows;
+        const bandCounts = rosterRows.reduce((acc, r) => {
+          acc[r.band] = (acc[r.band] || 0) + 1;
+          return acc;
+        }, {} as Record<string, number>);
+        const interventionUrgent = rosterRows.filter((r) => r.band === 'Beginning' || r.growth < 0).sort((a, b) => a.score - b.score);
+        const interventionAtRisk = rosterRows.filter((r) => r.band === 'Developing' && r.growth < 10).slice(0, 3);
+        const scatterData = rosterRows.map((r) => ({ ...r, x: r.score, y: r.growth, fill: r.bandColor }));
+        const selectedRows = selectedStudents
+          .map((id) => rosterRows.find((row) => row.studentId === id))
+          .filter(Boolean) as typeof rosterRows;
+        const subjectLabel = selectedSubjects.length === 1 && subjects.length
+          ? subjects.find((s) => s.id === selectedSubjects[0])?.name ?? 'Score'
+          : studentRosterGrowthData?.subjectName ?? 'Score';
+
+        return (
+          <>
+            <button type="button" onClick={() => setReportSubSection('overview')} className="mb-4 text-sm text-gray-500 hover:text-gray-700 flex items-center gap-1">← Overview</button>
+            <div className="mb-2">
+              <h2 className="text-xl font-semibold text-gray-900">Student Analysis</h2>
+              <p className="text-sm text-gray-500 flex items-center gap-1.5 mt-0.5">
+                <span className="w-1.5 h-1.5 rounded-full bg-sky-500 shrink-0" />
+                Individual student performance · Select students from the dropdown to compare or view profile
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 mb-4">
+              <span className={`text-xs font-semibold px-2 py-1 rounded-lg ${saMode === 'roster' ? 'bg-sky-100 text-sky-700' : saMode === 'profile' ? 'bg-emerald-100 text-emerald-700' : 'bg-violet-100 text-violet-700'}`}>
+                {saMode === 'roster' ? 'Roster View' : saMode === 'profile' ? 'Student Profile' : `Comparing ${selectedStudents.length} Students`}
+              </span>
+              {selectedStudents.length > 0 && (
+                <button type="button" onClick={() => setSelectedStudents([])} className="text-xs text-gray-500 hover:text-gray-700 border border-gray-300 rounded-lg px-2 py-1">
+                  ✕ Deselect all
+                </button>
+              )}
+            </div>
+            <div className="bg-sky-50 border border-sky-200 rounded-lg p-3 mb-4 text-sm text-gray-700">
+              <strong className="text-sky-700">Key takeaway:</strong>{' '}
+              {saMode === 'roster' && (
+                <>Roster · {rosterRows.length} students shown. {Object.entries(bandCounts).map(([b, n]) => `${n} ${b}`).join(', ')}. Select 1 student for profile or 2–4 to compare.</>
+              )}
+              {saMode === 'profile' && selectedRows[0] && (
+                <>{selectedRows[0].name} · {selectedRows[0].band} · {selectedRows[0].gradeName}: {subjectLabel} {selectedRows[0].score}, YoY growth {selectedRows[0].growth >= 0 ? '+' : ''}{selectedRows[0].growth}. Select another student in the filter to compare.</>
+              )}
+              {saMode === 'compare' && (
+                <>Comparing {selectedRows.map((r) => r.name).join(' · ')} — side-by-side scores, growth, and competency below.</>
+              )}
+            </div>
+
+            {/* ROSTER MODE */}
+            {saMode === 'roster' && (
+              <>
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-4">
+                  <div className="bg-white rounded-xl border border-gray-200 p-4 shadow-sm">
+                    <h3 className="text-sm font-semibold text-gray-800 mb-1">Student Scatter — Score vs YoY Growth</h3>
+                    <p className="text-[11px] text-gray-500 mb-2">Each dot = one student · colour = band</p>
+                    {scatterData.length > 0 ? (
+                      <ResponsiveContainer width="100%" height={220}>
+                        <ScatterChart margin={{ top: 12, right: 12, left: 12, bottom: 28 }}>
+                          <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
+                          <XAxis type="number" dataKey="x" name="Score" domain={['auto', 'auto']} tick={{ fontSize: 11 }} />
+                          <YAxis type="number" dataKey="y" name="Growth" domain={['auto', 'auto']} tick={{ fontSize: 11 }} />
+                          <ZAxis type="number" dataKey="score" range={[50, 400]} />
+                          <Tooltip
+                            cursor={{ strokeDasharray: '3 3' }}
+                            content={({ active, payload }) => {
+                              if (!active || !payload?.length) return null;
+                              const p = payload[0].payload as { name: string; x: number; y: number; band: string };
+                              return (
+                                <div className="bg-white border border-gray-200 rounded-lg shadow-lg px-3 py-2 text-sm">
+                                  <div className="font-semibold text-gray-900 border-b border-gray-100 pb-1 mb-1">{p.name}</div>
+                                  <div className="text-gray-600">Score: <span className="font-mono font-semibold">{p.x}</span></div>
+                                  <div className="text-gray-600">YoY Growth: <span className="font-mono font-semibold">{p.y >= 0 ? '+' : ''}{p.y}</span></div>
+                                  <div className="text-gray-500 text-xs mt-0.5">{p.band}</div>
+                                </div>
+                              );
+                            }}
+                          />
+                          <Scatter data={scatterData} fill="#4fc3f7" name="Students" />
+                        </ScatterChart>
+                      </ResponsiveContainer>
+                    ) : (
+                      <div className="h-[220px] flex items-center justify-center text-gray-500 text-sm">Select school(s) and grade(s) to load students. No score data yet.</div>
+                    )}
+                    <div className="flex gap-3 mt-2 flex-wrap text-[11px] text-gray-500">
+                      {['Beginning', 'Developing', 'Approaching', 'Proficient', 'Advanced'].map((b) => (
+                        <span key={b} className="flex items-center gap-1"><span className="w-2 h-2 rounded" style={{ backgroundColor: BAND_COLORS[b] || '#9ca3af' }} />{b}</span>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="flex flex-col gap-3">
+                    <div className="bg-white rounded-xl border border-gray-200 p-4 shadow-sm">
+                      <h3 className="text-sm font-semibold text-gray-800 mb-2">Band Distribution</h3>
+                      <div className="space-y-2">
+                        {['Beginning', 'Developing', 'Approaching', 'Proficient', 'Advanced'].map((b) => {
+                          const n = bandCounts[b] || 0;
+                          const pct = rosterRows.length > 0 ? Math.round((n / rosterRows.length) * 100) : 0;
+                          return (
+                            <div key={b} className="flex items-center gap-2">
+                              <span className="text-xs w-20 shrink-0" style={{ color: BAND_COLORS[b] }}>{b}</span>
+                              <div className="flex-1 h-2 bg-gray-100 rounded overflow-hidden"><div className="h-full rounded" style={{ width: `${pct}%`, backgroundColor: BAND_COLORS[b] }} /></div>
+                              <span className="text-xs font-mono w-8" style={{ color: BAND_COLORS[b] }}>{n}</span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                    <div className="bg-white rounded-xl border border-gray-200 p-4 shadow-sm border-l-4 border-l-rose-300">
+                      <h3 className="text-sm font-semibold text-rose-700 mb-2">Intervention Priority</h3>
+                      <div className="flex flex-col gap-2">
+                        {[...interventionUrgent.map((s) => ({ ...s, tag: 'Urgent' as const })), ...interventionAtRisk.map((s) => ({ ...s, tag: 'Monitor' as const }))].slice(0, 5).map((s) => (
+                          <div key={s.studentId} className="flex items-center justify-between p-2 rounded-lg border border-gray-100 bg-gray-50/50">
+                            <div>
+                              <div className="text-xs font-semibold">{s.name} — {s.gradeName}, {s.schoolName}</div>
+                              <div className="text-[11px] text-gray-500">Score: {s.score} · Growth: {s.growth >= 0 ? '+' : ''}{s.growth}</div>
+                            </div>
+                            <button type="button" onClick={() => setSelectedStudents((prev) => prev.includes(s.studentId) ? prev : prev.length < 4 ? [...prev, s.studentId] : prev)} className="text-[10px] font-semibold text-sky-600 hover:underline">Profile</button>
+                          </div>
+                        ))}
+                        {interventionUrgent.length === 0 && interventionAtRisk.length === 0 && (
+                          <p className="text-xs text-gray-500">No urgent cases in current filter.</p>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <div className="bg-white rounded-xl border border-gray-200 p-4 shadow-sm mb-4">
+                  <div className="flex items-center justify-between mb-2">
+                    <h3 className="text-sm font-semibold text-gray-800">Student Roster <span className="text-xs font-normal text-gray-500">({rosterRows.length} students · {selectedStudents.length} selected)</span></h3>
+                    <p className="text-[11px] text-gray-500">Select students from the filter dropdown for profile or compare.</p>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-sm border-collapse">
+                      <thead><tr className="border-b border-gray-200"><th className="text-left py-2 px-2 font-semibold text-gray-600 text-xs">Student</th><th className="text-left py-2 px-2 font-semibold text-gray-600 text-xs">School</th><th className="text-left py-2 px-2 font-semibold text-gray-600 text-xs">Grade</th><th className="text-left py-2 px-2 font-semibold text-gray-600 text-xs">{subjectLabel}</th><th className="text-left py-2 px-2 font-semibold text-gray-600 text-xs">Band</th><th className="text-left py-2 px-2 font-semibold text-gray-600 text-xs">Growth</th><th className="text-left py-2 px-2 font-semibold text-gray-600 text-xs">Lexile</th><th className="text-left py-2 px-2 font-semibold text-gray-600 text-xs">Weak Area</th></tr></thead>
+                      <tbody>
+                        {rosterRows.map((row) => {
+                          const isSelected = selectedStudents.includes(row.studentId);
+                          return (
+                          <tr
+                            key={row.studentId}
+                            className={`border-b border-gray-100 cursor-pointer transition-colors ${isSelected ? 'bg-sky-100/70' : 'hover:bg-sky-50/50'}`}
+                            onClick={() => setSelectedStudents((prev) => isSelected ? prev.filter((id) => id !== row.studentId) : prev.length < 4 ? [...prev, row.studentId] : prev)}
+                          >
+                            <td className="py-2 px-2 font-medium">{row.name}</td>
+                            <td className="py-2 px-2">{row.schoolName}</td>
+                            <td className="py-2 px-2">{row.gradeName}</td>
+                            <td className="py-2 px-2 font-mono font-semibold" style={{ color: row.bandColor }}>{row.score}</td>
+                            <td className="py-2 px-2"><span className="px-1.5 py-0.5 rounded text-xs" style={{ backgroundColor: `${row.bandColor}20`, color: row.bandColor }}>{row.band}</span></td>
+                            <td className="py-2 px-2"><span className={row.growth >= 0 ? 'text-emerald-600' : 'text-rose-600'}>{row.growth >= 0 ? '+' : ''}{row.growth}</span></td>
+                            <td className="py-2 px-2 text-gray-500">—</td>
+                            <td className="py-2 px-2 text-xs text-gray-500">—</td>
+                          </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </>
+            )}
+
+            {/* PROFILE MODE (1 student) */}
+            {saMode === 'profile' && selectedRows[0] && (() => {
+              const st = selectedRows[0];
+              const initials = st.name.split(' ').map((w) => w[0]).join('').slice(0, 2).toUpperCase();
+              const peerAvgScore = rosterRows.filter((r) => r.gradeName === st.gradeName && r.studentId !== st.studentId);
+              const avgScore = peerAvgScore.length ? Math.round(peerAvgScore.reduce((a, r) => a + r.score, 0) / peerAvgScore.length) : st.score;
+              const avgGrowth = peerAvgScore.length ? Math.round(peerAvgScore.reduce((a, r) => a + r.growth, 0) / peerAvgScore.length) : st.growth;
+              const periodLabels: { period: string; ritScore: number }[] = growthData?.studentScores?.length
+                ? (() => {
+                    const bySt = new Map<number, { period: string; ritScore: number }[]>();
+                    for (const p of growthData.studentScores as any[]) {
+                      const sid = p.studentId ?? p.student_id;
+                      if (sid == null) continue;
+                      const list = bySt.get(sid) ?? [];
+                      list.push({ period: p.period || `${p.assessmentPeriod} ${p.year}`, ritScore: Number(p.ritScore) });
+                      bySt.set(sid, list);
+                    }
+                    return bySt.get(st.studentId) ?? [];
+                  })()
+                : st.series.map((v, i) => ({ period: `P${i + 1}`, ritScore: v }));
+              const chartData = periodLabels.map((p) => ({ name: p.period, value: p.ritScore }));
+
+              return (
+                <>
+                  <div className="grid grid-cols-1 lg:grid-cols-[280px_1fr] gap-4 mb-4">
+                    <div className="bg-white rounded-xl border border-gray-200 p-4 shadow-sm flex flex-col gap-3">
+                      <div className="flex items-center gap-3">
+                        <div className="w-14 h-14 rounded-full flex items-center justify-center text-xl font-bold shrink-0" style={{ backgroundColor: `${st.bandColor}22`, color: st.bandColor, border: `2px solid ${st.bandColor}` }}>{initials}</div>
+                        <div>
+                          <div className="font-semibold text-gray-900">{st.name}</div>
+                          <div className="text-xs text-gray-500">{st.schoolName} · {st.gradeName}</div>
+                          <span className="inline-block mt-1 px-2 py-0.5 rounded text-xs" style={{ backgroundColor: `${st.bandColor}20`, color: st.bandColor }}>{st.band}</span>
+                        </div>
+                      </div>
+                      <div className="space-y-1.5 border-t border-gray-100 pt-2">
+                        <div className="flex justify-between text-xs"><span className="text-gray-500">Score</span><span className="font-mono font-semibold" style={{ color: st.bandColor }}>{st.score}</span></div>
+                        <div className="flex justify-between text-xs"><span className="text-gray-500">YoY Growth</span><span className={st.growth >= 0 ? 'text-emerald-600 font-semibold' : 'text-rose-600 font-semibold'}>{st.growth >= 0 ? '+' : ''}{st.growth}</span></div>
+                        <div className="flex justify-between text-xs"><span className="text-gray-500">Lexile</span><span>—</span></div>
+                        <div className="flex justify-between text-xs"><span className="text-gray-500">Weak area</span><span className="text-gray-600">—</span></div>
+                      </div>
+                      <div className="text-xs text-gray-600 border border-sky-100 bg-sky-50/50 rounded-lg p-2 mt-1">
+                        {st.growth < 0 ? 'Declining — requires urgent review.' : st.growth < 10 ? 'Slow growth — monitor and increase support.' : st.growth < 20 ? 'Steady growth — maintain approach.' : 'Exceptional growth — consider enrichment.'}
+                      </div>
+                    </div>
+                    <div className="space-y-4">
+                      <div className="bg-white rounded-xl border border-gray-200 p-4 shadow-sm">
+                        <h3 className="text-sm font-semibold text-gray-800 mb-2">{st.name} — Score History</h3>
+                        <p className="text-[11px] text-gray-500 mb-2">Growth metric across assessment periods</p>
+                        {chartData.length >= 2 ? (
+                          <ResponsiveContainer width="100%" height={160}>
+                            <LineChart data={chartData} margin={{ top: 8, right: 8, left: 8, bottom: 24 }}>
+                              <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
+                              <XAxis dataKey="name" tick={{ fontSize: 10 }} />
+                              <YAxis domain={['auto', 'auto']} tick={{ fontSize: 10 }} />
+                              <Tooltip />
+                              <Line type="monotone" dataKey="value" stroke={st.bandColor} strokeWidth={2} dot={{ r: 4 }} name="Score" />
+                            </LineChart>
+                          </ResponsiveContainer>
+                        ) : (
+                          <div className="h-[160px] flex items-center justify-center text-gray-500 text-sm">Not enough periods for chart.</div>
+                        )}
+                      </div>
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div className="bg-white rounded-xl border border-gray-200 p-4 shadow-sm">
+                          <h3 className="text-sm font-semibold text-gray-800 mb-2">Competency Breakdown</h3>
+                          <p className="text-xs text-gray-500">Per-competency data available when competency report is loaded for this cohort.</p>
+                        </div>
+                        <div className="bg-white rounded-xl border border-gray-200 p-4 shadow-sm">
+                          <h3 className="text-sm font-semibold text-gray-800 mb-2">Peer Comparison</h3>
+                          <div className="space-y-1.5 text-xs">
+                            <div className="flex justify-between"><span className="text-gray-500">Score vs grade avg</span><span className={st.score - avgScore > 5 ? 'text-emerald-600 font-semibold' : st.score - avgScore < -5 ? 'text-rose-600 font-semibold' : 'text-gray-600'}>{st.score - avgScore > 0 ? '+' : ''}{st.score - avgScore}</span></div>
+                            <div className="flex justify-between"><span className="text-gray-500">Growth vs grade avg</span><span className={st.growth - avgGrowth > 5 ? 'text-emerald-600' : st.growth - avgGrowth < -5 ? 'text-rose-600' : 'text-gray-600'}>{st.growth - avgGrowth > 0 ? '+' : ''}{st.growth - avgGrowth}</span></div>
+                          </div>
+                          <p className="text-xs text-gray-600 mt-2">{st.score > avgScore + 10 ? `${st.name} is above grade average.` : st.score < avgScore - 10 ? `${st.name} is below grade average — prioritise support.` : `${st.name} is close to grade average.`}</p>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                  <div className="bg-white rounded-xl border border-gray-200 p-4 shadow-sm">
+                    <h3 className="text-sm font-semibold text-gray-800 mb-2">Personalised Recommendations</h3>
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+                      <div className="border border-sky-100 rounded-lg p-3 bg-sky-50/30"><span className="font-semibold text-sky-700">Priority focus</span><p className="text-gray-600 mt-1">{st.band === 'Beginning' || st.growth < 0 ? 'Targeted intervention and review of core skills.' : 'Maintain current approach.'}</p></div>
+                      <div className="border border-amber-100 rounded-lg p-3 bg-amber-50/30"><span className="font-semibold text-amber-700">Growth strategy</span><p className="text-gray-600 mt-1">{st.growth < 10 ? 'Increase check-ins and set incremental targets.' : 'Continue current programme.'}</p></div>
+                      <div className="border border-emerald-100 rounded-lg p-3 bg-emerald-50/30"><span className="font-semibold text-emerald-700">Enrichment</span><p className="text-gray-600 mt-1">{st.band === 'Advanced' ? 'Consider peer-tutoring or advanced material.' : 'Use grade-level materials.'}</p></div>
+                    </div>
+                  </div>
+                </>
+              );
+            })()}
+
+            {/* COMPARE MODE (2–4 students) */}
+            {saMode === 'compare' && selectedRows.length >= 2 && (() => {
+              const colors = ['#4fc3f7', '#f06292', '#81c784', '#ab47bc'];
+              const seriesByStudent = selectedRows.map((r) => ({ name: r.name, data: r.series, color: colors[selectedRows.indexOf(r) % colors.length] }));
+              const allPeriods = seriesByStudent[0]?.data?.length ?? 0;
+              const compareChartData = Array.from({ length: allPeriods }, (_, i) => {
+                const point: Record<string, string | number> = { name: `P${i + 1}` };
+                seriesByStudent.forEach((s) => { point[s.name] = s.data[i] ?? 0; });
+                return point;
+              });
+
+              return (
+                <>
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-4">
+                    <div className="bg-white rounded-xl border border-gray-200 p-4 shadow-sm">
+                      <h3 className="text-sm font-semibold text-gray-800 mb-2">Score Progression Comparison</h3>
+                      {compareChartData.length >= 2 ? (
+                        <ResponsiveContainer width="100%" height={200}>
+                          <LineChart data={compareChartData} margin={{ top: 8, right: 8, left: 8, bottom: 24 }}>
+                            <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
+                            <XAxis dataKey="name" tick={{ fontSize: 10 }} />
+                            <YAxis domain={['auto', 'auto']} tick={{ fontSize: 10 }} />
+                            <Tooltip />
+                            {seriesByStudent.map((s) => (
+                              <Line key={s.name} type="monotone" dataKey={s.name} stroke={s.color} strokeWidth={2} dot={{ r: 3 }} name={s.name} />
+                            ))}
+                          </LineChart>
+                        </ResponsiveContainer>
+                      ) : (
+                        <div className="h-[200px] flex items-center justify-center text-gray-500 text-sm">Not enough data for chart.</div>
+                      )}
+                      <div className="flex gap-3 mt-2 flex-wrap text-[11px]">
+                        {selectedRows.map((r, i) => (
+                          <span key={r.studentId} className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full" style={{ backgroundColor: colors[i % colors.length] }} />{r.name}</span>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      {selectedRows.map((r, i) => (
+                        <div key={r.studentId} className="bg-white rounded-xl border p-3 shadow-sm" style={{ borderColor: `${colors[i % colors.length]}44` }}>
+                          <div className="text-xs font-semibold" style={{ color: colors[i % colors.length] }}>{r.name}</div>
+                          <div className="text-[10px] text-gray-500">{r.schoolName} · {r.gradeName}</div>
+                          <div className="text-2xl font-bold font-mono mt-1" style={{ color: r.bandColor }}>{r.score}</div>
+                          <div className="text-[10px] text-gray-500">{subjectLabel} · <span className={r.growth >= 0 ? 'text-emerald-600' : 'text-rose-600'}>{r.growth >= 0 ? '+' : ''}{r.growth}</span></div>
+                          <span className="inline-block mt-1 px-1.5 py-0.5 rounded text-[10px]" style={{ backgroundColor: `${r.bandColor}20`, color: r.bandColor }}>{r.band}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="bg-white rounded-xl border border-gray-200 p-4 shadow-sm mb-4">
+                    <h3 className="text-sm font-semibold text-gray-800 mb-2">Side-by-Side Comparison</h3>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-sm border-collapse">
+                        <thead>
+                          <tr className="border-b border-gray-200">
+                            <th className="text-left py-2 px-2 font-semibold text-gray-600 text-xs">Metric</th>
+                            {selectedRows.map((r, i) => (
+                              <th key={r.studentId} className="py-2 px-2 font-semibold text-xs" style={{ color: colors[i % colors.length] }}>{r.name}</th>
+                            ))}
+                            <th className="text-left py-2 px-2 font-semibold text-gray-600 text-xs">Leader</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {[
+                            { label: 'School', vals: selectedRows.map((r) => r.schoolName) },
+                            { label: 'Grade', vals: selectedRows.map((r) => r.gradeName) },
+                            { label: 'Score', vals: selectedRows.map((r) => r.score), numeric: true },
+                            { label: 'Growth', vals: selectedRows.map((r) => r.growth), numeric: true, signed: true },
+                            { label: 'Band', vals: selectedRows.map((r) => r.band) },
+                          ].map((row) => {
+                            const maxVal = row.numeric ? Math.max(...(row.vals as number[])) : null;
+                            return (
+                              <tr key={row.label} className="border-b border-gray-100">
+                                <td className="py-2 px-2 font-medium text-gray-600">{row.label}</td>
+                                {(row.vals as (string | number)[]).map((v, i) => (
+                                  <td key={i} className="py-2 px-2" style={row.numeric && v === maxVal ? { fontWeight: 700, color: colors[i % colors.length] } : undefined}>
+                                    {row.signed && typeof v === 'number' ? (v >= 0 ? `+${v}` : `${v}`) : String(v)}
+                                  </td>
+                                ))}
+                                <td className="py-2 px-2 text-gray-500 text-xs">
+                                  {row.numeric && maxVal != null ? `★ ${selectedRows[(row.vals as number[]).indexOf(maxVal)].name}` : '—'}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                    <div className="mt-3 p-3 bg-gray-50 rounded-lg border border-gray-100">
+                      <div className="text-xs font-semibold text-gray-800 mb-1">Comparison insights</div>
+                      <ul className="text-xs text-gray-600 list-disc list-inside space-y-0.5">
+                        <li>{selectedRows.reduce((a, b) => (a.score >= b.score ? a : b)).name} leads on score.</li>
+                        <li>{selectedRows.reduce((a, b) => (a.growth >= b.growth ? a : b)).name} shows highest growth.</li>
+                      </ul>
+                    </div>
+                  </div>
+                </>
+              );
+            })()}
+          </>
+        );
+      })()}
           </div>
         </div>
       </div>
@@ -2848,8 +4907,8 @@ const AdminReportsHub: React.FC<AdminReportsHubProps> = ({ schools, grades }) =>
               <GrowthOverTimeChart
                 data={growthData}
                 userRole="admin"
-                filters={{}}
-                schoolNamesMap={Object.fromEntries(schools.map((s) => [s.id, s.name]))}
+                filters={EMPTY_FILTERS}
+                schoolNamesMap={schoolNamesMapStable}
               />
             </div>
           )}
@@ -2942,7 +5001,7 @@ const AdminReportsHub: React.FC<AdminReportsHubProps> = ({ schools, grades }) =>
           {hasEnoughGrowthData && growthData && (
             <div className="bg-white rounded-xl border border-gray-200 p-6 shadow-sm mb-6">
               <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-4">Growth over time — all schools</p>
-              <GrowthOverTimeChart data={growthData} userRole="admin" filters={{}} schoolNamesMap={Object.fromEntries(schools.map((s) => [s.id, s.name]))} />
+              <GrowthOverTimeChart data={growthData} userRole="admin" filters={EMPTY_FILTERS} schoolNamesMap={schoolNamesMapStable} />
             </div>
           )}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -3009,7 +5068,7 @@ const AdminReportsHub: React.FC<AdminReportsHubProps> = ({ schools, grades }) =>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
               <div className="bg-white rounded-xl border border-gray-200 p-6">
                 <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-4">Growth over time</p>
-                {hasEnoughGrowthData && growthData && <GrowthOverTimeChart data={growthData} userRole="admin" filters={{}} schoolNamesMap={Object.fromEntries(schools.map((s) => [s.id, s.name]))} />}
+                {hasEnoughGrowthData && growthData && <GrowthOverTimeChart data={growthData} userRole="admin" filters={EMPTY_FILTERS} schoolNamesMap={schoolNamesMapStable} />}
               </div>
               <div className="bg-white rounded-xl border border-gray-200 p-6">
                 <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-4">Side-by-side summary</p>
@@ -3172,7 +5231,7 @@ const AdminReportsHub: React.FC<AdminReportsHubProps> = ({ schools, grades }) =>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             <div className="bg-white rounded-xl border border-gray-200 p-6">
               <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-4">Growth over time</p>
-              {hasEnoughGrowthData && growthData && <GrowthOverTimeChart data={growthData} userRole="admin" filters={{}} studentNamesMap={Object.fromEntries(filteredStudents.map((s) => [s.id, [s.firstName, s.lastName].filter(Boolean).join(' ') || s.username]))} />}
+              {hasEnoughGrowthData && growthData && <GrowthOverTimeChart data={growthData} userRole="admin" filters={EMPTY_FILTERS} studentNamesMap={studentNamesMapStable} />}
             </div>
             <div className="bg-white rounded-xl border border-gray-200 p-6">
               <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-4">Latest scores</p>

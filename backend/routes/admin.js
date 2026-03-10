@@ -25,6 +25,8 @@ import {
   postDokChartSummary,
   getDifficultyBandReport,
   getLexileDistributionReport,
+  getLexileAggregateReport,
+  getLexileGrowthOverTimeReport,
   postLexileChartSummary,
   getCompetencyGrowthTracking,
   getStudentCompetencyScores,
@@ -98,6 +100,8 @@ router.get('/analytics/dok-report', getDokReport);
 router.post('/analytics/dok-summary', postDokChartSummary);
 router.get('/analytics/difficulty-band-report', getDifficultyBandReport);
 router.get('/analytics/lexile-distribution', getLexileDistributionReport);
+router.get('/analytics/lexile-aggregate', getLexileAggregateReport);
+router.get('/analytics/lexile-growth-over-time', getLexileGrowthOverTimeReport);
 router.post('/analytics/lexile-summary', postLexileChartSummary);
 router.get('/analytics/competency-growth', getCompetencyGrowthTracking);
 router.get('/analytics/growth-data', getGrowthData);

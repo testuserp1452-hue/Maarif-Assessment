@@ -48,6 +48,15 @@ export function getLexileBenchmarkForGrade(gradeLevel) {
   if (gradeLevel == null || gradeLevel < 1 || gradeLevel > 12) return null;
   return K12_LEXILE_AT_BENCHMARK[gradeLevel] ?? null;
 }
+
+/** Chart display: benchmark floor and target per grade. Grade 1 uses 250L (benchmark) and 400L (target) per reference; others use AT BENCHMARK min/max. */
+export function getLexileChartBenchmarkForGrade(gradeLevel) {
+  if (gradeLevel == null || gradeLevel < 1 || gradeLevel > 12) return null;
+  const range = K12_LEXILE_AT_BENCHMARK[gradeLevel];
+  if (!range) return null;
+  if (gradeLevel === 1) return { floor: 250, target: 400 };
+  return { floor: range.min, target: range.max };
+}
 const MIN_RESPONSES_WITH_LEXILE = 3;
 const K_LEARNING_RATE = 0.3;
 const THETA_CONFIDENCE_HALF_WIDTH = 0.2;
