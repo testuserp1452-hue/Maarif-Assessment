@@ -312,6 +312,11 @@ const AdminReportsHub: React.FC<AdminReportsHubProps> = ({ schools, grades }) =>
     competencyMasteryBySchool?: Array<{ schoolId: number; schoolName: string; competencyMastery: any[] }>;
   } | null>(null);
   const [growthData, setGrowthData] = useState<GrowthOverTimeData | null>(null);
+  const [completionByGrade, setCompletionByGrade] = useState<{
+    grades: Array<{ grade: number; gradeName: string; completionRate: number; totalAssigned: number; totalCompleted: number }>;
+    summary?: { overallCompletionRate: number };
+  } | null>(null);
+  const [completionByGradeLoading, setCompletionByGradeLoading] = useState(false);
   const [competencyLoading, setCompetencyLoading] = useState(false);
   const [allCompetencies, setAllCompetencies] = useState<Array<{ id: number; parent_id?: number | null; code: string; name: string }>>([]);
   const [selectedFrameworkId, setSelectedFrameworkId] = useState<number | null>(null);
@@ -1078,6 +1083,23 @@ const AdminReportsHub: React.FC<AdminReportsHubProps> = ({ schools, grades }) =>
       .then(setGrowthData)
       .catch(() => setGrowthData(null));
   }, [selectedSchools, selectedGrades, selectedStudents, selectedSubjects]);
+
+  useEffect(() => {
+    if (reportSubSection !== 'growth') {
+      setCompletionByGrade((prev) => (prev ? null : prev));
+      setCompletionByGradeLoading(false);
+      return;
+    }
+    setCompletionByGradeLoading(true);
+    const schoolId = selectedSchools.length === 1 ? selectedSchools[0] : undefined;
+    adminAPI
+      .getAssessmentCompletionByGrade(schoolId)
+      .then((res: { grades?: Array<{ grade: number; gradeName: string; completionRate: number; totalAssigned: number; totalCompleted: number }>; summary?: { overallCompletionRate: number } }) => {
+        setCompletionByGrade(res?.grades?.length ? { grades: res.grades, summary: res.summary } : null);
+      })
+      .catch(() => setCompletionByGrade(null))
+      .finally(() => setCompletionByGradeLoading(false));
+  }, [reportSubSection, selectedSchools]);
 
   useEffect(() => {
     setDokLoading(true);
@@ -3816,105 +3838,365 @@ const AdminReportsHub: React.FC<AdminReportsHubProps> = ({ schools, grades }) =>
           )}
         </>
       )}
-      {reportSubSection === 'growth' && (
+      {reportSubSection === 'growth' && (() => {
+        const ns = selectedSchools.length;
+        const ng = selectedGrades.length;
+        const growthMode: 'district' | 'focus' | 'compare' =
+          ns === 0 && ng === 0 ? 'district' : ns + ng === 1 ? 'focus' : 'compare';
+        const growthModeLabel = growthMode === 'district' ? 'District Overview' : growthMode === 'focus' ? 'Single Focus' : 'Comparative';
+        const focusSchoolName = ns === 1 && schools.length ? (schools.find((s) => s.id === selectedSchools[0])?.name ?? `School ${selectedSchools[0]}`) : '';
+        const focusGradeName = ng === 1 && grades.length ? (grades.find((g) => g.id === selectedGrades[0])?.display_name ?? `Grade`) : '';
+        return (
         <>
           <button type="button" onClick={() => setReportSubSection('overview')} className="mb-4 text-sm text-gray-500 hover:text-gray-700 flex items-center gap-1">← Overview</button>
-          <div className="mb-4">
-            <h2 className="ar-title">Growth Metric</h2>
-            <p className="ar-subtitle flex items-center gap-1.5"><span className="w-1.5 h-1.5 rounded-full bg-sky-500 shrink-0" /> 100–350 Growth Metric · BOY = Beginning of Year · EOY = End of Year · 5 performance bands</p>
-          </div>
-          <div className="ar-filters">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Schools</span>
-              <button type="button" onClick={() => setSelectedSchools([])} className={`ar-pill ${selectedSchools.length === 0 ? 'ar-pill--active' : 'ar-pill--inactive'}`}>All Schools</button>
-              {schools.slice(0, 5).map((s) => (
-                <button key={s.id} type="button" onClick={() => setSelectedSchools([s.id])} className={`ar-pill ${selectedSchools.length === 1 && selectedSchools[0] === s.id ? 'ar-pill--active' : 'ar-pill--inactive'}`}>{s.name}</button>
-              ))}
+          <div className="mb-4 flex flex-wrap items-center gap-3">
+            <div>
+              <h2 className="ar-title">Growth Metric</h2>
+              <p className="ar-subtitle flex items-center gap-1.5"><span className="w-1.5 h-1.5 rounded-full bg-sky-500 shrink-0" /> 100–350 Growth Metric · BOY = Beginning of Year · EOY = End of Year · 5 performance bands</p>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Subject</span>
-              <button type="button" className="ar-pill ar-pill--active">English</button>
-              <button type="button" className="ar-pill ar-pill--inactive">Math</button>
-              <button type="button" className="ar-pill ar-pill--inactive">Science</button>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Period</span>
-              <button type="button" className="ar-pill ar-pill--inactive">All Periods</button>
-              <button type="button" className="ar-pill ar-pill--inactive">2023–24</button>
-              <button type="button" className="ar-pill ar-pill--active">2024–25</button>
-            </div>
+            <span className={`ml-auto shrink-0 px-2.5 py-1 rounded-md text-xs font-semibold ${growthMode === 'district' ? 'bg-sky-100 text-sky-700' : growthMode === 'focus' ? 'bg-emerald-100 text-emerald-700' : 'bg-violet-100 text-violet-700'}`}>
+              {growthModeLabel}
+            </span>
           </div>
           <div className="ar-takeaway">
             <span className="mr-2 text-sky-600">◈</span>
-            <span><strong>Key takeaway:</strong> {growthData?.classAverages?.length || growthData?.schoolAverages?.length ? 'Growth data loaded. Use filters to compare schools and periods.' : 'Select schools and a subject to see growth over time. All schools show positive growth in English when data is available.'}</span>
+            <span>
+              <strong>Key takeaway:</strong>{' '}
+              {growthMode === 'district' && (
+                growthData?.classAverages?.length || growthData?.schoolAverages?.length
+                  ? 'District overview: growth data loaded. Select one school to focus or multiple schools to compare.'
+                  : 'Select schools and a subject to see growth over time. All schools show positive growth in English when data is available.'
+              )}
+              {growthMode === 'focus' && (
+                growthData?.schoolAverages?.length
+                  ? `Single focus: viewing growth for ${focusSchoolName}. Select more schools to compare, or clear to see district.`
+                  : `Viewing ${focusSchoolName}. Load data by selecting subject and period.`
+              )}
+              {growthMode === 'compare' && (
+                growthData?.schoolAverages?.length
+                  ? `Comparing ${selectedSchools.length} schools. Growth Over Time chart and grade table reflect selected schools.`
+                  : 'Comparing multiple schools. Select subject and period to load comparison data.'
+              )}
+            </span>
           </div>
           <div className="ar-kpi-row mb-4">
-            <div className="ar-card"><div className="ar-card-value text-[18px]" style={{ color: 'var(--proficient,#22c55e)' }}>+22</div><div className="ar-card-label">School A YoY Growth</div></div>
-            <div className="ar-card"><div className="ar-card-value text-[18px]" style={{ color: '#4fc3f7' }}>+17</div><div className="ar-card-label">School B YoY Growth</div></div>
-            <div className="ar-card"><div className="ar-card-value text-[18px]" style={{ color: '#ab47bc' }}>+28</div><div className="ar-card-label">School C YoY Growth</div></div>
-            <div className="ar-card"><div className="ar-card-value text-[18px]" style={{ color: '#4fc3f7' }}>+14</div><div className="ar-card-label">District Avg Growth</div></div>
+            {(() => {
+              const yoy = growthData?.comparisons?.yoyGrowthBySchool ?? [];
+              const districtGrowth = growthData?.comparisons?.districtGrowth ?? null;
+              const formatGrowth = (v: number | null) => v == null ? '—' : (v >= 0 ? `+${v}` : `${v}`);
+              const districtCard = (
+                <div key="district" className="ar-card">
+                  <div className="ar-card-value text-[18px]" style={{ color: '#6b7280' }}>{formatGrowth(districtGrowth)}</div>
+                  <div className="ar-card-label">District Avg Growth</div>
+                </div>
+              );
+              if (growthMode === 'district') {
+                const schoolCards = yoy.slice(0, 3).map((s, idx) => (
+                  <div key={s.schoolId} className="ar-card">
+                    <div className="ar-card-value text-[18px]" style={{ color: LEXILE_SCHOOL_COLORS[idx % LEXILE_SCHOOL_COLORS.length] }}>{formatGrowth(s.growth)}</div>
+                    <div className="ar-card-label">{s.schoolName} YoY Growth</div>
+                  </div>
+                ));
+                return <>{schoolCards}{districtCard}</>;
+              }
+              if (growthMode === 'focus' && (focusSchoolName || focusGradeName)) {
+                const focusSchoolId = selectedSchools.length === 1 ? selectedSchools[0] : null;
+                const focusRow = focusSchoolId ? yoy.find(s => s.schoolId === focusSchoolId) : null;
+                const growth = focusRow?.growth ?? districtGrowth;
+                return (
+                  <>
+                    <div className="ar-card">
+                      <div className="ar-card-value text-[18px]" style={{ color: '#4fc3f7' }}>{formatGrowth(growth)}</div>
+                      <div className="ar-card-label">{focusSchoolName || focusGradeName} YoY Growth</div>
+                    </div>
+                    {districtCard}
+                  </>
+                );
+              }
+              if (growthMode === 'compare') {
+                const schoolCards = selectedSchools.slice(0, 4).map((sid, idx) => {
+                  const s = yoy.find(x => x.schoolId === sid);
+                  const name = schoolNamesMapStable[sid] || s?.schoolName || `School ${sid}`;
+                  return (
+                    <div key={sid} className="ar-card">
+                      <div className="ar-card-value text-[18px]" style={{ color: LEXILE_SCHOOL_COLORS[idx % LEXILE_SCHOOL_COLORS.length] }}>{formatGrowth(s?.growth ?? null)}</div>
+                      <div className="ar-card-label">{name} YoY</div>
+                    </div>
+                  );
+                });
+                return <>{schoolCards}{districtCard}</>;
+              }
+              return null;
+            })()}
           </div>
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 mb-4">
             <div className="lg:col-span-2 ar-lexile-chart-card">
-              <h3 className="ar-lexile-chart-title">Growth Over Time — Score Progression Across Assessment Periods</h3>
+              <h3 className="ar-lexile-chart-title">
+                {growthMode === 'district' && 'Growth Over Time — All Schools · District'}
+                {growthMode === 'focus' && `Growth Over Time — ${focusSchoolName || focusGradeName}`}
+                {growthMode === 'compare' && `Growth Over Time — Comparing ${Math.max(2, ns + ng)} Selections`}
+              </h3>
               <p className="ar-lexile-chart-subtitle">English · Growth Metric Score progression across assessment periods</p>
-              {growthData && ((growthData.classAverages?.length ?? 0) > 0 || (growthData.schoolAverages?.length ?? 0) > 0) ? (
+              {hasEnoughGrowthData && growthData ? (
                 <GrowthOverTimeChart data={growthData} schoolNamesMap={schoolNamesMapStable} />
               ) : (
-                <div className="h-[240px] flex items-center justify-center text-gray-500 text-sm">Select schools and subject to load growth chart.</div>
+                <div className="h-[240px] flex items-center justify-center text-gray-500 text-sm">
+                  {selectedSubjects.length === 0 ? 'Select a subject to load the growth chart.' : 'No growth data available for the selected filters yet.'}
+                </div>
               )}
-              <div className="flex flex-wrap gap-3 mt-3 text-[11px] text-gray-600">
-                <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-[#4fc3f7]" /> School A</span>
-                <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-[#f06292]" /> School B</span>
-                <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-[#81c784]" /> School C</span>
-                <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-[#ffb74d] opacity-80" /> District Avg</span>
-              </div>
-              <div className="flex flex-wrap gap-2 mt-3 pt-3 border-t border-gray-200 text-[10px]">
-                <span className="px-2 py-1 rounded bg-rose-50 text-rose-600">100–150 Beginning</span>
-                <span className="px-2 py-1 rounded bg-amber-50 text-amber-600">151–200 Developing</span>
-                <span className="px-2 py-1 rounded bg-sky-50 text-sky-600">201–255 Approaching</span>
-                <span className="px-2 py-1 rounded bg-emerald-50 text-emerald-600">256–300 Proficient</span>
-                <span className="px-2 py-1 rounded bg-violet-50 text-violet-600">301–350 Advanced</span>
-              </div>
             </div>
             <div className="flex flex-col gap-3">
+              {growthMode === 'compare' ? (
+                <>
+                  <div className="ar-lexile-chart-card">
+                    <h3 className="ar-lexile-chart-title mb-3">EOY Score Comparison by Grade</h3>
+                    {(() => {
+                      const gc = growthData?.comparisons?.gradeComparisons ?? [];
+                      if (!gc.length || selectedSchools.length < 2) {
+                        return <p className="text-xs text-gray-500 py-2">Select 2+ schools to compare EOY scores by grade.</p>;
+                      }
+                      const data = gc.map((g) => {
+                        const row: Record<string, string | number | null> = { grade: g.gradeLevel != null ? `Gr ${g.gradeLevel}` : g.gradeName };
+                        for (const s of g.bySchool) row[s.schoolName] = s.eoyAvg ?? null;
+                        return row;
+                      });
+                      const schoolKeys = [...new Set(gc.flatMap((g) => g.bySchool.map((s) => s.schoolName)))];
+                      return (
+                        <div className="h-[200px] w-full">
+                          <ResponsiveContainer width="100%" height="100%">
+                            <BarChart data={data} margin={{ top: 8, right: 12, left: 0, bottom: 24 }}>
+                              <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
+                              <XAxis dataKey="grade" tick={{ fontSize: 10 }} />
+                              <YAxis tick={{ fontSize: 10 }} />
+                              <Tooltip />
+                              <Legend wrapperStyle={{ fontSize: 10 }} />
+                              {schoolKeys.slice(0, 4).map((k, idx) => (
+                                <Bar key={k} dataKey={k} fill={LEXILE_SCHOOL_COLORS[idx % LEXILE_SCHOOL_COLORS.length]} isAnimationActive={false} />
+                              ))}
+                            </BarChart>
+                          </ResponsiveContainer>
+                        </div>
+                      );
+                    })()}
+                  </div>
+
+                  <div className="ar-lexile-chart-card">
+                    <h3 className="ar-lexile-chart-title mb-3">YoY Growth Rate Comparison</h3>
+                    {(() => {
+                      const ys = growthData?.comparisons?.yoyGrowthBySchool ?? [];
+                      if (!ys.length) return <p className="text-xs text-gray-500 py-2">No per-school YoY growth available yet.</p>;
+                      const data = ys.map((s) => ({ name: s.schoolName, growth: s.growth ?? null }));
+                      return (
+                        <div className="h-[180px] w-full">
+                          <ResponsiveContainer width="100%" height="100%">
+                            <BarChart data={data} margin={{ top: 8, right: 12, left: 0, bottom: 24 }}>
+                              <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
+                              <XAxis dataKey="name" tick={{ fontSize: 10 }} interval={0} angle={-25} height={50} textAnchor="end" />
+                              <YAxis tick={{ fontSize: 10 }} />
+                              <Tooltip formatter={(v: number) => (v != null ? `${v}` : '—')} />
+                              <Bar dataKey="growth" fill="#ab47bc" isAnimationActive={false} />
+                            </BarChart>
+                          </ResponsiveContainer>
+                        </div>
+                      );
+                    })()}
+                  </div>
+
+                  <div className="ar-lexile-chart-card">
+                    <h3 className="ar-lexile-chart-title mb-2">BOY → EOY Band Shift Comparison</h3>
+                    {(() => {
+                      const bs = growthData?.comparisons?.bandShiftBySchool ?? [];
+                      if (!bs.length) return <p className="text-xs text-gray-500 py-2">No band shift data available.</p>;
+                      return (
+                        <div className="flex flex-col gap-3">
+                          {bs.slice(0, 4).map((s, idx) => {
+                            const boy = s.boy ?? { red: 0, orange: 0, yellow: 0, green: 0, blue: 0 };
+                            const eoy = s.eoy ?? { red: 0, orange: 0, yellow: 0, green: 0, blue: 0 };
+                            const totalBoy = boy.red + boy.orange + boy.yellow + boy.green + boy.blue || 1;
+                            const totalEoy = eoy.red + eoy.orange + eoy.yellow + eoy.green + eoy.blue || 1;
+                            return (
+                              <div key={s.schoolId} className="rounded-lg border border-gray-200 bg-white p-3">
+                                <div className="text-xs font-semibold text-gray-800 mb-2" style={{ color: LEXILE_SCHOOL_COLORS[idx % LEXILE_SCHOOL_COLORS.length] }}>{s.schoolName}</div>
+                                <div className="text-[11px] text-gray-500 mb-1">BOY</div>
+                                <div className="flex h-3 rounded overflow-hidden mb-2">
+                                  <div className="h-full bg-rose-400" style={{ width: `${(boy.red / totalBoy) * 100}%` }} />
+                                  <div className="h-full bg-amber-400" style={{ width: `${(boy.orange / totalBoy) * 100}%` }} />
+                                  <div className="h-full bg-sky-400" style={{ width: `${(boy.yellow / totalBoy) * 100}%` }} />
+                                  <div className="h-full bg-emerald-400" style={{ width: `${(boy.green / totalBoy) * 100}%` }} />
+                                  <div className="h-full bg-violet-400" style={{ width: `${(boy.blue / totalBoy) * 100}%` }} />
+                                </div>
+                                <div className="text-[11px] text-gray-500 mb-1">EOY</div>
+                                <div className="flex h-3 rounded overflow-hidden">
+                                  <div className="h-full bg-rose-400" style={{ width: `${(eoy.red / totalEoy) * 100}%` }} />
+                                  <div className="h-full bg-amber-400" style={{ width: `${(eoy.orange / totalEoy) * 100}%` }} />
+                                  <div className="h-full bg-sky-400" style={{ width: `${(eoy.yellow / totalEoy) * 100}%` }} />
+                                  <div className="h-full bg-emerald-400" style={{ width: `${(eoy.green / totalEoy) * 100}%` }} />
+                                  <div className="h-full bg-violet-400" style={{ width: `${(eoy.blue / totalEoy) * 100}%` }} />
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      );
+                    })()}
+                  </div>
+                </>
+              ) : (
+                <>
               <div className="ar-lexile-chart-card">
-                <h3 className="ar-lexile-chart-title mb-3">Completion by Grade</h3>
-                <div className="flex flex-col gap-2">
-                  {[{ g: 'Gr 3', pct: 94 }, { g: 'Gr 4', pct: 88 }, { g: 'Gr 5', pct: 76 }, { g: 'Gr 6', pct: 61 }, { g: 'Gr 7', pct: 44 }].map(({ g, pct }) => (
-                    <div key={g} className="flex items-center gap-2">
-                      <span className="text-xs w-10 shrink-0">{g}</span>
-                      <div className="flex-1 h-2 bg-gray-200 rounded-full overflow-hidden"><div className="h-full bg-emerald-500 rounded-full" style={{ width: `${pct}%` }} /></div>
-                      <span className="text-xs font-mono w-8 text-right">{pct}%</span>
-                    </div>
-                  ))}
-                </div>
+                <h3 className="ar-lexile-chart-title mb-3">Assessment Completion</h3>
+                {completionByGradeLoading ? (
+                  <p className="text-xs text-gray-500 py-2">Loading…</p>
+                ) : completionByGrade?.grades?.length ? (
+                  <div className="flex flex-col gap-2">
+                    {[...completionByGrade.grades]
+                      .sort((a, b) => (a.grade ?? 0) - (b.grade ?? 0))
+                      .map((row) => {
+                        const pct = row.completionRate ?? 0;
+                        const barColor = pct >= 70 ? 'bg-emerald-500' : pct >= 50 ? 'bg-sky-500' : pct >= 40 ? 'bg-amber-500' : 'bg-rose-500';
+                        const label = row.gradeName?.replace(/^Grade\s+/i, 'Gr ') || (row.grade != null ? `Gr ${row.grade}` : '—');
+                        return (
+                          <div key={row.grade ?? row.gradeName ?? label} className="flex items-center gap-2">
+                            <span className="text-xs w-12 shrink-0">{label}</span>
+                            <div className="flex-1 h-2.5 bg-gray-200 rounded-full overflow-hidden">
+                              <div className={`h-full ${barColor} rounded-full transition-all`} style={{ width: `${Math.min(100, Math.max(0, pct))}%` }} />
+                            </div>
+                            <span className="text-xs font-mono w-10 text-right font-medium">{pct}%</span>
+                          </div>
+                        );
+                      })}
+                  </div>
+                ) : (
+                  <p className="text-xs text-gray-500 py-2">No completion data. Complete assessments to see rates by grade.</p>
+                )}
               </div>
               <div className="ar-lexile-chart-card">
-                <h3 className="ar-lexile-chart-title mb-2">BOY vs EOY Band Shift</h3>
-                <div className="text-[11px] text-gray-500 mb-1">BOY 2024 · Avg 233</div>
-                <div className="flex h-3 rounded overflow-hidden mb-2"><div className="flex-[16] bg-rose-400" /><div className="flex-[28] bg-amber-400" /><div className="flex-[28] bg-sky-400" /><div className="flex-[22] bg-emerald-400" /><div className="flex-[6] bg-violet-400" /></div>
-                <div className="text-[11px] text-gray-500 mb-1">EOY 2025 · Avg 247</div>
-                <div className="flex h-3 rounded overflow-hidden mb-2"><div className="flex-[8] bg-rose-400" /><div className="flex-[22] bg-amber-400" /><div className="flex-[24] bg-sky-400" /><div className="flex-[32] bg-emerald-400" /><div className="flex-[14] bg-violet-400" /></div>
-                <p className="text-xs text-gray-600 mt-2">Beginning ↓ 16%→8%. Proficient+ ↑ 28%→46%.</p>
+                <h3 className="ar-lexile-chart-title mb-2">BOY → EOY Band Shift</h3>
+                {(() => {
+                  const dist = growthData?.periodDistributions ?? [];
+                  const avgs = growthData?.districtAverages ?? growthData?.classAverages ?? [];
+                  const periods = dist.length >= 2 ? [dist[0], dist[dist.length - 1]] : dist.length === 1 ? [dist[0]] : [];
+                  const getAvg = (year: number, ap: string) => {
+                    const a = avgs.find((x: { year: number; assessmentPeriod: string }) => x.year === year && String(x.assessmentPeriod).toUpperCase() === String(ap).toUpperCase());
+                    return a?.averageRITScore ?? null;
+                  };
+                  if (periods.length === 0) {
+                    return <p className="text-xs text-gray-500 py-2">No band distribution data yet. Growth data will show BOY vs EOY once available.</p>;
+                  }
+                  const [first, second] = periods;
+                  const d1 = first.distributions || { red: 0, orange: 0, yellow: 0, green: 0, blue: 0 };
+                  const d2 = second?.distributions || { red: 0, orange: 0, yellow: 0, green: 0, blue: 0 };
+                  const avg1 = getAvg(first.year, first.assessmentPeriod) ?? '—';
+                  const avg2 = second ? getAvg(second.year, second.assessmentPeriod) ?? '—' : '—';
+                  const beg1 = d1.red ?? 0; const beg2 = d2.red ?? 0;
+                  const prof1 = (d1.green ?? 0) + (d1.blue ?? 0); const prof2 = (d2.green ?? 0) + (d2.blue ?? 0);
+                  const begChange = beg2 - beg1;
+                  const profChange = prof2 - prof1;
+                  const scoreGain = typeof avg2 === 'number' && typeof avg1 === 'number' ? (avg2 as number) - (avg1 as number) : null;
+                  const total1 = (d1.red ?? 0) + (d1.orange ?? 0) + (d1.yellow ?? 0) + (d1.green ?? 0) + (d1.blue ?? 0) || 1;
+                  const total2 = (d2.red ?? 0) + (d2.orange ?? 0) + (d2.yellow ?? 0) + (d2.green ?? 0) + (d2.blue ?? 0) || 1;
+                  return (
+                    <>
+                      <div className="text-[11px] text-gray-500 mb-1">{first.assessmentPeriod} {first.year} · Avg {avg1}</div>
+                      <div className="flex h-3 rounded overflow-hidden mb-2">
+                        <div className="h-full bg-rose-400" style={{ width: `${((d1.red ?? 0) / total1) * 100}%` }} />
+                        <div className="h-full bg-amber-400" style={{ width: `${((d1.orange ?? 0) / total1) * 100}%` }} />
+                        <div className="h-full bg-sky-400" style={{ width: `${((d1.yellow ?? 0) / total1) * 100}%` }} />
+                        <div className="h-full bg-emerald-400" style={{ width: `${((d1.green ?? 0) / total1) * 100}%` }} />
+                        <div className="h-full bg-violet-400" style={{ width: `${((d1.blue ?? 0) / total1) * 100}%` }} />
+                      </div>
+                      {second && (
+                        <>
+                          <div className="text-[11px] text-gray-500 mb-1">{second.assessmentPeriod} {second.year} · Avg {avg2}</div>
+                          <div className="flex h-3 rounded overflow-hidden mb-2">
+                            <div className="h-full bg-rose-400" style={{ width: `${((d2.red ?? 0) / total2) * 100}%` }} />
+                            <div className="h-full bg-amber-400" style={{ width: `${((d2.orange ?? 0) / total2) * 100}%` }} />
+                            <div className="h-full bg-sky-400" style={{ width: `${((d2.yellow ?? 0) / total2) * 100}%` }} />
+                            <div className="h-full bg-emerald-400" style={{ width: `${((d2.green ?? 0) / total2) * 100}%` }} />
+                            <div className="h-full bg-violet-400" style={{ width: `${((d2.blue ?? 0) / total2) * 100}%` }} />
+                          </div>
+                        </>
+                      )}
+                      {second && (
+                        <div className="mt-2 px-2.5 py-1.5 rounded border border-sky-200 bg-sky-50/50 text-xs text-gray-700">
+                          Beginning {begChange <= 0 ? '↓' : '↑'} {begChange <= 0 ? Math.abs(begChange) : begChange}%
+                          {' · '}Proficient+ {profChange >= 0 ? '↑' : '↓'} {profChange >= 0 ? '+' : ''}{profChange}%
+                          {typeof scoreGain === 'number' && <> · avg score gain {scoreGain >= 0 ? '+' : ''}{scoreGain}</>}
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
               </div>
+                </>
+              )}
             </div>
           </div>
           <div className="ar-lexile-chart-card">
-            <h3 className="ar-lexile-chart-title mb-3">Grade-Wise Performance — English · 2024–25</h3>
+            <h3 className="ar-lexile-chart-title mb-3">
+              Grade-Wise Performance — English · 2024–25
+              {growthMode === 'district' && ' · All Schools'}
+              {growthMode === 'focus' && focusSchoolName && ` · ${focusSchoolName}`}
+              {growthMode === 'compare' && ` · Comparative`}
+            </h3>
             <div className="overflow-x-auto">
               <table className="w-full text-sm border-collapse">
-                <thead><tr className="border-b border-gray-200"><th className="text-left py-2 px-2 font-semibold text-gray-700">Grade</th><th className="text-left py-2 px-2 font-semibold text-gray-700">Students</th><th className="text-left py-2 px-2 font-semibold text-gray-700">BOY Avg</th><th className="text-left py-2 px-2 font-semibold text-gray-700">EOY Avg</th><th className="text-left py-2 px-2 font-semibold text-gray-700">Growth</th><th className="text-left py-2 px-2 font-semibold text-gray-700">Band</th><th className="text-left py-2 px-2 font-semibold text-gray-700">Proficient+</th><th className="text-left py-2 px-2 font-semibold text-gray-700">Action</th></tr></thead>
+                <thead>
+                  {growthMode === 'compare' ? (
+                    <tr className="border-b border-gray-200">
+                      <th className="text-left py-2 px-2 font-semibold text-gray-700">Grade</th>
+                      {selectedSchools.slice(0, 6).map((sid) => (
+                        <th key={sid} className="text-left py-2 px-2 font-semibold text-gray-700">{schoolNamesMapStable[sid] || `School ${sid}`}</th>
+                      ))}
+                      <th className="text-left py-2 px-2 font-semibold text-gray-700">District</th>
+                    </tr>
+                  ) : (
+                    <tr className="border-b border-gray-200"><th className="text-left py-2 px-2 font-semibold text-gray-700">Grade</th><th className="text-left py-2 px-2 font-semibold text-gray-700">Students</th><th className="text-left py-2 px-2 font-semibold text-gray-700">BOY Avg</th><th className="text-left py-2 px-2 font-semibold text-gray-700">EOY Avg</th><th className="text-left py-2 px-2 font-semibold text-gray-700">Growth</th><th className="text-left py-2 px-2 font-semibold text-gray-700">Band</th><th className="text-left py-2 px-2 font-semibold text-gray-700">Proficient+</th><th className="text-left py-2 px-2 font-semibold text-gray-700">Action</th></tr>
+                  )}
+                </thead>
                 <tbody>
-                  {[{ grade: 'Grade 3', n: 267, boy: 188, eoy: 208, growth: '+20', band: 'Developing', pct: '24%', action: 'Priority' }, { grade: 'Grade 4', n: 274, boy: 214, eoy: 231, growth: '+17', band: 'Approaching', pct: '38%', action: 'Reinforce' }, { grade: 'Grade 5', n: 256, boy: 233, eoy: 247, growth: '+14', band: 'Approaching', pct: '46%', action: 'Monitor' }, { grade: 'Grade 6', n: 241, boy: 248, eoy: 263, growth: '+15', band: 'Proficient', pct: '52%', action: 'Maintain' }, { grade: 'Grade 7', n: 246, boy: 261, eoy: 278, growth: '+17', band: 'Proficient', pct: '57%', action: 'Maintain' }].map((r) => (
-                    <tr key={r.grade} className="border-b border-gray-100"><td className="py-2 px-2">{r.grade}</td><td className="py-2 px-2">{r.n}</td><td className="py-2 px-2">{r.boy}</td><td className="py-2 px-2">{r.eoy}</td><td className="py-2 px-2"><span className="text-emerald-600 font-medium">{r.growth}</span></td><td className="py-2 px-2"><span className="px-1.5 py-0.5 rounded text-xs bg-sky-100 text-sky-700">{r.band}</span></td><td className="py-2 px-2">{r.pct}</td><td className="py-2 px-2"><span className="text-xs text-gray-600">{r.action}</span></td></tr>
-                  ))}
+                  {(() => {
+                    if (growthMode === 'compare') {
+                      const gc = growthData?.comparisons?.gradeComparisons ?? [];
+                      if (!gc.length) {
+                        return <tr><td colSpan={2 + Math.min(6, selectedSchools.length)} className="py-6 text-center text-xs text-gray-500">No comparative grade data available for the selected filters.</td></tr>;
+                      }
+                      // District fallback: use classAverages/districtAverages deltas if present (overall, not per-grade)
+                      return gc.map((g) => {
+                        const label = g.gradeLevel != null ? `Gr ${g.gradeLevel}` : g.gradeName;
+                        return (
+                          <tr key={g.gradeId} className="border-b border-gray-100">
+                            <td className="py-2 px-2 font-medium text-gray-900">{label}</td>
+                            {selectedSchools.slice(0, 6).map((sid) => {
+                              const s = g.bySchool.find((x) => x.schoolId === sid);
+                              const eoy = s?.eoyAvg;
+                              const boy = s?.boyAvg;
+                              const growth = s?.growth;
+                              return (
+                                <td key={sid} className="py-2 px-2">
+                                  <div className="font-mono text-gray-800">{eoy == null ? '—' : `${eoy}`}</div>
+                                  <div className="text-[10px] text-gray-500">
+                                    {boy == null || growth == null ? '—' : `BOY ${boy} → +${growth}`}
+                                  </div>
+                                </td>
+                              );
+                            })}
+                            <td className="py-2 px-2 text-gray-500 text-xs">—</td>
+                          </tr>
+                        );
+                      });
+                    }
+                    return [{ grade: 'Grade 3', n: 267, boy: 188, eoy: 208, growth: '+20', band: 'Developing', pct: '24%', action: 'Priority' }, { grade: 'Grade 4', n: 274, boy: 214, eoy: 231, growth: '+17', band: 'Approaching', pct: '38%', action: 'Reinforce' }, { grade: 'Grade 5', n: 256, boy: 233, eoy: 247, growth: '+14', band: 'Approaching', pct: '46%', action: 'Monitor' }, { grade: 'Grade 6', n: 241, boy: 248, eoy: 263, growth: '+15', band: 'Proficient', pct: '52%', action: 'Maintain' }, { grade: 'Grade 7', n: 246, boy: 261, eoy: 278, growth: '+17', band: 'Proficient', pct: '57%', action: 'Maintain' }].map((r) => (
+                      <tr key={r.grade} className="border-b border-gray-100"><td className="py-2 px-2">{r.grade}</td><td className="py-2 px-2">{r.n}</td><td className="py-2 px-2">{r.boy}</td><td className="py-2 px-2">{r.eoy}</td><td className="py-2 px-2"><span className="text-emerald-600 font-medium">{r.growth}</span></td><td className="py-2 px-2"><span className="px-1.5 py-0.5 rounded text-xs bg-sky-100 text-sky-700">{r.band}</span></td><td className="py-2 px-2">{r.pct}</td><td className="py-2 px-2"><span className="text-xs text-gray-600">{r.action}</span></td></tr>
+                    ));
+                  })()}
                 </tbody>
               </table>
             </div>
           </div>
         </>
-      )}
+        );
+      })()}
       {reportSubSection === 'student-analysis' && (
         <>
           <button type="button" onClick={() => setReportSubSection('overview')} className="mb-4 text-sm text-gray-500 hover:text-gray-700 flex items-center gap-1">← Overview</button>

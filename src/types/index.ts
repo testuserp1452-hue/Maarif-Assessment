@@ -293,6 +293,36 @@ export interface GrowthOverTimeData {
   schoolAverages?: ClassAverageDataPoint[];
   districtAverages?: ClassAverageDataPoint[];
   periodDistributions: PeriodDistribution[];
+  comparisons?: {
+    latestYear: number | null;
+    districtGrowth: number | null;
+    yoyGrowthBySchool: Array<{
+      schoolId: number;
+      schoolName: string;
+      boyAvg: number | null;
+      eoyAvg: number | null;
+      growth: number | null;
+    }>;
+    bandShiftBySchool: Array<{
+      schoolId: number;
+      schoolName: string;
+      boy?: { red: number; orange: number; yellow: number; green: number; blue: number };
+      eoy?: { red: number; orange: number; yellow: number; green: number; blue: number };
+    }>;
+    gradeComparisons: Array<{
+      gradeId: number;
+      gradeName: string;
+      gradeLevel: number | null;
+      bySchool: Array<{
+        schoolId: number;
+        schoolName: string;
+        boyAvg: number | null;
+        eoyAvg: number | null;
+        growth: number | null;
+        studentCount: number;
+      }>;
+    }>;
+  };
   totalAssessments: number;
 }
 
