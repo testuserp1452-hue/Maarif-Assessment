@@ -16,6 +16,8 @@ import ReportsPage from './pages/ReportsPage';
 import SubjectReportPage from './pages/SubjectReportPage';
 import ReviewerDashboard from './pages/ReviewerDashboard';
 import QuestionReviewDetail from './pages/QuestionReviewDetail';
+import SchoolDashboard from './pages/SchoolDashboard';
+import TeacherDashboard from './pages/TeacherDashboard';
 
 const AppContent: React.FC = () => {
   const { user, loading } = useAuth();
@@ -141,10 +143,32 @@ const AppContent: React.FC = () => {
         } 
       />
       <Route 
+        path="/school" 
+        element={
+          <ProtectedRoute requiredRole="school">
+            <SchoolDashboard />
+          </ProtectedRoute>
+        } 
+      />
+      <Route 
+        path="/teacher" 
+        element={
+          <ProtectedRoute requiredRole="teacher">
+            <TeacherDashboard />
+          </ProtectedRoute>
+        } 
+      />
+      <Route 
         path="/" 
         element={
           user ? (
-            <Navigate to={user.role === 'admin' ? '/admin' : user.role === 'reviewer' ? '/reviewer' : '/dashboard'} replace />
+            <Navigate to={
+              user.role === 'admin' ? '/admin' 
+              : user.role === 'reviewer' ? '/reviewer'
+              : user.role === 'school' ? '/school'
+              : user.role === 'teacher' ? '/teacher'
+              : '/dashboard'
+            } replace />
           ) : (
             <Navigate to="/login" replace />
           )

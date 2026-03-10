@@ -17,9 +17,9 @@ export const authenticateToken = async (req, res, next) => {
     // Verify token
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
     
-    // Get user from database to ensure they still exist
+    // Get user from database to ensure they still exist (include school_id for school/teacher roles)
     const users = await executeQuery(
-      'SELECT id, username, role, first_name, last_name, created_at FROM users WHERE id = ?',
+      'SELECT id, username, role, first_name, last_name, school_id, created_at FROM users WHERE id = ?',
       [decoded.userId]
     );
 

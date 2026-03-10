@@ -4,7 +4,7 @@ import LoginPage from '../pages/LoginPage';
 
 interface ProtectedRouteProps {
   children: ReactNode;
-  requiredRole?: 'admin' | 'student' | 'reviewer' | ('admin' | 'student' | 'reviewer')[];
+  requiredRole?: 'admin' | 'student' | 'reviewer' | 'school' | 'teacher' | ('admin' | 'student' | 'reviewer' | 'school' | 'teacher')[];
 }
 
 const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ children, requiredRole }) => {

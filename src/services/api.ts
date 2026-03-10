@@ -622,7 +622,7 @@ export const schoolsAPI = {
     return response.data;
   },
 
-  create: async (schoolData: { name: string; address?: string; contact_email?: string; contact_phone?: string; school_type?: 'National & International' | 'National' | 'International' }) => {
+  create: async (schoolData: { name: string; address?: string; contact_email?: string; contact_phone?: string; school_type?: 'National & International' | 'National' | 'International'; username?: string; password?: string; regionIds?: number[] }) => {
     const response = await api.post('/schools', schoolData);
     return response.data;
   },
@@ -639,6 +639,135 @@ export const schoolsAPI = {
 
   getStats: async (id: number) => {
     const response = await api.get(`/schools/${id}/stats`);
+    return response.data;
+  }
+};
+
+export const regionsAPI = {
+  getAll: async () => {
+    const response = await api.get('/regions');
+    return response.data;
+  },
+
+  getById: async (id: number) => {
+    const response = await api.get(`/regions/${id}`);
+    return response.data;
+  },
+
+  create: async (regionData: {
+    name: string;
+    code?: string;
+    description?: string;
+  }) => {
+    const response = await api.post('/regions', regionData);
+    return response.data;
+  },
+
+  update: async (id: number, regionData: {
+    name?: string;
+    code?: string;
+    description?: string;
+  }) => {
+    const response = await api.put(`/regions/${id}`, regionData);
+    return response.data;
+  },
+
+  delete: async (id: number) => {
+    const response = await api.delete(`/regions/${id}`);
+    return response.data;
+  },
+
+  getBySchool: async (schoolId: number) => {
+    const response = await api.get(`/regions/school/${schoolId}`);
+    return response.data;
+  },
+
+  assignToSchool: async (schoolId: number, regionIds: number[]) => {
+    const response = await api.post(`/regions/school/${schoolId}/assign`, { regionIds });
+    return response.data;
+  }
+};
+
+export const teachersAPI = {
+  getBySchool: async (schoolId: number) => {
+    const response = await api.get(`/teachers/school/${schoolId}`);
+    return response.data;
+  },
+
+  create: async (teacherData: {
+    firstName?: string;
+    lastName?: string;
+    schoolId: number;
+    gradeIds?: number[];
+    username?: string;
+    password?: string;
+  }) => {
+    const response = await api.post('/teachers', teacherData);
+    return response.data;
+  },
+
+  updateGrades: async (teacherId: number, gradeIds: number[]) => {
+    const response = await api.put(`/teachers/${teacherId}/grades`, { gradeIds });
+    return response.data;
+  },
+
+  getGrades: async (teacherId: number) => {
+    const response = await api.get(`/teachers/${teacherId}/grades`);
+    return response.data;
+  },
+
+  delete: async (teacherId: number) => {
+    const response = await api.delete(`/teachers/${teacherId}`);
+    return response.data;
+  }
+};
+
+export const schoolDashboardAPI = {
+  getDashboard: async () => {
+    const response = await api.get('/school/dashboard');
+    return response.data;
+  },
+
+  getReports: async (filters?: { gradeId?: number; subjectId?: number; period?: string; year?: number }) => {
+    const params = new URLSearchParams();
+    if (filters?.gradeId) params.append('gradeId', filters.gradeId.toString());
+    if (filters?.subjectId) params.append('subjectId', filters.subjectId.toString());
+    if (filters?.period) params.append('period', filters.period);
+    if (filters?.year) params.append('year', filters.year.toString());
+    const response = await api.get(`/school/reports?${params}`);
+    return response.data;
+  },
+
+  getComparisons: async (filters?: { gradeId?: number; subjectId?: number }) => {
+    const params = new URLSearchParams();
+    if (filters?.gradeId) params.append('gradeId', filters.gradeId.toString());
+    if (filters?.subjectId) params.append('subjectId', filters.subjectId.toString());
+    const response = await api.get(`/school/comparisons?${params}`);
+    return response.data;
+  }
+};
+
+export const teacherDashboardAPI = {
+  getDashboard: async () => {
+    const response = await api.get('/teacher/dashboard');
+    return response.data;
+  },
+
+  getReports: async (filters?: { gradeId?: number; subjectId?: number; period?: string; year?: number }) => {
+    const params = new URLSearchParams();
+    if (filters?.gradeId) params.append('gradeId', filters.gradeId.toString());
+    if (filters?.subjectId) params.append('subjectId', filters.subjectId.toString());
+    if (filters?.period) params.append('period', filters.period);
+    if (filters?.year) params.append('year', filters.year.toString());
+    const response = await api.get(`/teacher/reports?${params}`);
+    return response.data;
+  },
+
+  getComparisons: async (filters?: { gradeId?: number; subjectId?: number }) => {
+    const params = new URLSearchParams();
+    if (filters?.gradeId) params.append('gradeId', filters.gradeId.toString());
+    if (filters?.subjectId) params.append('subjectId', filters.subjectId.toString());
+    const response = await api.get(`/teacher/comparisons?${params}`);
     return response.data;
   }
 };
