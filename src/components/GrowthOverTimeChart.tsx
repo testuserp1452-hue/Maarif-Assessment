@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState, useLayoutEffect } from 'react';
+import React, { useMemo, useRef, useState, useLayoutEffect, useCallback } from 'react';
 import {
   ComposedChart,
   Line,
@@ -20,6 +20,17 @@ const AXIS_LINE_STYLE = { stroke: '#d1d5db' };
 const LABEL_STYLE_RIGHT = { textAnchor: 'middle' as const, fill: '#6b7280', fontSize: 12, fontWeight: 600 };
 const LABEL_STYLE_LEFT = { textAnchor: 'middle' as const, fill: '#374151', fontSize: 12, fontWeight: 600 };
 const TOOLTIP_STYLE = { backgroundColor: 'white', border: '1px solid #e5e7eb', borderRadius: '8px', boxShadow: '0 4px 6px -1px rgba(0, 0, 0, 0.1)', padding: '12px' };
+// Stable YAxis label configs (inline objects cause Recharts to re-render labels every time)
+const Y_AXIS_LABEL_LEFT = { value: 'Growth Metric Score', angle: -90 as const, position: 'insideLeft' as const, offset: 10, style: LABEL_STYLE_LEFT };
+const Y_AXIS_LABEL_RIGHT = { value: '% of Students', angle: -90 as const, position: 'insideRight' as const, style: LABEL_STYLE_RIGHT };
+const X_AXIS_TICK_PROPS = { ...TICK_STYLE, angle: -45, textAnchor: 'end' as const };
+const COLOR_MAP = {
+  red: '#f06292',
+  orange: '#ffb74d',
+  yellow: '#4fc3f7',
+  green: '#81c784',
+  blue: '#ab47bc',
+} as const;
 
 interface GrowthOverTimeChartProps {
   data: GrowthOverTimeData;
@@ -180,18 +191,37 @@ const GrowthOverTimeChart: React.FC<GrowthOverTimeChartProps> = ({ data, userRol
 
   const { canonicalPeriods, chartData, schoolIds, studentIds, schoolAveragesBySchool, studentScoresByStudent } = computed;
 
+  // ResizeObserver: use large tolerance and debounce/throttle to prevent flicker from layout thrash
+  const lastWidthUpdateRef = useRef<number>(0);
+  const WIDTH_DEBOUNCE_MS = 400;
+  const WIDTH_TOLERANCE_PX = 15;
+  const WIDTH_THROTTLE_MS = 600;
+
   useLayoutEffect(() => {
     const el = containerRef.current;
     if (!el) return;
     let timeoutId = 0;
     const update = () => {
-      const w = el.getBoundingClientRect().width;
-      if (w > 0) setChartWidth((prev) => (prev !== w ? w : prev));
+      const rect = el.getBoundingClientRect();
+      const w = Math.floor(rect.width);
+      if (w <= 0) return;
+      const now = Date.now();
+      setChartWidth((prev) => {
+        if (prev === w) return prev;
+        if (prev === 0) {
+          lastWidthUpdateRef.current = now;
+          return w;
+        }
+        if (Math.abs(prev - w) < WIDTH_TOLERANCE_PX) return prev;
+        if (now - lastWidthUpdateRef.current < WIDTH_THROTTLE_MS) return prev;
+        lastWidthUpdateRef.current = now;
+        return w;
+      });
     };
     update();
     const ro = new ResizeObserver(() => {
       if (timeoutId) clearTimeout(timeoutId);
-      timeoutId = window.setTimeout(update, 80);
+      timeoutId = window.setTimeout(update, WIDTH_DEBOUNCE_MS);
     });
     ro.observe(el);
     return () => {
@@ -200,61 +230,53 @@ const GrowthOverTimeChart: React.FC<GrowthOverTimeChartProps> = ({ data, userRol
     };
   }, []);
 
-  // Band colors (align with Band distribution: Beginning, Developing, Approaching, Proficient, Advanced)
-  const colorMap = {
-    red: '#f06292',    // Beginning
-    orange: '#ffb74d', // Developing
-    yellow: '#4fc3f7', // Approaching
-    green: '#81c784',  // Proficient
-    blue: '#ab47bc'    // Advanced
-  };
-
-  // Custom tooltip
-  const CustomTooltip = ({ active, payload, label }: any) => {
-    if (active && payload && payload.length) {
-      const dataPoint = chartData.find(d => d.periodLabel === label);
+  // Stable tooltip component ref so Recharts doesn't re-mount and flicker labels
+  const CustomTooltip = useCallback(
+    ({ active, payload, label }: { active?: boolean; payload?: any[]; label?: string | number }) => {
+      if (!active || !payload?.length) return null;
+      const labelStr = label != null ? String(label) : '';
+      const dataPoint = chartData.find((d) => d.periodLabel === labelStr);
       return (
         <div className="bg-white p-4 rounded-lg shadow-lg border border-gray-200">
-          <p className="font-medium text-gray-900 mb-2">{label}</p>
-          {dataPoint?.ritScore !== null && dataPoint?.ritScore !== undefined && (
+          <p className="font-medium text-gray-900 mb-2">{labelStr}</p>
+          {dataPoint?.ritScore != null && (
             <p className="text-gray-600">
               Student Growth Metric Score: <span className="font-medium text-gray-900">{dataPoint.ritScore}</span>
             </p>
           )}
-          {dataPoint?.classAverage !== null && dataPoint?.classAverage !== undefined && (
+          {dataPoint?.classAverage != null && (
             <p className="text-gray-600">
               Class Average: <span className="font-medium text-gray-600">{dataPoint.classAverage}</span>
               <span className="text-xs text-gray-500 ml-1">({dataPoint.studentCount} students)</span>
             </p>
           )}
-          {/* Show school averages - handle both single and multiple */}
           {schoolIds.length > 0 ? (
             schoolIds.map((schoolId, idx) => {
-              const schoolValue = (dataPoint as any)[`school${schoolId}`];
-              const schoolName = schoolNamesMap[schoolId] || `School ${idx + 1}`;
-              return schoolValue !== null && schoolValue !== undefined ? (
+              const schoolValue = (dataPoint as any)?.[`school${schoolId}`];
+              const schoolName = schoolNamesMap[schoolId] ?? `School ${idx + 1}`;
+              return schoolValue != null ? (
                 <p key={`tooltip-school-${schoolId}`} className="text-gray-600">
                   {schoolName} Average: <span className="font-medium" style={{ color: schoolColors[idx % schoolColors.length] }}>{schoolValue}</span>
                 </p>
               ) : null;
             })
           ) : (
-            dataPoint?.schoolAverage !== null && dataPoint?.schoolAverage !== undefined && userRole === 'admin' && (
+            dataPoint?.schoolAverage != null && userRole === 'admin' && (
               <p className="text-gray-600">
                 School Average: <span className="font-medium text-blue-600">{dataPoint.schoolAverage}</span>
               </p>
             )
           )}
-          {dataPoint?.districtAverage !== null && dataPoint?.districtAverage !== undefined && userRole === 'admin' && (
+          {dataPoint?.districtAverage != null && userRole === 'admin' && (
             <p className="text-gray-600">
               District Average: <span className="font-medium text-red-600">{dataPoint.districtAverage}</span>
             </p>
           )}
         </div>
       );
-    }
-    return null;
-  };
+    },
+    [chartData, schoolIds, schoolNamesMap, userRole]
+  );
 
   const handleDownloadPDF = async () => {
     try {
@@ -303,8 +325,8 @@ const GrowthOverTimeChart: React.FC<GrowthOverTimeChartProps> = ({ data, userRol
         </div>
 
         <div id="growth-chart-container" ref={containerRef} className="h-96 w-full" style={{ minWidth: 320 }}>
-          {chartWidth > 0 && (
-            <ComposedChart
+          {chartWidth > 0 ? (
+          <ComposedChart
               width={chartWidth}
               height={384}
               data={chartData}
@@ -312,17 +334,15 @@ const GrowthOverTimeChart: React.FC<GrowthOverTimeChartProps> = ({ data, userRol
             >
               <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" opacity={0.5} />
 
-              <Area type="monotone" dataKey="red" stackId="background" fill={colorMap.red} fillOpacity={0.3} stroke="none" connectNulls={true} isAnimationActive={false} />
-              <Area type="monotone" dataKey="orange" stackId="background" fill={colorMap.orange} fillOpacity={0.3} stroke="none" connectNulls={true} isAnimationActive={false} />
-              <Area type="monotone" dataKey="yellow" stackId="background" fill={colorMap.yellow} fillOpacity={0.3} stroke="none" connectNulls={true} isAnimationActive={false} />
-              <Area type="monotone" dataKey="green" stackId="background" fill={colorMap.green} fillOpacity={0.3} stroke="none" connectNulls={true} isAnimationActive={false} />
-              <Area type="monotone" dataKey="blue" stackId="background" fill={colorMap.blue} fillOpacity={0.3} stroke="none" connectNulls={true} isAnimationActive={false} />
+              <Area type="monotone" dataKey="red" stackId="background" fill={COLOR_MAP.red} fillOpacity={0.3} stroke="none" connectNulls={true} isAnimationActive={false} />
+              <Area type="monotone" dataKey="orange" stackId="background" fill={COLOR_MAP.orange} fillOpacity={0.3} stroke="none" connectNulls={true} isAnimationActive={false} />
+              <Area type="monotone" dataKey="yellow" stackId="background" fill={COLOR_MAP.yellow} fillOpacity={0.3} stroke="none" connectNulls={true} isAnimationActive={false} />
+              <Area type="monotone" dataKey="green" stackId="background" fill={COLOR_MAP.green} fillOpacity={0.3} stroke="none" connectNulls={true} isAnimationActive={false} />
+              <Area type="monotone" dataKey="blue" stackId="background" fill={COLOR_MAP.blue} fillOpacity={0.3} stroke="none" connectNulls={true} isAnimationActive={false} />
 
             <XAxis
               dataKey="periodLabel"
-              tick={TICK_STYLE}
-              angle={-45}
-              textAnchor="end"
+              tick={X_AXIS_TICK_PROPS}
               height={60}
               axisLine={AXIS_LINE_STYLE}
               tickLine={AXIS_LINE_STYLE}
@@ -335,9 +355,9 @@ const GrowthOverTimeChart: React.FC<GrowthOverTimeChartProps> = ({ data, userRol
               ticks={[0, 20, 40, 60, 80, 100]}
               axisLine={AXIS_LINE_STYLE}
               tickLine={AXIS_LINE_STYLE}
-              label={{ value: '% of Students', angle: -90, position: 'insideRight', style: LABEL_STYLE_RIGHT }}
+              label={Y_AXIS_LABEL_RIGHT}
             />
-            <Tooltip content={<CustomTooltip />} contentStyle={TOOLTIP_STYLE} />
+            <Tooltip content={CustomTooltip} contentStyle={TOOLTIP_STYLE} />
 
             {/* Student Line(s) - show one line per student if multiple students */}
             {studentIds.length > 0 ? (
@@ -450,9 +470,11 @@ const GrowthOverTimeChart: React.FC<GrowthOverTimeChartProps> = ({ data, userRol
               tick={TICK_STYLE}
               axisLine={AXIS_LINE_STYLE}
               tickLine={AXIS_LINE_STYLE}
-              label={{ value: 'Growth Metric Score', angle: -90, position: 'insideLeft', offset: 10, style: LABEL_STYLE_LEFT }}
+              label={Y_AXIS_LABEL_LEFT}
             />
           </ComposedChart>
+          ) : (
+            <div className="w-full h-full min-h-[384px]" aria-hidden />
           )}
               </div>
 
@@ -531,7 +553,7 @@ const GrowthOverTimeChart: React.FC<GrowthOverTimeChartProps> = ({ data, userRol
             <div className="text-center">
               <div 
                 className="w-full h-2 rounded mb-1"
-                style={{ backgroundColor: colorMap.red }}
+                style={{ backgroundColor: COLOR_MAP.red }}
               ></div>
               <div className="text-gray-600">100-150</div>
               <div className="text-gray-500">Beginning</div>
@@ -539,7 +561,7 @@ const GrowthOverTimeChart: React.FC<GrowthOverTimeChartProps> = ({ data, userRol
             <div className="text-center">
               <div 
                 className="w-full h-2 rounded mb-1"
-                style={{ backgroundColor: colorMap.orange }}
+                style={{ backgroundColor: COLOR_MAP.orange }}
               ></div>
               <div className="text-gray-600">151-200</div>
               <div className="text-gray-500">Developing</div>
@@ -547,7 +569,7 @@ const GrowthOverTimeChart: React.FC<GrowthOverTimeChartProps> = ({ data, userRol
             <div className="text-center">
               <div 
                 className="w-full h-2 rounded mb-1"
-                style={{ backgroundColor: colorMap.yellow }}
+                style={{ backgroundColor: COLOR_MAP.yellow }}
               ></div>
               <div className="text-gray-600">201-250</div>
               <div className="text-gray-500">Approaching</div>
@@ -555,7 +577,7 @@ const GrowthOverTimeChart: React.FC<GrowthOverTimeChartProps> = ({ data, userRol
             <div className="text-center">
               <div 
                 className="w-full h-2 rounded mb-1"
-                style={{ backgroundColor: colorMap.green }}
+                style={{ backgroundColor: COLOR_MAP.green }}
               ></div>
               <div className="text-gray-600">251-300</div>
               <div className="text-gray-500">Proficient</div>
@@ -563,7 +585,7 @@ const GrowthOverTimeChart: React.FC<GrowthOverTimeChartProps> = ({ data, userRol
             <div className="text-center">
               <div 
                 className="w-full h-2 rounded mb-1"
-                style={{ backgroundColor: colorMap.blue }}
+                style={{ backgroundColor: COLOR_MAP.blue }}
               ></div>
               <div className="text-gray-600">301-350</div>
               <div className="text-gray-500">Advanced</div>
@@ -575,4 +597,4 @@ const GrowthOverTimeChart: React.FC<GrowthOverTimeChartProps> = ({ data, userRol
     );
   };
 
-export default GrowthOverTimeChart;
+export default React.memo(GrowthOverTimeChart);
