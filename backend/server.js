@@ -27,6 +27,10 @@ import ssoRoutes from './routes/sso.js';
 import assignmentsRoutes from './routes/assignments.js';
 import uploadsRoutes from './routes/uploads.js';
 import reviewsRoutes from './routes/reviews.js';
+import teachersRoutes from './routes/teachers.js';
+import schoolDashboardRoutes from './routes/schoolDashboard.js';
+import teacherDashboardRoutes from './routes/teacherDashboard.js';
+import regionsRoutes from './routes/regions.js';
 import rateLimit from 'express-rate-limit';
 
 // Load environment variables
@@ -81,6 +85,10 @@ app.use('/api/admin/assignments', assignmentsRoutes);
 app.use('/api/reviews', reviewsRoutes);
 app.use('/api/sso', ssoRoutes);
 app.use('/api/uploads', uploadsRoutes);
+app.use('/api/teachers', teachersRoutes);
+app.use('/api/school', schoolDashboardRoutes);
+app.use('/api/teacher', teacherDashboardRoutes);
+app.use('/api/regions', regionsRoutes);
 
 // Root endpoint
 app.get('/', (req, res) => {

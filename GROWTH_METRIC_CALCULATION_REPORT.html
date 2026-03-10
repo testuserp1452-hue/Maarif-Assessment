@@ -1,0 +1,1102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Advanced Growth Metric Calculation System - Comprehensive Report</title>
+    <style>
+        body {
+            font-family: 'Calibri', 'Arial', sans-serif;
+            line-height: 1.6;
+            max-width: 900px;
+            margin: 0 auto;
+            padding: 40px 20px;
+            color: #333;
+        }
+        h1 {
+            color: #2c3e50;
+            border-bottom: 3px solid #3498db;
+            padding-bottom: 10px;
+            margin-top: 30px;
+        }
+        h2 {
+            color: #34495e;
+            border-bottom: 2px solid #ecf0f1;
+            padding-bottom: 8px;
+            margin-top: 25px;
+        }
+        h3 {
+            color: #555;
+            margin-top: 20px;
+        }
+        h4 {
+            color: #666;
+            margin-top: 15px;
+        }
+        code {
+            background-color: #f4f4f4;
+            padding: 2px 6px;
+            border-radius: 3px;
+            font-family: 'Courier New', monospace;
+            font-size: 0.9em;
+        }
+        pre {
+            background-color: #f8f8f8;
+            border: 1px solid #ddd;
+            border-left: 4px solid #3498db;
+            padding: 15px;
+            overflow-x: auto;
+            border-radius: 4px;
+        }
+        pre code {
+            background-color: transparent;
+            padding: 0;
+        }
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            margin: 20px 0;
+        }
+        th, td {
+            border: 1px solid #ddd;
+            padding: 12px;
+            text-align: left;
+        }
+        th {
+            background-color: #3498db;
+            color: white;
+            font-weight: bold;
+        }
+        tr:nth-child(even) {
+            background-color: #f9f9f9;
+        }
+        .highlight {
+            background-color: #fff3cd;
+            padding: 15px;
+            border-left: 4px solid #ffc107;
+            margin: 20px 0;
+        }
+        .info-box {
+            background-color: #d1ecf1;
+            padding: 15px;
+            border-left: 4px solid #17a2b8;
+            margin: 20px 0;
+        }
+        .success-box {
+            background-color: #d4edda;
+            padding: 15px;
+            border-left: 4px solid #28a745;
+            margin: 20px 0;
+        }
+        ul, ol {
+            margin: 15px 0;
+            padding-left: 30px;
+        }
+        li {
+            margin: 8px 0;
+        }
+        .toc {
+            background-color: #f8f9fa;
+            padding: 20px;
+            border-radius: 5px;
+            margin: 20px 0;
+        }
+        .toc ul {
+            list-style-type: none;
+            padding-left: 0;
+        }
+        .toc li {
+            margin: 5px 0;
+        }
+        .toc a {
+            text-decoration: none;
+            color: #3498db;
+        }
+        .toc a:hover {
+            text-decoration: underline;
+        }
+        .formula {
+            background-color: #f0f0f0;
+            padding: 10px;
+            border-radius: 4px;
+            font-family: 'Courier New', monospace;
+            margin: 10px 0;
+            text-align: center;
+        }
+        .example {
+            background-color: #e8f5e9;
+            padding: 15px;
+            border-left: 4px solid #4caf50;
+            margin: 20px 0;
+        }
+        .example-title {
+            font-weight: bold;
+            color: #2e7d32;
+            margin-bottom: 10px;
+        }
+    </style>
+</head>
+<body>
+
+<h1>Advanced Growth Metric Calculation System</h1>
+<h2>Comprehensive Technical Report</h2>
+
+<p><strong>Version:</strong> 2.0<br>
+<strong>Date:</strong> 2026<br>
+<strong>Status:</strong> Production Ready</p>
+
+<hr>
+
+<div class="toc">
+<h2>Table of Contents</h2>
+<ul>
+    <li><a href="#executive-summary">1. Executive Summary</a></li>
+    <li><a href="#overview">2. Overview of the System</a></li>
+    <li><a href="#components">3. Component-by-Component Explanation</a></li>
+    <li><a href="#calculation">4. Complete Calculation Process</a></li>
+    <li><a href="#examples">5. Real-World Examples</a></li>
+    <li><a href="#understanding">6. Understanding the Results</a></li>
+    <li><a href="#growth">7. Growth Over Time Tracking</a></li>
+    <li><a href="#bands">8. Performance Bands</a></li>
+    <li><a href="#faq">9. Frequently Asked Questions</a></li>
+</ul>
+</div>
+
+<h1 id="executive-summary">1. Executive Summary</h1>
+
+<p>The Advanced Growth Metric Calculation System is a comprehensive scoring engine that evaluates student performance using multiple evidence sources. Unlike traditional single-score systems, this approach combines:</p>
+
+<ul>
+    <li><strong>Student Ability Estimation</strong> (Rasch/IRT-style)</li>
+    <li><strong>Depth of Knowledge Mastery</strong> (DOK levels 1-4)</li>
+    <li><strong>Competency Mastery</strong> (Subject-specific standards)</li>
+    <li><strong>Reading Level Alignment</strong> (Lexile for English)</li>
+    <li><strong>Longitudinal Growth Tracking</strong> (Comparison over time)</li>
+</ul>
+
+<p>The final <strong>Growth Metric</strong> is a weighted composite score (100-350 scale) that provides a holistic view of student achievement and growth.</p>
+
+<div class="success-box">
+<strong>Key Benefits:</strong>
+<ul>
+    <li>More accurate and fair assessment of student ability</li>
+    <li>Identifies strengths and weaknesses across different skill dimensions</li>
+    <li>Tracks growth over time with trend indicators</li>
+    <li>Provides actionable insights for educators</li>
+    <li>Preserves legacy RIT scores for backward compatibility</li>
+</ul>
+</div>
+
+<h1 id="overview">2. Overview of the System</h1>
+
+<h2>What is the Growth Metric?</h2>
+
+<p>The Growth Metric is a single number (100-350) that represents a student's overall performance on an assessment. However, unlike simple percentage scores, it's calculated using advanced statistical methods that account for:</p>
+
+<ol>
+    <li><strong>Question Difficulty</strong> - Harder questions are worth more</li>
+    <li><strong>Skill Depth</strong> - Higher-order thinking skills are emphasized</li>
+    <li><strong>Subject Competencies</strong> - Mastery of specific learning standards</li>
+    <li><strong>Reading Level</strong> - For English, alignment with reading ability</li>
+    <li><strong>Historical Performance</strong> - Comparison with previous assessments</li>
+</ol>
+
+<h2>Why Multiple Components?</h2>
+
+<div class="info-box">
+<p><strong>Think of it like a medical diagnosis:</strong> A doctor doesn't rely on just one test. They combine blood pressure, heart rate, temperature, and lab results to get a complete picture.</p>
+<p>Similarly, the Growth Metric combines multiple "tests" of student ability to get a more accurate assessment.</p>
+</div>
+
+<h2>The Five Components</h2>
+
+<ol>
+    <li><strong>Rasch Ability Score</strong> - "How capable is this student?" (60-70% weight)</li>
+    <li><strong>DOK Mastery</strong> - "How well do they handle complex thinking?" (20% weight)</li>
+    <li><strong>Competency Mastery</strong> - "Which skills have they mastered?" (10-15% weight)</li>
+    <li><strong>Lexile Alignment</strong> - "Is the reading level appropriate?" (5% weight, English only)</li>
+    <li><strong>Growth History</strong> - "Are they improving over time?" (Tracked separately)</li>
+</ol>
+
+<h1 id="components">3. Component-by-Component Explanation</h1>
+
+<h2>1. Rasch Ability Score (Rasch/IRT-Style Estimation)</h2>
+
+<h3>What is it?</h3>
+
+<p>The Rasch Ability Score estimates a student's true ability level using Item Response Theory (IRT). It's like measuring height with a ruler that adjusts based on what you're measuring.</p>
+
+<h3>Simple Explanation</h3>
+
+<div class="example">
+<div class="example-title">Analogy: Measuring Strength</div>
+<p><strong>Old way:</strong> Count how many weights they lift (simple percentage)</p>
+<p><strong>New way:</strong> See which weights they can lift and which they can't, then calculate their true strength level</p>
+</div>
+
+<p>The Rasch model does this for academic ability. It looks at:</p>
+<ul>
+    <li>Which questions the student got right</li>
+    <li>How difficult those questions were</li>
+    <li>How difficult the questions they got wrong were</li>
+</ul>
+
+<p>Then it calculates: <em>"What ability level would make this pattern of right/wrong answers most likely?"</em></p>
+
+<h3>How it Works</h3>
+
+<h4>Step 1: Normalize Question Difficulty</h4>
+<ul>
+    <li>Questions have difficulty levels from 100 (easy) to 350 (very hard)</li>
+    <li>These are converted to a "logit" scale (a mathematical scale)</li>
+    <li>Formula: <code>b = (difficulty - 225) / 62.5</code></li>
+    <li>This centers the scale so 225 (medium) = 0</li>
+</ul>
+
+<h4>Step 2: Calculate Probability</h4>
+<ul>
+    <li>For each question, calculate: "What's the probability this student would get it right?"</li>
+    <li>Formula: <code>P(correct) = exp(theta - b) / (1 + exp(theta - b))</code></li>
+    <li>Where:
+        <ul>
+            <li><code>theta</code> = student's ability (what we're trying to find)</li>
+            <li><code>b</code> = question difficulty</li>
+        </ul>
+    </li>
+</ul>
+
+<h4>Step 3: Find Best Ability Estimate</h4>
+<ul>
+    <li>Try different ability levels (theta values)</li>
+    <li>Find the one that best matches the student's actual performance</li>
+    <li>Uses Newton-Raphson method (iterative mathematical process)</li>
+    <li>Stops when it finds the best fit (converges)</li>
+</ul>
+
+<h4>Step 4: Scale to 100-350 Range</h4>
+<ul>
+    <li>The raw ability (theta) is converted back to the familiar 100-350 scale</li>
+    <li>Formula: <code>Scaled Score = 225 + (theta × 31.25)</code></li>
+</ul>
+
+<h3>Example</h3>
+
+<div class="example">
+<div class="example-title">Student Performance Example</div>
+<p><strong>Student Performance:</strong></p>
+<ul>
+    <li>Got 8 out of 10 questions right</li>
+    <li>Correct questions had difficulties: 200, 210, 220, 230, 240, 250, 260, 270</li>
+    <li>Wrong questions had difficulties: 280, 290</li>
+</ul>
+
+<p><strong>Calculation:</strong></p>
+<ol>
+    <li>System tries different ability levels</li>
+    <li>Finds that ability level 0.5 (on logit scale) best explains this pattern</li>
+    <li>Converts to scaled score: 225 + (0.5 × 31.25) = 240.625 ≈ 241</li>
+</ol>
+
+<p><strong>Result:</strong> Rasch Scaled Score = <strong>241</strong></p>
+</div>
+
+<h3>Why It's Better</h3>
+
+<ul>
+    <li>Accounts for question difficulty (getting a hard question right is worth more)</li>
+    <li>More accurate for students at the extremes (very high or very low ability)</li>
+    <li>Fairer comparison across different assessments</li>
+    <li>Uses statistical theory proven in educational testing</li>
+</ul>
+
+<h2>2. DOK Mastery Index (Depth of Knowledge)</h2>
+
+<h3>What is it?</h3>
+
+<p>DOK (Depth of Knowledge) measures how deeply students can think about a topic. There are 4 levels:</p>
+
+<table>
+    <tr>
+        <th>DOK Level</th>
+        <th>Description</th>
+    </tr>
+    <tr>
+        <td>DOK 1</td>
+        <td>Recall and Reproduction (memorization)</td>
+    </tr>
+    <tr>
+        <td>DOK 2</td>
+        <td>Skills and Concepts (application)</td>
+    </tr>
+    <tr>
+        <td>DOK 3</td>
+        <td>Strategic Thinking (analysis)</td>
+    </tr>
+    <tr>
+        <td>DOK 4</td>
+        <td>Extended Thinking (creation, evaluation)</td>
+    </tr>
+</table>
+
+<h3>Simple Explanation</h3>
+
+<div class="info-box">
+<p>Think of it like a video game with difficulty levels:</p>
+<ul>
+    <li><strong>Level 1:</strong> Remember facts (easy)</li>
+    <li><strong>Level 2:</strong> Use facts to solve problems (medium)</li>
+    <li><strong>Level 3:</strong> Analyze and compare (hard)</li>
+    <li><strong>Level 4:</strong> Create something new (very hard)</li>
+</ul>
+<p>The DOK Index shows: <em>"Can this student handle the hard stuff, or only the easy stuff?"</em></p>
+</div>
+
+<h3>How it Works</h3>
+
+<h4>Step 1: Calculate Accuracy by DOK Level</h4>
+<ul>
+    <li>Group all questions by their DOK level (1, 2, 3, or 4)</li>
+    <li>For each level, calculate: <code>(Correct Answers / Total Attempted) × 100</code></li>
+    <li>Example:
+        <ul>
+            <li>DOK 1: 10 correct out of 10 = 100%</li>
+            <li>DOK 2: 7 correct out of 10 = 70%</li>
+            <li>DOK 3: 5 correct out of 10 = 50%</li>
+            <li>DOK 4: 3 correct out of 10 = 30%</li>
+        </ul>
+    </li>
+</ul>
+
+<h4>Step 2: Apply Weights</h4>
+<ul>
+    <li>Higher DOK levels get more weight (they're more important)</li>
+    <li>Weights:
+        <ul>
+            <li>DOK 1: 10% (0.10)</li>
+            <li>DOK 2: 20% (0.20)</li>
+            <li>DOK 3: 30% (0.30)</li>
+            <li>DOK 4: 40% (0.40)</li>
+        </ul>
+    </li>
+</ul>
+
+<h4>Step 3: Calculate Weighted Index</h4>
+<div class="formula">
+DOK Index = (DOK1 × 0.10) + (DOK2 × 0.20) + (DOK3 × 0.30) + (DOK4 × 0.40)
+</div>
+<p>Example:</p>
+<div class="formula">
+(100 × 0.10) + (70 × 0.20) + (50 × 0.30) + (30 × 0.40) = 10 + 14 + 15 + 12 = 51
+</div>
+<p><strong>Result:</strong> DOK Index = <strong>51</strong> (out of 100)</p>
+
+<h3>What It Tells Us</h3>
+
+<ul>
+    <li><strong>High DOK Index (70-100):</strong> Student excels at complex thinking</li>
+    <li><strong>Medium DOK Index (50-69):</strong> Student can handle some complexity</li>
+    <li><strong>Low DOK Index (0-49):</strong> Student struggles with higher-order thinking</li>
+</ul>
+
+<h2>3. Competency Mastery Index</h2>
+
+<h3>What is it?</h3>
+
+<p>Competencies are specific learning standards or skills (like "Reading Comprehension" or "Algebraic Equations"). The Competency Index shows how well a student has mastered each competency.</p>
+
+<h3>Simple Explanation</h3>
+
+<div class="info-box">
+<p>Imagine a report card with different subjects:</p>
+<ul>
+    <li>Math: 85%</li>
+    <li>Science: 90%</li>
+    <li>English: 75%</li>
+    <li>History: 80%</li>
+</ul>
+<p>The Competency Index is like the average of all these "mini-subjects" within one assessment.</p>
+</div>
+
+<h3>How it Works</h3>
+
+<h4>Step 1: Group Questions by Competency</h4>
+<ul>
+    <li>Each question is linked to one or more competencies</li>
+    <li>Group all questions by their competency</li>
+</ul>
+
+<h4>Step 2: Calculate Mastery per Competency</h4>
+<ul>
+    <li>For each competency: <code>(Correct / Attempted) × 100</code></li>
+    <li>Example:
+        <ul>
+            <li>"Reading Comprehension": 8/10 = 80%</li>
+            <li>"Vocabulary": 6/8 = 75%</li>
+            <li>"Grammar": 5/7 = 71%</li>
+        </ul>
+    </li>
+</ul>
+
+<h4>Step 3: Calculate Average</h4>
+<ul>
+    <li>Simple average: <code>(80 + 75 + 71) / 3 = 75.33</code></li>
+    <li>Or weighted average (if some competencies have more questions)</li>
+</ul>
+
+<p><strong>Result:</strong> Competency Index = <strong>75.33</strong> (out of 100)</p>
+
+<h2>4. Lexile Alignment Score (English Only)</h2>
+
+<h3>What is it?</h3>
+
+<p>Lexile is a measure of reading difficulty. The Lexile Alignment Score shows how well a student's reading ability matches the reading level of the questions.</p>
+
+<h3>Simple Explanation</h3>
+
+<div class="info-box">
+<p>Think of it like finding the right book:</p>
+<ul>
+    <li><strong>Too easy:</strong> Boring, doesn't challenge</li>
+    <li><strong>Just right:</strong> Engaging, appropriate challenge</li>
+    <li><strong>Too hard:</strong> Frustrating, can't understand</li>
+</ul>
+<p>The Lexile Score finds the "just right" reading level for each student.</p>
+</div>
+
+<h3>How it Works</h3>
+
+<h4>Step 1: Estimate Student's Lexile Level</h4>
+<ul>
+    <li>Look at questions the student got RIGHT</li>
+    <li>Calculate average Lexile of those questions</li>
+    <li>This is the student's "working Lexile"</li>
+    <li>Example: Student got questions with Lexiles 800, 850, 900 right</li>
+    <li>Working Lexile = (800 + 850 + 900) / 3 = 850L</li>
+</ul>
+
+<h4>Step 2: Compare with Question Lexiles</h4>
+<ul>
+    <li>For each question, check if it's within the student's "comfort zone"</li>
+    <li><strong>Comfort zone:</strong> Student's Lexile ± 50L (easy)</li>
+    <li><strong>Challenge zone:</strong> Student's Lexile ± 100L (appropriate)</li>
+    <li><strong>Frustration zone:</strong> Student's Lexile ± 200L (too hard)</li>
+</ul>
+
+<h4>Step 3: Calculate Alignment Score</h4>
+<ul>
+    <li>Questions in comfort zone: Full points</li>
+    <li>Questions in challenge zone: Partial points</li>
+    <li>Questions in frustration zone: Few/no points</li>
+    <li>Formula considers:
+        <ul>
+            <li>How many questions were appropriately challenging</li>
+            <li>How well student performed on appropriately challenging questions</li>
+        </ul>
+    </li>
+</ul>
+
+<p><strong>Result:</strong> Lexile Alignment Score = 0-100</p>
+
+<h2>5. Growth History (Longitudinal Tracking)</h2>
+
+<h3>What is it?</h3>
+
+<p>Growth History compares a student's current performance with their previous performance to show improvement over time.</p>
+
+<h3>Simple Explanation</h3>
+
+<div class="info-box">
+<p>Like tracking your weight:</p>
+<ul>
+    <li>Last month: 150 lbs</li>
+    <li>This month: 145 lbs</li>
+    <li>Change: -5 lbs (lost weight) ✓</li>
+</ul>
+<p>Growth History does this for academic performance.</p>
+</div>
+
+<h3>How it Works</h3>
+
+<h4>Step 1: Find Previous Assessment</h4>
+<ul>
+    <li>Look for the most recent assessment in the same subject</li>
+    <li>Same student, same subject, earlier date</li>
+</ul>
+
+<h4>Step 2: Calculate Change</h4>
+<ul>
+    <li><strong>Absolute Change:</strong> <code>Current Score - Previous Score</code></li>
+    <li><strong>Percentage Change:</strong> <code>((Current - Previous) / Previous) × 100</code></li>
+</ul>
+
+<h4>Step 3: Determine Trend</h4>
+<ul>
+    <li><strong>Improved:</strong> Change > +10 points (on 100-350 scale)</li>
+    <li><strong>Stable:</strong> Change between -10 and +10 points</li>
+    <li><strong>Declined:</strong> Change < -10 points</li>
+</ul>
+
+<h1 id="calculation">4. Complete Calculation Process</h1>
+
+<h2>Step-by-Step Flow</h2>
+
+<p>Here's exactly how the system calculates the final Growth Metric:</p>
+
+<h3>Step 1: Collect Assessment Data</h3>
+<pre><code>Assessment ID: 12345
+Student: John Doe
+Subject: English
+Date: 2026-01-15
+Mode: Standard
+Total Questions: 20</code></pre>
+
+<h3>Step 2: Calculate Individual Components</h3>
+
+<h4>2a. Legacy RIT Score (Preserved)</h4>
+<ul>
+    <li>Standard Mode Formula: <code>(AvgCorrectDifficulty × Accuracy) + (100 × (1 - Accuracy))</code></li>
+    <li>Example: <code>(240 × 0.75) + (100 × 0.25) = 180 + 25 = 205</code></li>
+    <li><strong>Result: 205</strong></li>
+</ul>
+
+<h4>2b. Rasch Ability Score</h4>
+<ul>
+    <li>Normalize difficulties → Calculate probabilities → Find best theta → Scale</li>
+    <li>Example: Theta = 0.5 → Scaled = 225 + (0.5 × 31.25) = 240.625</li>
+    <li><strong>Result: 241</strong></li>
+</ul>
+
+<h4>2c. DOK Mastery Index</h4>
+<ul>
+    <li>DOK 1: 100% (10/10)</li>
+    <li>DOK 2: 70% (7/10)</li>
+    <li>DOK 3: 50% (5/10)</li>
+    <li>DOK 4: 30% (3/10)</li>
+    <li>Weighted: <code>(100×0.10) + (70×0.20) + (50×0.30) + (30×0.40) = 51</code></li>
+    <li><strong>Result: 51</strong></li>
+</ul>
+
+<h4>2d. Competency Mastery Index</h4>
+<ul>
+    <li>Reading Comprehension: 80% (8/10)</li>
+    <li>Vocabulary: 75% (6/8)</li>
+    <li>Grammar: 71% (5/7)</li>
+    <li>Average: <code>(80 + 75 + 71) / 3 = 75.33</code></li>
+    <li><strong>Result: 75.33</strong></li>
+</ul>
+
+<h4>2e. Lexile Alignment Score (English)</h4>
+<ul>
+    <li>Working Lexile: 850L</li>
+    <li>Alignment analysis: 85% of questions appropriately challenging</li>
+    <li><strong>Result: 85</strong></li>
+</ul>
+
+<h3>Step 3: Normalize All Components to 0-100 Scale</h3>
+
+<h4>3a. Rasch Normalization</h4>
+<ul>
+    <li>Rasch Scaled: 241 (range 100-350)</li>
+    <li>Normalized: <code>((241 - 100) / 250) × 100 = 56.4</code></li>
+    <li><strong>Normalized: 56.4</strong></li>
+</ul>
+
+<h4>3b. DOK Normalization</h4>
+<ul>
+    <li>DOK Index: 51 (already 0-100)</li>
+    <li><strong>Normalized: 51</strong></li>
+</ul>
+
+<h4>3c. Competency Normalization</h4>
+<ul>
+    <li>Competency Index: 75.33 (already 0-100)</li>
+    <li><strong>Normalized: 75.33</strong></li>
+</ul>
+
+<h4>3d. Lexile Normalization</h4>
+<ul>
+    <li>Lexile Alignment: 85 (already 0-100)</li>
+    <li><strong>Normalized: 85</strong></li>
+</ul>
+
+<h3>Step 4: Apply Weights and Calculate Composite</h3>
+
+<h4>For English Subjects:</h4>
+<div class="formula">
+Weights:
+- Rasch: 60% (0.60)
+- DOK: 20% (0.20)
+- Competency: 15% (0.15)
+- Lexile: 5% (0.05)
+</div>
+
+<h4>Calculation:</h4>
+<div class="formula">
+Composite_Normalized = (56.4 × 0.60) + (51 × 0.20) + (75.33 × 0.15) + (85 × 0.05)
+                      = 33.84 + 10.2 + 11.3 + 4.25
+                      = 59.59 (on 0-100 scale)
+
+Final_Growth_Metric = (59.59 / 100) × 250 + 100
+                     = 0.5959 × 250 + 100
+                     = 148.975 + 100
+                     = 248.98 (on 100-350 scale)
+</div>
+
+<p><strong>Result: Growth Metric = 248.98 (on 100-350 scale)</strong></p>
+
+<h3>Step 5: Determine Performance Band</h3>
+
+<table>
+    <tr>
+        <th>Range</th>
+        <th>Band</th>
+    </tr>
+    <tr>
+        <td>100-199</td>
+        <td>Below Basic</td>
+    </tr>
+    <tr>
+        <td>200-249</td>
+        <td>Basic</td>
+    </tr>
+    <tr>
+        <td>250-299</td>
+        <td>Proficient</td>
+    </tr>
+    <tr>
+        <td>300-350</td>
+        <td>Advanced</td>
+    </tr>
+</table>
+
+<p><strong>Result: Basic</strong> (248.98 is in 200-249 range)</p>
+
+<h3>Step 6: Calculate Growth Over Time</h3>
+
+<p><strong>Previous Assessment:</strong> Growth Metric: 220</p>
+<p><strong>Current Assessment:</strong> Growth Metric: 248.98</p>
+
+<p><strong>Calculation:</strong></p>
+<ul>
+    <li>Change: 248.98 - 220 = +28.98</li>
+    <li>Percent: ((248.98 - 220) / 220) × 100 = 13.17%</li>
+    <li>Trend: Improved (change > +10)</li>
+</ul>
+
+<p><strong>Result:</strong></p>
+<ul>
+    <li>Growth Change: +28.98</li>
+    <li>Growth Percent: +13.17%</li>
+    <li>Growth Trend: "Improved"</li>
+</ul>
+
+<h1 id="examples">5. Real-World Examples</h1>
+
+<h2>Example 1: High-Achieving Student</h2>
+
+<div class="example">
+<div class="example-title">Student Profile:</div>
+<ul>
+    <li>Grade 8, English Assessment</li>
+    <li>20 questions total</li>
+</ul>
+
+<div class="example-title">Performance:</div>
+<ul>
+    <li>Got 18/20 correct (90%)</li>
+    <li>Correct on questions with difficulties: 250-300</li>
+    <li>Wrong on questions with difficulties: 320, 330</li>
+</div>
+
+<div class="example-title">Component Scores:</div>
+<ol>
+    <li><strong>Rasch:</strong> 285 (very high ability)</li>
+    <li><strong>DOK:</strong> 85 (excels at complex thinking)</li>
+    <li><strong>Competency:</strong> 88 (strong across all skills)</li>
+    <li><strong>Lexile:</strong> 90 (excellent alignment)</li>
+</ol>
+
+<div class="example-title">Calculation:</div>
+<div class="formula">
+Normalized:
+- Rasch: ((285 - 100) / 250) × 100 = 74
+- DOK: 85
+- Competency: 88
+- Lexile: 90
+
+Composite_Normalized (English):
+= (74 × 0.60) + (85 × 0.20) + (88 × 0.15) + (90 × 0.05)
+= 44.4 + 17 + 13.2 + 4.5
+= 79.1 (on 0-100 scale)
+
+Final_Growth_Metric = (79.1 / 100) × 250 + 100 = 297.75 (on 100-350 scale)
+</div>
+
+<div class="example-title">Result:</div>
+<ul>
+    <li>Growth Metric: <strong>297.75</strong> (on 100-350 scale)</li>
+    <li>Band: <strong>Proficient</strong></li>
+    <li>Interpretation: Strong student performing at high level</li>
+</ul>
+</div>
+
+<h2>Example 2: Struggling Student</h2>
+
+<div class="example">
+<div class="example-title">Student Profile:</div>
+<ul>
+    <li>Grade 6, Math Assessment</li>
+    <li>15 questions total</li>
+</ul>
+
+<div class="example-title">Performance:</div>
+<ul>
+    <li>Got 6/15 correct (40%)</li>
+    <li>Correct on questions with difficulties: 150-180</li>
+    <li>Wrong on questions with difficulties: 200-250</li>
+</ul>
+
+<div class="example-title">Component Scores:</div>
+<ol>
+    <li><strong>Rasch:</strong> 165 (low ability)</li>
+    <li><strong>DOK:</strong> 35 (struggles with complex thinking)</li>
+    <li><strong>Competency:</strong> 42 (weak across skills)</li>
+</ol>
+
+<div class="example-title">Calculation:</div>
+<div class="formula">
+Normalized:
+- Rasch: ((165 - 100) / 250) × 100 = 26
+- DOK: 35
+- Competency: 42
+
+Composite_Normalized (Non-English):
+= (26 × 0.70) + (35 × 0.20) + (42 × 0.10)
+= 18.2 + 7 + 4.2
+= 29.4 (on 0-100 scale)
+
+Final_Growth_Metric = (29.4 / 100) × 250 + 100 = 173.5 (on 100-350 scale)
+</div>
+
+<div class="example-title">Result:</div>
+<ul>
+    <li>Growth Metric: <strong>173.5</strong> (on 100-350 scale)</li>
+    <li>Band: <strong>Below Basic</strong></li>
+    <li>Interpretation: Student needs significant support and intervention</li>
+</ul>
+</div>
+
+<h2>Example 3: Improving Student</h2>
+
+<div class="example">
+<div class="example-title">Student Profile:</div>
+<ul>
+    <li>Grade 7, Science Assessment</li>
+    <li>First assessment: 3 months ago</li>
+    <li>Current assessment: Today</li>
+</ul>
+
+<div class="example-title">Previous Assessment:</div>
+<ul>
+    <li>Growth Metric: 208</li>
+    <li>Band: Basic</li>
+</ul>
+
+<div class="example-title">Current Assessment:</div>
+<ul>
+    <li>Growth Metric: 270</li>
+    <li>Band: Proficient (improved!)</li>
+</ul>
+
+<div class="example-title">Growth Analysis:</div>
+<ul>
+    <li>Change: 270 - 208 = +62 points</li>
+    <li>Percent: ((270 - 208) / 208) × 100 = 29.81%</li>
+    <li>Trend: <strong>Improved</strong> (significant growth)</li>
+</ul>
+
+<div class="example-title">Result:</div>
+<ul>
+    <li>Growth Metric: <strong>270</strong> (on 100-350 scale)</li>
+    <li>Growth Change: <strong>+62</strong></li>
+    <li>Growth Percent: <strong>+29.81%</strong></li>
+    <li>Growth Trend: <strong>Improved</strong></li>
+    <li>Interpretation: Student is making excellent progress, moved from Basic to Proficient level</li>
+</ul>
+</div>
+
+<h1 id="understanding">6. Understanding the Results</h1>
+
+<h2>What Does the Growth Metric Mean?</h2>
+
+<p>The Growth Metric (100-350) represents overall academic performance:</p>
+
+<table>
+    <tr>
+        <th>Range</th>
+        <th>Band</th>
+        <th>Description</th>
+    </tr>
+    <tr>
+        <td>300-350</td>
+        <td>Advanced</td>
+        <td>Student demonstrates mastery and can apply knowledge in complex situations</td>
+    </tr>
+    <tr>
+        <td>250-299</td>
+        <td>Proficient</td>
+        <td>Student meets grade-level expectations</td>
+    </tr>
+    <tr>
+        <td>200-249</td>
+        <td>Basic</td>
+        <td>Student has foundational skills but needs support</td>
+    </tr>
+    <tr>
+        <td>100-199</td>
+        <td>Below Basic</td>
+        <td>Student needs significant intervention</td>
+    </tr>
+</table>
+
+<h2>Reading the Component Scores</h2>
+
+<h3>High Rasch Score (250+)</h3>
+<ul>
+    <li>Student has strong ability</li>
+    <li>Can handle challenging questions</li>
+    <li>Likely to succeed in advanced coursework</li>
+</ul>
+
+<h3>High DOK Index (70+)</h3>
+<ul>
+    <li>Student excels at complex thinking</li>
+    <li>Can analyze, evaluate, and create</li>
+    <li>Ready for higher-order tasks</li>
+</ul>
+
+<h3>High Competency Index (80+)</h3>
+<ul>
+    <li>Student has mastered most skills</li>
+    <li>Strong foundation across competencies</li>
+    <li>Few gaps in knowledge</li>
+</ul>
+
+<h3>High Lexile Alignment (80+)</h3>
+<ul>
+    <li>Reading level matches assessment</li>
+    <li>Questions are appropriately challenging</li>
+    <li>Student is in "zone of proximal development"</li>
+</ul>
+
+<h2>Interpreting Growth Trends</h2>
+
+<h3>"Improved"</h3>
+<ul>
+    <li>Student is making progress (growth > +10 points)</li>
+    <li>Interventions may be working</li>
+    <li>Continue current support</li>
+</ul>
+
+<h3>"Stable"</h3>
+<ul>
+    <li>Student maintaining performance (growth within ±10 points)</li>
+    <li>May need new strategies</li>
+    <li>Monitor closely</li>
+</ul>
+
+<h3>"Declined"</h3>
+<ul>
+    <li>Student performance decreasing (growth < -10 points)</li>
+    <li>Immediate intervention needed</li>
+    <li>Review support strategies</li>
+</ul>
+
+<h1 id="growth">7. Growth Over Time Tracking</h1>
+
+<h2>How Growth is Tracked</h2>
+
+<p>The system automatically compares each new assessment with the student's most recent assessment in the same subject.</p>
+
+<h2>Growth Metrics</h2>
+
+<ol>
+    <li><strong>Absolute Change:</strong> Current score - Previous score
+        <ul>
+            <li>Positive = improvement</li>
+            <li>Negative = decline</li>
+        </ul>
+    </li>
+    <li><strong>Percentage Change:</strong> ((Current - Previous) / Previous) × 100
+        <ul>
+            <li>Shows relative improvement</li>
+            <li>Accounts for starting point</li>
+        </ul>
+    </li>
+    <li><strong>Trend Indicator:</strong> Improved / Stable / Declined
+        <ul>
+            <li>Based on absolute change</li>
+            <li>Threshold: ±10 points (on 100-350 scale)</li>
+        </ul>
+    </li>
+</ol>
+
+<h2>Growth History Table</h2>
+
+<p>All growth data is stored in <code>student_subject_growth_history</code> table for:</p>
+<ul>
+    <li>Long-term trend analysis</li>
+    <li>Multi-year growth tracking</li>
+    <li>Cohort comparisons</li>
+    <li>Research and reporting</li>
+</ul>
+
+<h1 id="bands">8. Performance Bands</h1>
+
+<h2>Band Definitions</h2>
+
+<table>
+    <tr>
+        <th>Band</th>
+        <th>Range</th>
+        <th>Description</th>
+    </tr>
+    <tr>
+        <td><strong>Advanced</strong></td>
+        <td>300-350</td>
+        <td>Demonstrates exceptional mastery. Can apply knowledge in novel situations. Ready for enrichment and acceleration.</td>
+    </tr>
+    <tr>
+        <td><strong>Proficient</strong></td>
+        <td>250-299</td>
+        <td>Meets grade-level expectations. Solid understanding of concepts. Can work independently.</td>
+    </tr>
+    <tr>
+        <td><strong>Basic</strong></td>
+        <td>200-249</td>
+        <td>Has foundational knowledge. Needs some support. May have gaps in understanding.</td>
+    </tr>
+    <tr>
+        <td><strong>Below Basic</strong></td>
+        <td>100-199</td>
+        <td>Significant gaps in knowledge. Needs intensive support. Intervention required.</td>
+    </tr>
+</table>
+
+<h2>Band Distribution</h2>
+
+<p>The system tracks how many students fall into each band, helping educators:</p>
+<ul>
+    <li>Identify students needing support</li>
+    <li>Allocate resources effectively</li>
+    <li>Measure program effectiveness</li>
+    <li>Set improvement goals</li>
+</ul>
+
+<h1 id="faq">9. Frequently Asked Questions</h1>
+
+<h3>Q1: Why is the Growth Metric different from the percentage score?</h3>
+
+<p><strong>A:</strong> The Growth Metric accounts for question difficulty, skill complexity, and uses statistical methods. A simple percentage treats all questions equally, but getting a hard question right should be worth more than getting an easy question right.</p>
+
+<div class="example">
+<div class="example-title">Example:</div>
+<ul>
+    <li>Student A: 80% correct on easy questions → Growth Metric: 212</li>
+    <li>Student B: 60% correct on hard questions → Growth Metric: 238</li>
+</ul>
+<p>Student B actually has higher ability despite lower percentage!</p>
+</div>
+
+<h3>Q2: How often is the Growth Metric calculated?</h3>
+
+<p><strong>A:</strong> Automatically after each completed assessment. The system calculates it:</p>
+<ul>
+    <li>When student finishes all questions</li>
+    <li>When time limit is reached</li>
+    <li>When assessment is submitted</li>
+</ul>
+
+<h3>Q3: Can I see the breakdown of how the score was calculated?</h3>
+
+<p><strong>A:</strong> Yes! The <code>scoring_breakdown_json</code> field in the database contains a complete breakdown showing:</p>
+<ul>
+    <li>Each component score</li>
+    <li>Normalized values</li>
+    <li>Weights applied</li>
+    <li>Contribution of each component</li>
+    <li>All intermediate calculations</li>
+</ul>
+
+<h3>Q4: What if a student has no previous assessment?</h3>
+
+<p><strong>A:</strong> The system handles this gracefully:</p>
+<ul>
+    <li>Growth Change: NULL (no previous to compare)</li>
+    <li>Growth Percent: NULL</li>
+    <li>Growth Trend: "First Assessment"</li>
+</ul>
+<p>The Growth Metric is still calculated normally.</p>
+
+<h3>Q5: Why are weights different for English vs. Non-English?</h3>
+
+<p><strong>A:</strong> English assessments include Lexile alignment, which adds valuable information. The weights are adjusted to account for this:</p>
+<ul>
+    <li>English: 60% Rasch, 20% DOK, 15% Competency, 5% Lexile</li>
+    <li>Non-English: 70% Rasch, 20% DOK, 10% Competency (no Lexile)</li>
+</ul>
+
+<h3>Q6: What if a question has no DOK level or competency?</h3>
+
+<p><strong>A:</strong> The system handles missing data:</p>
+<ul>
+    <li>Questions without DOK are excluded from DOK calculations</li>
+    <li>Questions without competencies are excluded from competency calculations</li>
+    <li>Other components still contribute to the final score</li>
+</ul>
+
+<h3>Q7: How accurate is the Rasch ability estimate?</h3>
+
+<p><strong>A:</strong> The current implementation uses a practical approximation suitable for production. For maximum accuracy, a full IRT system could be integrated, but the current method provides excellent results for most use cases.</p>
+
+<h3>Q8: Can I recalculate Growth Metrics for old assessments?</h3>
+
+<p><strong>A:</strong> Yes! The calculation function can be called for any assessment ID. This is useful if:</p>
+<ul>
+    <li>You want to update old assessments with new calculations</li>
+    <li>You've improved question metadata (DOK, competencies)</li>
+    <li>You want to ensure consistency</li>
+</ul>
+
+<h1>Conclusion</h1>
+
+<p>The Advanced Growth Metric Calculation System provides a comprehensive, multi-dimensional view of student performance. By combining:</p>
+
+<ul>
+    <li>Statistical ability estimation (Rasch)</li>
+    <li>Cognitive complexity analysis (DOK)</li>
+    <li>Skill mastery tracking (Competencies)</li>
+    <li>Reading level alignment (Lexile)</li>
+    <li>Longitudinal growth tracking</li>
+</ul>
+
+<p>The system delivers actionable insights that help educators:</p>
+
+<ul>
+    <li>Identify student strengths and weaknesses</li>
+    <li>Track growth over time</li>
+    <li>Make data-driven instructional decisions</li>
+    <li>Allocate resources effectively</li>
+    <li>Measure program effectiveness</li>
+</ul>
+
+<p>The system is production-ready, well-documented, and designed for scalability and maintainability.</p>
+
+<hr>
+
+<p><strong>Version:</strong> 2.0<br>
+<strong>Last Updated:</strong> 2026<br>
+<strong>Status:</strong> Production Ready</p>
+
+</body>
+</html>

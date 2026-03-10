@@ -1,7 +1,7 @@
 export interface User {
   id: number;
   username: string;
-  role: 'admin' | 'student' | 'reviewer';
+  role: 'admin' | 'student' | 'reviewer' | 'school' | 'teacher';
   firstName?: string;
   lastName?: string;
   profilePicture?: string;
@@ -15,6 +15,23 @@ export interface User {
     display_name: string;
     level: number;
   };
+}
+
+export interface Teacher {
+  id: number;
+  username: string;
+  firstName?: string;
+  lastName?: string;
+  role: 'teacher';
+  school: {
+    id: number;
+    name: string;
+  };
+  grades: Array<{
+    id: number;
+    name: string;
+  }>;
+  createdAt?: string;
 }
 
 export interface AssessmentSubmission {
@@ -40,6 +57,14 @@ export interface Subject {
   description?: string;
 }
 
+export interface Region {
+  id: number;
+  name: string;
+  code?: string;
+  description?: string;
+  created_at?: string;
+}
+
 export interface School {
   id: number;
   name: string;
@@ -48,6 +73,7 @@ export interface School {
   contact_phone?: string;
   school_type?: 'National & International' | 'National' | 'International';
   created_at?: string;
+  regions?: Region[];
 }
 
 export interface Grade {

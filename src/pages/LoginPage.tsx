@@ -45,7 +45,12 @@ const LoginPage: React.FC = () => {
       localStorage.setItem('user', JSON.stringify(userData));
 
       // Redirect to appropriate dashboard
-      const redirectPath = userData.role === 'admin' ? '/admin' : userData.role === 'reviewer' ? '/reviewer' : '/dashboard';
+      const redirectPath = 
+        userData.role === 'admin' ? '/admin' 
+        : userData.role === 'reviewer' ? '/reviewer'
+        : userData.role === 'school' ? '/school'
+        : userData.role === 'teacher' ? '/teacher'
+        : '/dashboard';
       window.location.href = redirectPath;
     } catch (error: any) {
       console.error('SSO login error:', error);

@@ -1,6 +1,7 @@
 import { executeQuery } from '../config/database.js';
 import { gradeAnswerWithAI, generateQuestionDescription, generatePerformanceAnalysis, generateCompetencyRecommendations, generateCompetencyFeedback, generateCompetencyInterpretation, generateStudentArchetype, generateCompetencyFocusRecommendations } from '../utils/geminiService.js';
 import { computeAndSaveEstimatedLexile, getLexileProgression } from '../utils/lexileEstimation.js';
+import { calculateAssessmentGrowthMetric } from '../services/scoring/calculateAssessmentGrowthMetric.js';
 
 /**
  * Build standards-level performance from questions_competencies + competencies (all competencies per question).
@@ -1070,13 +1071,23 @@ export const submitAnswer = async (req, res) => {
         console.log(`[TIME-SCORE-Adaptive] Assessment ${assessmentId}: avgDifficulty=${avgResult[0].avg_difficulty}, score=${ritScore}`);
       }
 
-      // Update assessment with Growth Metric score
+      // Update assessment with legacy RIT score
       await executeQuery(
         'UPDATE assessments SET rit_score = ?, correct_answers = ?, duration_minutes = ? WHERE id = ?',
         [ritScore, correctAnswers, duration, assessmentId]
       );
 
-      // Lexile estimation (English only, IRT)
+      // Calculate and save advanced growth metric (includes all components)
+      try {
+        console.log(`[GROWTH-METRIC] Calculating advanced growth metric for assessment ${assessmentId}`);
+        await calculateAssessmentGrowthMetric(executeQuery, assessmentId);
+        console.log(`[GROWTH-METRIC] Successfully calculated growth metric for assessment ${assessmentId}`);
+      } catch (growthMetricErr) {
+        console.error(`[GROWTH-METRIC] Error calculating growth metric for assessment ${assessmentId}:`, growthMetricErr);
+        // Non-critical: continue even if growth metric calculation fails
+      }
+
+      // Lexile estimation (English only, IRT) - may be redundant with new system but keeping for compatibility
       try {
         await computeAndSaveEstimatedLexile(assessmentId);
       } catch (lexileErr) {
@@ -1369,13 +1380,23 @@ export const submitAnswer = async (req, res) => {
       );
       const correctAnswers = correctAnswersResult[0].correct_count;
 
-      // Update assessment with Growth Metric score
+      // Update assessment with legacy RIT score
       await executeQuery(
         'UPDATE assessments SET rit_score = ?, correct_answers = ?, duration_minutes = ? WHERE id = ?',
         [ritScore, correctAnswers, duration, assessmentId]
       );
 
-      // Lexile estimation (English only, IRT)
+      // Calculate and save advanced growth metric (includes all components)
+      try {
+        console.log(`[GROWTH-METRIC] Calculating advanced growth metric for assessment ${assessmentId}`);
+        await calculateAssessmentGrowthMetric(executeQuery, assessmentId);
+        console.log(`[GROWTH-METRIC] Successfully calculated growth metric for assessment ${assessmentId}`);
+      } catch (growthMetricErr) {
+        console.error(`[GROWTH-METRIC] Error calculating growth metric for assessment ${assessmentId}:`, growthMetricErr);
+        // Non-critical: continue even if growth metric calculation fails
+      }
+
+      // Lexile estimation (English only, IRT) - may be redundant with new system but keeping for compatibility
       try {
         await computeAndSaveEstimatedLexile(assessmentId);
       } catch (lexileErr) {

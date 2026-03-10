@@ -1,15 +1,18 @@
 import React, { useState, useEffect } from 'react';
-import { School } from '../types';
-import { schoolsAPI } from '../services/api';
+import { School, Region } from '../types';
+import { schoolsAPI, regionsAPI } from '../services/api';
+import RegionForm from './RegionForm';
+import { RefreshCw, Eye, EyeOff } from 'lucide-react';
 
 interface SchoolFormProps {
   school?: School | null;
   onClose: () => void;
   onSchoolCreated: () => void;
   onSchoolUpdated: () => void;
+  refreshTrigger?: number; // Optional prop to trigger refresh when changed
 }
 
-const SchoolForm: React.FC<SchoolFormProps> = ({ school, onClose, onSchoolCreated, onSchoolUpdated }) => {
+const SchoolForm: React.FC<SchoolFormProps> = ({ school, onClose, onSchoolCreated, onSchoolUpdated, refreshTrigger }) => {
   const [formData, setFormData] = useState({
     name: '',
     address: '',
@@ -17,10 +20,69 @@ const SchoolForm: React.FC<SchoolFormProps> = ({ school, onClose, onSchoolCreate
     contact_phone: '',
     school_type: '' as 'National & International' | 'National' | 'International' | ''
   });
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [credentials, setCredentials] = useState<{ username: string; password: string } | null>(null);
+  const [regions, setRegions] = useState<Region[]>([]);
+  const [selectedRegionIds, setSelectedRegionIds] = useState<number[]>([]);
+  const [showRegionForm, setShowRegionForm] = useState(false);
 
   const isEditing = !!school;
+
+  // Generate username from school name
+  const generateUsername = (schoolName: string): string => {
+    if (!schoolName) return '';
+    // Convert to lowercase, replace spaces and special chars with underscores, limit to 20 chars
+    const base = schoolName.toLowerCase().replace(/[^a-z0-9]/g, '_').substring(0, 20);
+    // Remove multiple consecutive underscores
+    const cleaned = base.replace(/_+/g, '_').replace(/^_|_$/g, '');
+    return `school_${cleaned}`;
+  };
+
+  // Generate random password
+  const generatePassword = (): string => {
+    const chars = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+    let password = '';
+    for (let i = 0; i < 12; i++) {
+      password += chars.charAt(Math.floor(Math.random() * chars.length));
+    }
+    return password;
+  };
+
+  // Auto-generate username and password when school name changes (only for new schools)
+  useEffect(() => {
+    if (!isEditing && formData.name) {
+      const generatedUsername = generateUsername(formData.name);
+      setUsername(generatedUsername);
+      
+      // Only generate password if it's empty (first time)
+      if (!password) {
+        setPassword(generatePassword());
+      }
+    }
+  }, [formData.name, isEditing]);
+
+  // Load regions on component mount and whenever form is shown
+  useEffect(() => {
+    loadRegions();
+  }, []);
+
+  // Reload regions when refreshTrigger changes or when RegionForm closes
+  useEffect(() => {
+    loadRegions();
+  }, [refreshTrigger, showRegionForm]);
+
+  const loadRegions = async () => {
+    try {
+      const response = await regionsAPI.getAll();
+      setRegions(response.regions || []);
+    } catch (error) {
+      console.error('Error loading regions:', error);
+    }
+  };
 
   useEffect(() => {
     if (school) {
@@ -31,8 +93,21 @@ const SchoolForm: React.FC<SchoolFormProps> = ({ school, onClose, onSchoolCreate
         contact_phone: school.contact_phone || '',
         school_type: school.school_type || ''
       });
+      // Load school regions if editing
+      if (school.id) {
+        loadSchoolRegions(school.id);
+      }
     }
   }, [school]);
+
+  const loadSchoolRegions = async (schoolId: number) => {
+    try {
+      const response = await regionsAPI.getBySchool(schoolId);
+      setSelectedRegionIds((response.regions || []).map((r: Region) => r.id));
+    } catch (error) {
+      console.error('Error loading school regions:', error);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -41,13 +116,36 @@ const SchoolForm: React.FC<SchoolFormProps> = ({ school, onClose, onSchoolCreate
 
     try {
       if (isEditing && school) {
-        await schoolsAPI.update(school.id, formData);
+        const updateData: any = { ...formData };
+        if (!updateData.school_type) {
+          delete updateData.school_type;
+        }
+        await schoolsAPI.update(school.id, updateData);
         onSchoolUpdated();
+        onClose();
       } else {
-        await schoolsAPI.create(formData);
-        onSchoolCreated();
+        // Include username, password, and regionIds in the request
+        const createData: any = {
+          ...formData,
+          username,
+          password,
+          regionIds: selectedRegionIds
+        };
+        // Remove empty school_type if it's empty string
+        if (!createData.school_type) {
+          delete createData.school_type;
+        }
+        const response = await schoolsAPI.create(createData);
+        // If credentials are returned, show them before closing
+        if (response.credentials) {
+          setCredentials(response.credentials);
+          onSchoolCreated();
+          // Don't close immediately - let user see credentials
+        } else {
+          onSchoolCreated();
+          onClose();
+        }
       }
-      onClose();
     } catch (err: any) {
       setError(err.response?.data?.error || 'Failed to save school');
     } finally {
@@ -64,8 +162,8 @@ const SchoolForm: React.FC<SchoolFormProps> = ({ school, onClose, onSchoolCreate
   };
 
   return (
-    <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-      <div className="bg-white rounded-lg p-6 w-full max-w-md mx-4">
+    <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 overflow-y-auto py-4">
+      <div className="bg-white rounded-lg p-6 w-full max-w-5xl mx-4 my-auto max-h-[90vh] overflow-y-auto">
         <div className="flex justify-between items-center mb-4">
           <h2 className="text-xl font-semibold">
             {isEditing ? 'Edit School' : 'Add New School'}
@@ -80,23 +178,46 @@ const SchoolForm: React.FC<SchoolFormProps> = ({ school, onClose, onSchoolCreate
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-4">
-          <div>
-            <label htmlFor="name" className="block text-sm font-medium text-gray-700 mb-1">
-              School Name *
-            </label>
-            <input
-              type="text"
-              id="name"
-              name="name"
-              value={formData.name}
-              onChange={handleChange}
-              required
-              className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-              placeholder="Enter school name"
-            />
+        <form onSubmit={handleSubmit} className="space-y-3">
+          {/* First Row: School Name and School Type */}
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <label htmlFor="name" className="block text-sm font-medium text-gray-700 mb-1">
+                School Name *
+              </label>
+              <input
+                type="text"
+                id="name"
+                name="name"
+                value={formData.name}
+                onChange={handleChange}
+                required
+                className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+                placeholder="Enter school name"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="school_type" className="block text-sm font-medium text-gray-700 mb-1">
+                School Type *
+              </label>
+              <select
+                id="school_type"
+                name="school_type"
+                value={formData.school_type}
+                onChange={handleChange}
+                required
+                className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+              >
+                <option value="">Select school type</option>
+                <option value="National & International">National & International</option>
+                <option value="National">National</option>
+                <option value="International">International</option>
+              </select>
+            </div>
           </div>
 
+          {/* Second Row: Address (full width) */}
           <div>
             <label htmlFor="address" className="block text-sm font-medium text-gray-700 mb-1">
               Address
@@ -106,60 +227,157 @@ const SchoolForm: React.FC<SchoolFormProps> = ({ school, onClose, onSchoolCreate
               name="address"
               value={formData.address}
               onChange={handleChange}
-              rows={3}
+              rows={2}
               className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
               placeholder="Enter school address"
             />
           </div>
 
+          {/* Third Row: Contact Email and Contact Phone */}
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <label htmlFor="contact_email" className="block text-sm font-medium text-gray-700 mb-1">
+                Contact Email
+              </label>
+              <input
+                type="email"
+                id="contact_email"
+                name="contact_email"
+                value={formData.contact_email}
+                onChange={handleChange}
+                className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+                placeholder="Enter contact email"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="contact_phone" className="block text-sm font-medium text-gray-700 mb-1">
+                Contact Phone
+              </label>
+              <input
+                type="tel"
+                id="contact_phone"
+                name="contact_phone"
+                value={formData.contact_phone}
+                onChange={handleChange}
+                className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+                placeholder="Enter contact phone"
+              />
+            </div>
+          </div>
+
+          {/* Region Selection */}
           <div>
-            <label htmlFor="school_type" className="block text-sm font-medium text-gray-700 mb-1">
-              School Type *
-            </label>
+            <div className="flex items-center justify-between mb-2">
+              <label htmlFor="regions" className="block text-sm font-medium text-gray-700">
+                Regions
+              </label>
+              <button
+                type="button"
+                onClick={() => setShowRegionForm(true)}
+                className="text-sm text-blue-600 hover:text-blue-800 font-medium"
+              >
+                + Add Region
+              </button>
+            </div>
             <select
-              id="school_type"
-              name="school_type"
-              value={formData.school_type}
-              onChange={handleChange}
-              required
-              className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+              id="regions"
+              multiple
+              value={selectedRegionIds.map(String)}
+              onChange={(e) => {
+                const selected = Array.from(e.target.selectedOptions, option => parseInt(option.value));
+                setSelectedRegionIds(selected);
+              }}
+              className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 min-h-[80px]"
+              size={3}
             >
-              <option value="">Select school type</option>
-              <option value="National & International">National & International</option>
-              <option value="National">National</option>
-              <option value="International">International</option>
+              {regions.map((region) => (
+                <option key={region.id} value={region.id}>
+                  {region.name} {region.code ? `(${region.code})` : ''}
+                </option>
+              ))}
             </select>
+            <p className="text-xs text-gray-500 mt-1">
+              Hold Ctrl/Cmd to select multiple regions
+            </p>
           </div>
 
-          <div>
-            <label htmlFor="contact_email" className="block text-sm font-medium text-gray-700 mb-1">
-              Contact Email
-            </label>
-            <input
-              type="email"
-              id="contact_email"
-              name="contact_email"
-              value={formData.contact_email}
-              onChange={handleChange}
-              className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-              placeholder="Enter contact email"
-            />
-          </div>
+          {/* School Login Credentials - Only show when creating new school */}
+          {!isEditing && (
+            <>
+              <div className="border-t pt-3 mt-3">
+                <h3 className="text-sm font-semibold text-gray-700 mb-2">School Login Credentials</h3>
+                
+                <div className="grid grid-cols-2 gap-4">
+                  <div>
+                    <label htmlFor="username" className="block text-sm font-medium text-gray-700 mb-1">
+                      Username *
+                    </label>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        id="username"
+                        name="username"
+                        value={username}
+                        onChange={(e) => setUsername(e.target.value)}
+                        required
+                        className="flex-1 px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono text-sm"
+                        placeholder="Auto-generated from school name"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (formData.name) {
+                            setUsername(generateUsername(formData.name));
+                          }
+                        }}
+                        className="px-3 py-2 text-sm text-blue-600 border border-blue-300 rounded-md hover:bg-blue-50 flex items-center justify-center"
+                        title="Regenerate from school name"
+                      >
+                        <RefreshCw className="h-4 w-4" />
+                      </button>
+                    </div>
+                    <p className="text-xs text-gray-500 mt-1">Auto-generated from school name (editable)</p>
+                  </div>
 
-          <div>
-            <label htmlFor="contact_phone" className="block text-sm font-medium text-gray-700 mb-1">
-              Contact Phone
-            </label>
-            <input
-              type="tel"
-              id="contact_phone"
-              name="contact_phone"
-              value={formData.contact_phone}
-              onChange={handleChange}
-              className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-              placeholder="Enter contact phone"
-            />
-          </div>
+                  <div>
+                    <label htmlFor="password" className="block text-sm font-medium text-gray-700 mb-1">
+                      Password *
+                    </label>
+                    <div className="flex gap-2">
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        id="password"
+                        name="password"
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        required
+                        className="flex-1 px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono text-sm"
+                        placeholder="Auto-generated secure password"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setPassword(generatePassword())}
+                        className="px-3 py-2 text-sm text-blue-600 border border-blue-300 rounded-md hover:bg-blue-50 flex items-center justify-center"
+                        title="Generate new password"
+                      >
+                        <RefreshCw className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword(!showPassword)}
+                        className="px-3 py-2 text-sm text-gray-600 border border-gray-300 rounded-md hover:bg-gray-50 flex items-center justify-center"
+                        title={showPassword ? 'Hide password' : 'Show password'}
+                      >
+                        {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      </button>
+                    </div>
+                    <p className="text-xs text-gray-500 mt-1">Auto-generated secure password (editable)</p>
+                  </div>
+                </div>
+              </div>
+            </>
+          )}
 
           {error && (
             <div className="text-red-600 text-sm bg-red-50 p-3 rounded-md">
@@ -167,7 +385,45 @@ const SchoolForm: React.FC<SchoolFormProps> = ({ school, onClose, onSchoolCreate
             </div>
           )}
 
-          <div className="flex justify-end space-x-3 pt-4">
+          {credentials && (
+            <div className="bg-green-50 border border-green-200 rounded-md p-4 space-y-3">
+              <div className="flex items-center gap-2">
+                <svg className="w-5 h-5 text-green-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+                </svg>
+                <h3 className="text-sm font-semibold text-green-800">School Login Credentials Created</h3>
+              </div>
+              <div className="space-y-2 text-sm">
+                <div>
+                  <span className="font-medium text-gray-700">Username:</span>
+                  <div className="mt-1 p-2 bg-white border border-gray-300 rounded font-mono text-gray-900">
+                    {credentials.username}
+                  </div>
+                </div>
+                <div>
+                  <span className="font-medium text-gray-700">Password:</span>
+                  <div className="mt-1 p-2 bg-white border border-gray-300 rounded font-mono text-gray-900">
+                    {credentials.password}
+                  </div>
+                </div>
+                <p className="text-xs text-gray-600 mt-2">
+                  ⚠️ Please save these credentials securely. The password will not be shown again.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setCredentials(null);
+                  onClose();
+                }}
+                className="w-full px-4 py-2 bg-green-600 text-white rounded-md hover:bg-green-700"
+              >
+                I've Saved the Credentials
+              </button>
+            </div>
+          )}
+
+          <div className="flex justify-end space-x-3 pt-3">
             <button
               type="button"
               onClick={onClose}
@@ -175,6 +431,14 @@ const SchoolForm: React.FC<SchoolFormProps> = ({ school, onClose, onSchoolCreate
               disabled={loading}
             >
               Cancel
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowRegionForm(true)}
+              className="px-4 py-2 text-blue-600 border border-blue-300 rounded-md hover:bg-blue-50"
+              disabled={loading}
+            >
+              Add Region
             </button>
             <button
               type="submit"
@@ -185,6 +449,19 @@ const SchoolForm: React.FC<SchoolFormProps> = ({ school, onClose, onSchoolCreate
             </button>
           </div>
         </form>
+
+        {/* Region Form Modal */}
+        {showRegionForm && (
+          <RegionForm
+            onClose={() => {
+              setShowRegionForm(false);
+            }}
+            onRegionCreated={() => {
+              loadRegions();
+              setShowRegionForm(false);
+            }}
+          />
+        )}
       </div>
     </div>
   );

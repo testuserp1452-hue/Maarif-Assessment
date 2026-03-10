@@ -1,4 +1,6 @@
 import { executeQuery } from '../config/database.js';
+import bcrypt from 'bcryptjs';
+import crypto from 'crypto';
 
 // Get all schools
 export const getAllSchools = async (req, res) => {
@@ -69,7 +71,7 @@ export const getSchoolById = async (req, res) => {
 // Create new school (admin only)
 export const createSchool = async (req, res) => {
   try {
-    const { name, address, contact_email, contact_phone, school_type } = req.body;
+    const { name, address, contact_email, contact_phone, school_type, username, password, regionIds } = req.body;
 
     // Check if school already exists
     const existingSchools = await executeQuery(
@@ -90,15 +92,88 @@ export const createSchool = async (req, res) => {
       [name, address, contact_email, contact_phone, school_type]
     );
 
+    const schoolId = result.insertId;
+
+    // Use provided username/password or generate them
+    let schoolUsername = username;
+    let tempPassword = password;
+    
+    if (!schoolUsername) {
+      // Generate school username from name
+      const namePart = name.toLowerCase().replace(/[^a-z0-9]/g, '_').substring(0, 20);
+      schoolUsername = `school_${schoolId}_${namePart}`;
+    }
+    
+    if (!tempPassword) {
+      // Generate random password
+      tempPassword = crypto.randomBytes(8).toString('hex');
+    }
+
+    // Check if username already exists
+    const existingUsers = await executeQuery(
+      'SELECT id FROM users WHERE username = ?',
+      [schoolUsername]
+    );
+
+    if (existingUsers.length > 0) {
+      // If username exists, append school ID to make it unique
+      schoolUsername = `${schoolUsername}_${schoolId}`;
+    }
+    
+    // Hash password
+    const saltRounds = parseInt(process.env.BCRYPT_ROUNDS) || 12;
+    const hashedPassword = await bcrypt.hash(tempPassword, saltRounds);
+
+    // Create school user account
+    try {
+      await executeQuery(
+        'INSERT INTO users (username, password, role, first_name, last_name, school_id) VALUES (?, ?, ?, ?, ?, ?)',
+        [schoolUsername, hashedPassword, 'school', name, 'Administrator', schoolId]
+      );
+    } catch (userError) {
+      // If user creation fails, log but don't fail the school creation
+      console.error('Error creating school user account:', userError);
+      // Continue without failing
+    }
+
+    // Assign regions to school if provided
+    if (regionIds && Array.isArray(regionIds) && regionIds.length > 0) {
+      for (const regionId of regionIds) {
+        // Verify region exists
+        const regions = await executeQuery(
+          'SELECT id FROM regions WHERE id = ?',
+          [regionId]
+        );
+
+        if (regions.length > 0) {
+          try {
+            await executeQuery(
+              'INSERT INTO school_regions (school_id, region_id) VALUES (?, ?)',
+              [schoolId, regionId]
+            );
+          } catch (err) {
+            // Ignore duplicate key errors
+            if (err.code !== 'ER_DUP_ENTRY') {
+              console.error('Error assigning region to school:', err);
+            }
+          }
+        }
+      }
+    }
+
     // Get the created school
     const newSchools = await executeQuery(
       'SELECT id, name, address, contact_email, contact_phone, school_type, created_at FROM schools WHERE id = ?',
-      [result.insertId]
+      [schoolId]
     );
 
     res.status(201).json({
       message: 'School created successfully',
-      school: newSchools[0]
+      school: newSchools[0],
+      credentials: {
+        username: schoolUsername,
+        password: tempPassword // Return plain password only on creation
+      }
     });
 
   } catch (error) {
