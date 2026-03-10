@@ -14,13 +14,14 @@ import {
   Activity,
   ChevronDown,
   ChevronRight,
+  User,
 } from 'lucide-react';
 import { adminAPI, subjectsAPI, studentsAPI, competenciesAPI } from '../services/api';
 import { School, Grade, Subject } from '../types';
 import GrowthOverTimeChart from './GrowthOverTimeChart';
 import MultiSelectDropdown from './MultiSelectDropdown';
 import { GrowthOverTimeData } from '../types';
-import { PieChart, Pie, Cell, ResponsiveContainer, RadarChart, Radar, PolarGrid, PolarAngleAxis, PolarRadiusAxis, Legend, Tooltip, BarChart, Bar, XAxis, YAxis, CartesianGrid, ReferenceArea, ReferenceLine, LineChart, Line } from 'recharts';
+import { PieChart, Pie, Cell, ResponsiveContainer, RadarChart, Radar, PolarGrid, PolarAngleAxis, PolarRadiusAxis, Legend, Tooltip, BarChart, Bar, XAxis, YAxis, CartesianGrid, ReferenceArea, ReferenceLine, LineChart, Line, ScatterChart, Scatter, ZAxis } from 'recharts';
 
 // Stable config for DOK charts (avoids re-renders from new object refs → label flicker)
 const DOK_CHART_MARGIN = { top: 12, right: 12, left: 0, bottom: 28 };
@@ -312,6 +313,8 @@ const AdminReportsHub: React.FC<AdminReportsHubProps> = ({ schools, grades }) =>
     competencyMasteryBySchool?: Array<{ schoolId: number; schoolName: string; competencyMastery: any[] }>;
   } | null>(null);
   const [growthData, setGrowthData] = useState<GrowthOverTimeData | null>(null);
+  /** When on Student Analysis: growth data for all filtered students (roster scatter/table) */
+  const [studentRosterGrowthData, setStudentRosterGrowthData] = useState<GrowthOverTimeData | null>(null);
   const [completionByGrade, setCompletionByGrade] = useState<{
     grades: Array<{ grade: number; gradeName: string; completionRate: number; totalAssigned: number; totalCompleted: number }>;
     summary?: { overallCompletionRate: number };
@@ -818,12 +821,38 @@ const AdminReportsHub: React.FC<AdminReportsHubProps> = ({ schools, grades }) =>
             }
           }
         }
+      } else if (schools.length > 0 && grades.length > 0) {
+        // All schools & all grades: load students from every school×grade so dropdown has options (e.g. Student Analysis)
+        for (const school of schools) {
+          for (const grade of grades) {
+            try {
+              const list = await studentsAPI.getBySchoolAndGrade(school.id, grade.id);
+              all.push(...list);
+            } catch {
+              // skip
+            }
+          }
+        }
       }
-      const unique = Array.from(new Map(all.map((s) => [s.id, s])).values());
+      const unique = Array.from(new Map(all.map((s) => [s.id, s])).values()).map((s: any) => ({
+        ...s,
+        schoolName: s.schoolName ?? s.school_name ?? undefined,
+        gradeName: s.gradeName ?? s.grade_name ?? undefined,
+      }));
       setFilteredStudents(unique);
     };
     load();
   }, [selectedSchools, selectedGrades, schools, grades]);
+
+  // When leaving Student Analysis, clear student selection; when filteredStudents change, keep only valid IDs
+  useEffect(() => {
+    if (reportSubSection !== 'student-analysis') {
+      setSelectedStudents([]);
+      return;
+    }
+    const idSet = new Set(filteredStudents.map((s) => s.id));
+    setSelectedStudents((prev) => prev.filter((id) => idSet.has(id)));
+  }, [reportSubSection, filteredStudents]);
 
   useEffect(() => {
     const filters: any = {};
@@ -1084,6 +1113,25 @@ const AdminReportsHub: React.FC<AdminReportsHubProps> = ({ schools, grades }) =>
       .catch(() => setGrowthData(null));
   }, [selectedSchools, selectedGrades, selectedStudents, selectedSubjects]);
 
+  // Student Analysis roster: fetch growth for all filtered students (for scatter + table)
+  useEffect(() => {
+    if (reportSubSection !== 'student-analysis' || filteredStudents.length === 0) {
+      setStudentRosterGrowthData(null);
+      return;
+    }
+    const subjectIds = selectedSubjects.length > 0 ? selectedSubjects : (subjects[0] ? [subjects[0].id] : []);
+    const rosterStudentIds = filteredStudents.slice(0, 150).map((s) => s.id);
+    adminAPI
+      .getGrowthData({
+        schoolIds: selectedSchools.length > 0 ? selectedSchools : undefined,
+        gradeIds: selectedGrades.length > 0 ? selectedGrades : undefined,
+        studentIds: rosterStudentIds,
+        subjectIds: subjectIds.length > 0 ? subjectIds : undefined,
+      })
+      .then(setStudentRosterGrowthData)
+      .catch(() => setStudentRosterGrowthData(null));
+  }, [reportSubSection, filteredStudents, selectedSchools, selectedGrades, selectedSubjects, subjects]);
+
   useEffect(() => {
     if (reportSubSection !== 'growth') {
       setCompletionByGrade((prev) => (prev ? null : prev));
@@ -1183,6 +1231,59 @@ const AdminReportsHub: React.FC<AdminReportsHubProps> = ({ schools, grades }) =>
       (growthData.schoolAverages?.length ?? 0) >= 2 ||
       (growthData.districtAverages?.length ?? 0) >= 2 ||
       (growthData.studentScores?.length ?? 0) >= 2);
+
+  /** Student Analysis: roster rows from roster growth data (score, growth, band per student) */
+  const studentAnalysisRosterRows = useMemo(() => {
+    const data = studentRosterGrowthData?.studentScores;
+    const students = filteredStudents;
+    if (!data?.length || !students.length) return [];
+    const byStudent = new Map<number, { ritScore: number; year: number; ap: string }[]>();
+    for (const row of data) {
+      const sid = row.studentId ?? (row as any).student_id;
+      if (sid == null) continue;
+      const list = byStudent.get(sid) ?? [];
+      list.push({
+        ritScore: Number(row.ritScore),
+        year: Number(row.year),
+        ap: String(row.assessmentPeriod || '').toUpperCase(),
+      });
+      byStudent.set(sid, list);
+    }
+    const studentMap = new Map(students.map((s) => [s.id, s]));
+    const out: Array<{
+      studentId: number;
+      name: string;
+      schoolName: string;
+      gradeName: string;
+      score: number;
+      growth: number;
+      band: string;
+      bandColor: string;
+      series: number[];
+    }> = [];
+    for (const [sid, points] of byStudent.entries()) {
+      const s = studentMap.get(sid);
+      if (!s) continue;
+      const sorted = [...points].sort((a, b) => a.year - b.year || (a.ap === 'BOY' ? 0 : 1) - (b.ap === 'BOY' ? 0 : 1));
+      if (sorted.length === 0) continue;
+      const first = sorted[0].ritScore;
+      const last = sorted[sorted.length - 1].ritScore;
+      const growth = last - first;
+      const { band, color: bandColor } = ritScoreToBand(last);
+      out.push({
+        studentId: sid,
+        name: [s.firstName, s.lastName].filter(Boolean).join(' ') || s.username || `Student ${sid}`,
+        schoolName: s.schoolName ?? '—',
+        gradeName: s.gradeName ?? '—',
+        score: Math.round(last),
+        growth,
+        band,
+        bandColor,
+        series: sorted.map((p) => p.ritScore),
+      });
+    }
+    return out.sort((a, b) => a.name.localeCompare(b.name));
+  }, [studentRosterGrowthData?.studentScores, filteredStudents]);
 
   const hubCards: { id: ReportSection; title: string; desc: string; cta: string; color: string }[] = [
     { id: 'overview', title: 'Overview', desc: 'School-wide performance at a glance — subject scores, band distribution, and one-line takeaway per subject.', cta: '→ How are we doing overall?', color: 'blue' },
@@ -1669,7 +1770,7 @@ const AdminReportsHub: React.FC<AdminReportsHubProps> = ({ schools, grades }) =>
               </button>
             </div>
             {showFilters && (
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-6 w-full">
+              <div className={`grid grid-cols-1 gap-6 w-full ${reportSubSection === 'student-analysis' ? 'sm:grid-cols-4' : 'sm:grid-cols-3'}`}>
                 <div className="min-w-0 w-full">
                   <MultiSelectDropdown
                     label="Schools"
@@ -1703,6 +1804,19 @@ const AdminReportsHub: React.FC<AdminReportsHubProps> = ({ schools, grades }) =>
                     getLabel={(o) => (o.name ?? '')}
                   />
                 </div>
+                {reportSubSection === 'student-analysis' && (
+                  <div className="min-w-0 w-full">
+                    <MultiSelectDropdown
+                      label="Student"
+                      icon={<User className="h-4 w-4" />}
+                      options={filteredStudents}
+                      selectedIds={selectedStudents.slice(0, 4)}
+                      onChange={(ids) => setSelectedStudents(ids.slice(0, 4))}
+                      placeholder="All Students"
+                      getLabel={(o) => [(o as { firstName?: string; lastName?: string }).firstName, (o as { firstName?: string; lastName?: string }).lastName].filter(Boolean).join(' ') || (o as { username?: string }).username || `Student ${o.id}`}
+                    />
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -4197,82 +4311,360 @@ const AdminReportsHub: React.FC<AdminReportsHubProps> = ({ schools, grades }) =>
         </>
         );
       })()}
-      {reportSubSection === 'student-analysis' && (
-        <>
-          <button type="button" onClick={() => setReportSubSection('overview')} className="mb-4 text-sm text-gray-500 hover:text-gray-700 flex items-center gap-1">← Overview</button>
-          <div className="mb-4">
-            <h2 className="ar-title">Student Analysis</h2>
-            <p className="ar-subtitle flex items-center gap-1.5"><span className="w-1.5 h-1.5 rounded-full bg-sky-500 shrink-0" /> Individual student performance · Growth tracking · Competency deep dive per student</p>
-          </div>
-          <div className="ar-filters">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider">School</span>
-              <button type="button" className="ar-pill ar-pill--active">All</button>
-              {schools.slice(0, 3).map((s) => (
-                <button key={s.id} type="button" className="ar-pill ar-pill--inactive">{s.name}</button>
-              ))}
+      {reportSubSection === 'student-analysis' && (() => {
+        const saMode = selectedStudents.length === 0 ? 'roster' : selectedStudents.length === 1 ? 'profile' : 'compare';
+        const rosterRows = studentAnalysisRosterRows;
+        const bandCounts = rosterRows.reduce((acc, r) => {
+          acc[r.band] = (acc[r.band] || 0) + 1;
+          return acc;
+        }, {} as Record<string, number>);
+        const interventionUrgent = rosterRows.filter((r) => r.band === 'Beginning' || r.growth < 0).sort((a, b) => a.score - b.score);
+        const interventionAtRisk = rosterRows.filter((r) => r.band === 'Developing' && r.growth < 10).slice(0, 3);
+        const scatterData = rosterRows.map((r) => ({ ...r, x: r.score, y: r.growth, fill: r.bandColor }));
+        const selectedRows = selectedStudents
+          .map((id) => rosterRows.find((row) => row.studentId === id))
+          .filter(Boolean) as typeof rosterRows;
+        const subjectLabel = selectedSubjects.length === 1 && subjects.length
+          ? subjects.find((s) => s.id === selectedSubjects[0])?.name ?? 'Score'
+          : studentRosterGrowthData?.subjectName ?? 'Score';
+
+        return (
+          <>
+            <button type="button" onClick={() => setReportSubSection('overview')} className="mb-4 text-sm text-gray-500 hover:text-gray-700 flex items-center gap-1">← Overview</button>
+            <div className="mb-2">
+              <h2 className="text-xl font-semibold text-gray-900">Student Analysis</h2>
+              <p className="text-sm text-gray-500 flex items-center gap-1.5 mt-0.5">
+                <span className="w-1.5 h-1.5 rounded-full bg-sky-500 shrink-0" />
+                Individual student performance · Select students from the dropdown to compare or view profile
+              </p>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Grade</span>
-              <button type="button" className="ar-pill ar-pill--active">All</button>
-              {grades.slice(0, 5).map((g) => (
-                <button key={g.id} type="button" className="ar-pill ar-pill--inactive">{g.display_name}</button>
-              ))}
+            <div className="flex flex-wrap items-center gap-2 mb-4">
+              <span className={`text-xs font-semibold px-2 py-1 rounded-lg ${saMode === 'roster' ? 'bg-sky-100 text-sky-700' : saMode === 'profile' ? 'bg-emerald-100 text-emerald-700' : 'bg-violet-100 text-violet-700'}`}>
+                {saMode === 'roster' ? 'Roster View' : saMode === 'profile' ? 'Student Profile' : `Comparing ${selectedStudents.length} Students`}
+              </span>
+              {selectedStudents.length > 0 && (
+                <button type="button" onClick={() => setSelectedStudents([])} className="text-xs text-gray-500 hover:text-gray-700 border border-gray-300 rounded-lg px-2 py-1">
+                  ✕ Deselect all
+                </button>
+              )}
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Band</span>
-              <button type="button" className="ar-pill ar-pill--active">All</button>
-              {['Beginning', 'Developing', 'Approaching', 'Proficient'].map((b) => (
-                <button key={b} type="button" className="ar-pill ar-pill--inactive">{b}</button>
-              ))}
+            <div className="bg-sky-50 border border-sky-200 rounded-lg p-3 mb-4 text-sm text-gray-700">
+              <strong className="text-sky-700">Key takeaway:</strong>{' '}
+              {saMode === 'roster' && (
+                <>Roster · {rosterRows.length} students shown. {Object.entries(bandCounts).map(([b, n]) => `${n} ${b}`).join(', ')}. Select 1 student for profile or 2–4 to compare.</>
+              )}
+              {saMode === 'profile' && selectedRows[0] && (
+                <>{selectedRows[0].name} · {selectedRows[0].band} · {selectedRows[0].gradeName}: {subjectLabel} {selectedRows[0].score}, YoY growth {selectedRows[0].growth >= 0 ? '+' : ''}{selectedRows[0].growth}. Select another student in the filter to compare.</>
+              )}
+              {saMode === 'compare' && (
+                <>Comparing {selectedRows.map((r) => r.name).join(' · ')} — side-by-side scores, growth, and competency below.</>
+              )}
             </div>
-          </div>
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-4">
-            <div className="ar-lexile-chart-card">
-              <h3 className="ar-lexile-chart-title mb-2">Student Scatter — English Score vs Growth</h3>
-              <div className="h-[220px] flex items-center justify-center bg-gray-50 rounded border border-gray-200 text-gray-500 text-sm">Scatter chart (each dot = one student). Wire to student growth API.</div>
-              <p className="text-[11px] text-gray-500 mt-2">Each dot = one student. X axis = current score. Y axis = YoY growth. Colour = band.</p>
-            </div>
-            <div className="ar-lexile-chart-card">
-              <h3 className="ar-lexile-chart-title mb-2">Growth Comparison — Selected Students</h3>
-              <div className="h-[180px] flex items-center justify-center bg-gray-50 rounded border border-gray-200 text-gray-500 text-sm">Line chart for selected students. Wire to student API.</div>
-              <div className="flex gap-3 mt-2 text-[11px]"><span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-[#4fc3f7]" /> Aisha S.</span><span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-[#f06292]" /> Omar K.</span><span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-amber-400" /> Class avg</span></div>
-            </div>
-          </div>
-          <div className="ar-lexile-chart-card mb-4">
-            <h3 className="ar-lexile-chart-title mb-3">Student Roster</h3>
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm border-collapse">
-                <thead><tr className="border-b border-gray-200"><th className="text-left py-2 px-2 font-semibold text-gray-700">Student</th><th className="text-left py-2 px-2 font-semibold text-gray-700">School</th><th className="text-left py-2 px-2 font-semibold text-gray-700">Grade</th><th className="text-left py-2 px-2 font-semibold text-gray-700">Eng Score</th><th className="text-left py-2 px-2 font-semibold text-gray-700">Math Score</th><th className="text-left py-2 px-2 font-semibold text-gray-700">Band</th><th className="text-left py-2 px-2 font-semibold text-gray-700">Growth</th><th className="text-left py-2 px-2 font-semibold text-gray-700">Lexile</th><th className="text-left py-2 px-2 font-semibold text-gray-700">Weak Area</th></tr></thead>
-                <tbody>
-                  {[{ name: 'Aisha S.', school: 'School A', grade: 'Gr 5', eng: 271, math: 258, band: 'Proficient', growth: '+18', lexile: '880L', weak: 'S&L' }, { name: 'Omar K.', school: 'School A', grade: 'Gr 5', eng: 248, math: 241, band: 'Approaching', growth: '+11', lexile: '810L', weak: 'R.1' }, { name: 'Fatima R.', school: 'School B', grade: 'Gr 5', eng: 229, math: 218, band: 'Developing', growth: '+8', lexile: '720L', weak: 'Grammar, R.1' }, { name: 'Yusuf M.', school: 'School B', grade: 'Gr 4', eng: 244, math: 237, band: 'Approaching', growth: '+14', lexile: '790L', weak: 'W.1' }, { name: 'Sara H.', school: 'School A', grade: 'Gr 6', eng: 268, math: 271, band: 'Proficient', growth: '+21', lexile: '940L', weak: 'SL.4' }, { name: 'Ahmed Z.', school: 'School C', grade: 'Gr 5', eng: 198, math: 203, band: 'Beginning', growth: '-3', lexile: '610L', weak: 'All areas' }, { name: 'Layla N.', school: 'School C', grade: 'Gr 6', eng: 304, math: 298, band: 'Advanced', growth: '+31', lexile: '1060L', weak: 'None' }].map((row) => (
-                    <tr key={row.name} className="border-b border-gray-100"><td className="py-2 px-2 font-medium">{row.name}</td><td className="py-2 px-2">{row.school}</td><td className="py-2 px-2">{row.grade}</td><td className="py-2 px-2 font-mono font-semibold text-emerald-600">{row.eng}</td><td className="py-2 px-2">{row.math}</td><td className="py-2 px-2"><span className="px-1.5 py-0.5 rounded text-xs bg-sky-100 text-sky-700">{row.band}</span></td><td className="py-2 px-2"><span className={row.growth.startsWith('+') ? 'text-emerald-600' : 'text-rose-600'}>{row.growth}</span></td><td className="py-2 px-2">{row.lexile}</td><td className="py-2 px-2 text-xs text-gray-600">{row.weak}</td></tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <div className="ar-lexile-chart-card">
-              <h3 className="ar-lexile-chart-title mb-3">Competency Comparison — Aisha S. vs Omar K.</h3>
-              <div className="flex flex-col gap-2">
-                {[{ label: 'Literacy (Aisha)', pct: 78, color: 'bg-sky-500' }, { label: 'Literacy (Omar)', pct: 62, color: 'bg-rose-400' }, { label: 'Grammar (Aisha)', pct: 58, color: 'bg-sky-500' }, { label: 'Grammar (Omar)', pct: 71, color: 'bg-rose-400' }, { label: 'Writing (Aisha)', pct: 72, color: 'bg-sky-500' }, { label: 'Writing (Omar)', pct: 55, color: 'bg-rose-400' }, { label: 'S&L (Aisha)', pct: 41, color: 'bg-rose-400' }, { label: 'S&L (Omar)', pct: 44, color: 'bg-rose-400' }].map(({ label, pct, color }) => (
-                  <div key={label} className="flex items-center gap-2"><span className="text-xs w-28 shrink-0">{label}</span><div className="flex-1 h-2 bg-gray-200 rounded-full overflow-hidden"><div className={`h-full ${color} rounded-full`} style={{ width: `${pct}%` }} /></div><span className="text-xs font-mono w-8">{pct}%</span></div>
-                ))}
-              </div>
-              <p className="text-xs text-gray-600 mt-3">Aisha stronger in Literacy; Omar in Grammar. Both need S&L support — shared weakness.</p>
-            </div>
-            <div className="ar-lexile-chart-card">
-              <h3 className="ar-lexile-chart-title mb-3">Intervention Priority List</h3>
-              <div className="flex flex-col gap-2">
-                {[{ name: 'Ahmed Z. — Gr 5, School C', sub: 'Score: 198 · All areas below baseline', band: 'Urgent', bg: 'bg-rose-50 border-rose-200' }, { name: 'Fatima R. — Gr 5, School B', sub: 'Score: 229 · Grammar + R.1 priority', band: 'Priority', bg: 'bg-amber-50 border-amber-200' }, { name: 'Omar K. — Gr 5, School A', sub: 'Score: 248 · R.1 cite evidence', band: 'Monitor', bg: 'bg-sky-50 border-sky-200' }, { name: 'Layla N. — Gr 6, School C', sub: 'Score: 304 · Advanced — enrich', band: 'Enrichment', bg: 'bg-violet-50 border-violet-200' }].map((item) => (
-                  <div key={item.name} className={`flex items-center justify-between p-2 rounded-lg border ${item.bg}`}><div><div className="text-xs font-semibold">{item.name}</div><div className="text-[11px] text-gray-500">{item.sub}</div></div><span className="px-1.5 py-0.5 rounded text-xs bg-gray-200 text-gray-700">{item.band}</span></div>
-                ))}
-              </div>
-            </div>
-          </div>
-        </>
-      )}
+
+            {/* ROSTER MODE */}
+            {saMode === 'roster' && (
+              <>
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-4">
+                  <div className="bg-white rounded-xl border border-gray-200 p-4 shadow-sm">
+                    <h3 className="text-sm font-semibold text-gray-800 mb-1">Student Scatter — Score vs YoY Growth</h3>
+                    <p className="text-[11px] text-gray-500 mb-2">Each dot = one student · colour = band</p>
+                    {scatterData.length > 0 ? (
+                      <ResponsiveContainer width="100%" height={220}>
+                        <ScatterChart margin={{ top: 12, right: 12, left: 12, bottom: 28 }}>
+                          <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
+                          <XAxis type="number" dataKey="x" name="Score" domain={['auto', 'auto']} tick={{ fontSize: 11 }} />
+                          <YAxis type="number" dataKey="y" name="Growth" domain={['auto', 'auto']} tick={{ fontSize: 11 }} />
+                          <ZAxis type="number" dataKey="score" range={[50, 400]} />
+                          <Tooltip
+                            cursor={{ strokeDasharray: '3 3' }}
+                            content={({ active, payload }) => {
+                              if (!active || !payload?.length) return null;
+                              const p = payload[0].payload as { name: string; x: number; y: number; band: string };
+                              return (
+                                <div className="bg-white border border-gray-200 rounded-lg shadow-lg px-3 py-2 text-sm">
+                                  <div className="font-semibold text-gray-900 border-b border-gray-100 pb-1 mb-1">{p.name}</div>
+                                  <div className="text-gray-600">Score: <span className="font-mono font-semibold">{p.x}</span></div>
+                                  <div className="text-gray-600">YoY Growth: <span className="font-mono font-semibold">{p.y >= 0 ? '+' : ''}{p.y}</span></div>
+                                  <div className="text-gray-500 text-xs mt-0.5">{p.band}</div>
+                                </div>
+                              );
+                            }}
+                          />
+                          <Scatter data={scatterData} fill="#4fc3f7" name="Students" />
+                        </ScatterChart>
+                      </ResponsiveContainer>
+                    ) : (
+                      <div className="h-[220px] flex items-center justify-center text-gray-500 text-sm">Select school(s) and grade(s) to load students. No score data yet.</div>
+                    )}
+                    <div className="flex gap-3 mt-2 flex-wrap text-[11px] text-gray-500">
+                      {['Beginning', 'Developing', 'Approaching', 'Proficient', 'Advanced'].map((b) => (
+                        <span key={b} className="flex items-center gap-1"><span className="w-2 h-2 rounded" style={{ backgroundColor: BAND_COLORS[b] || '#9ca3af' }} />{b}</span>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="flex flex-col gap-3">
+                    <div className="bg-white rounded-xl border border-gray-200 p-4 shadow-sm">
+                      <h3 className="text-sm font-semibold text-gray-800 mb-2">Band Distribution</h3>
+                      <div className="space-y-2">
+                        {['Beginning', 'Developing', 'Approaching', 'Proficient', 'Advanced'].map((b) => {
+                          const n = bandCounts[b] || 0;
+                          const pct = rosterRows.length > 0 ? Math.round((n / rosterRows.length) * 100) : 0;
+                          return (
+                            <div key={b} className="flex items-center gap-2">
+                              <span className="text-xs w-20 shrink-0" style={{ color: BAND_COLORS[b] }}>{b}</span>
+                              <div className="flex-1 h-2 bg-gray-100 rounded overflow-hidden"><div className="h-full rounded" style={{ width: `${pct}%`, backgroundColor: BAND_COLORS[b] }} /></div>
+                              <span className="text-xs font-mono w-8" style={{ color: BAND_COLORS[b] }}>{n}</span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                    <div className="bg-white rounded-xl border border-gray-200 p-4 shadow-sm border-l-4 border-l-rose-300">
+                      <h3 className="text-sm font-semibold text-rose-700 mb-2">Intervention Priority</h3>
+                      <div className="flex flex-col gap-2">
+                        {[...interventionUrgent.map((s) => ({ ...s, tag: 'Urgent' as const })), ...interventionAtRisk.map((s) => ({ ...s, tag: 'Monitor' as const }))].slice(0, 5).map((s) => (
+                          <div key={s.studentId} className="flex items-center justify-between p-2 rounded-lg border border-gray-100 bg-gray-50/50">
+                            <div>
+                              <div className="text-xs font-semibold">{s.name} — {s.gradeName}, {s.schoolName}</div>
+                              <div className="text-[11px] text-gray-500">Score: {s.score} · Growth: {s.growth >= 0 ? '+' : ''}{s.growth}</div>
+                            </div>
+                            <button type="button" onClick={() => setSelectedStudents((prev) => prev.includes(s.studentId) ? prev : prev.length < 4 ? [...prev, s.studentId] : prev)} className="text-[10px] font-semibold text-sky-600 hover:underline">Profile</button>
+                          </div>
+                        ))}
+                        {interventionUrgent.length === 0 && interventionAtRisk.length === 0 && (
+                          <p className="text-xs text-gray-500">No urgent cases in current filter.</p>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <div className="bg-white rounded-xl border border-gray-200 p-4 shadow-sm mb-4">
+                  <div className="flex items-center justify-between mb-2">
+                    <h3 className="text-sm font-semibold text-gray-800">Student Roster <span className="text-xs font-normal text-gray-500">({rosterRows.length} students · {selectedStudents.length} selected)</span></h3>
+                    <p className="text-[11px] text-gray-500">Select students from the filter dropdown for profile or compare.</p>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-sm border-collapse">
+                      <thead><tr className="border-b border-gray-200"><th className="text-left py-2 px-2 font-semibold text-gray-600 text-xs">Student</th><th className="text-left py-2 px-2 font-semibold text-gray-600 text-xs">School</th><th className="text-left py-2 px-2 font-semibold text-gray-600 text-xs">Grade</th><th className="text-left py-2 px-2 font-semibold text-gray-600 text-xs">{subjectLabel}</th><th className="text-left py-2 px-2 font-semibold text-gray-600 text-xs">Band</th><th className="text-left py-2 px-2 font-semibold text-gray-600 text-xs">Growth</th><th className="text-left py-2 px-2 font-semibold text-gray-600 text-xs">Lexile</th><th className="text-left py-2 px-2 font-semibold text-gray-600 text-xs">Weak Area</th></tr></thead>
+                      <tbody>
+                        {rosterRows.map((row) => {
+                          const isSelected = selectedStudents.includes(row.studentId);
+                          return (
+                          <tr
+                            key={row.studentId}
+                            className={`border-b border-gray-100 cursor-pointer transition-colors ${isSelected ? 'bg-sky-100/70' : 'hover:bg-sky-50/50'}`}
+                            onClick={() => setSelectedStudents((prev) => isSelected ? prev.filter((id) => id !== row.studentId) : prev.length < 4 ? [...prev, row.studentId] : prev)}
+                          >
+                            <td className="py-2 px-2 font-medium">{row.name}</td>
+                            <td className="py-2 px-2">{row.schoolName}</td>
+                            <td className="py-2 px-2">{row.gradeName}</td>
+                            <td className="py-2 px-2 font-mono font-semibold" style={{ color: row.bandColor }}>{row.score}</td>
+                            <td className="py-2 px-2"><span className="px-1.5 py-0.5 rounded text-xs" style={{ backgroundColor: `${row.bandColor}20`, color: row.bandColor }}>{row.band}</span></td>
+                            <td className="py-2 px-2"><span className={row.growth >= 0 ? 'text-emerald-600' : 'text-rose-600'}>{row.growth >= 0 ? '+' : ''}{row.growth}</span></td>
+                            <td className="py-2 px-2 text-gray-500">—</td>
+                            <td className="py-2 px-2 text-xs text-gray-500">—</td>
+                          </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </>
+            )}
+
+            {/* PROFILE MODE (1 student) */}
+            {saMode === 'profile' && selectedRows[0] && (() => {
+              const st = selectedRows[0];
+              const initials = st.name.split(' ').map((w) => w[0]).join('').slice(0, 2).toUpperCase();
+              const peerAvgScore = rosterRows.filter((r) => r.gradeName === st.gradeName && r.studentId !== st.studentId);
+              const avgScore = peerAvgScore.length ? Math.round(peerAvgScore.reduce((a, r) => a + r.score, 0) / peerAvgScore.length) : st.score;
+              const avgGrowth = peerAvgScore.length ? Math.round(peerAvgScore.reduce((a, r) => a + r.growth, 0) / peerAvgScore.length) : st.growth;
+              const periodLabels: { period: string; ritScore: number }[] = growthData?.studentScores?.length
+                ? (() => {
+                    const bySt = new Map<number, { period: string; ritScore: number }[]>();
+                    for (const p of growthData.studentScores as any[]) {
+                      const sid = p.studentId ?? p.student_id;
+                      if (sid == null) continue;
+                      const list = bySt.get(sid) ?? [];
+                      list.push({ period: p.period || `${p.assessmentPeriod} ${p.year}`, ritScore: Number(p.ritScore) });
+                      bySt.set(sid, list);
+                    }
+                    return bySt.get(st.studentId) ?? [];
+                  })()
+                : st.series.map((v, i) => ({ period: `P${i + 1}`, ritScore: v }));
+              const chartData = periodLabels.map((p) => ({ name: p.period, value: p.ritScore }));
+
+              return (
+                <>
+                  <div className="grid grid-cols-1 lg:grid-cols-[280px_1fr] gap-4 mb-4">
+                    <div className="bg-white rounded-xl border border-gray-200 p-4 shadow-sm flex flex-col gap-3">
+                      <div className="flex items-center gap-3">
+                        <div className="w-14 h-14 rounded-full flex items-center justify-center text-xl font-bold shrink-0" style={{ backgroundColor: `${st.bandColor}22`, color: st.bandColor, border: `2px solid ${st.bandColor}` }}>{initials}</div>
+                        <div>
+                          <div className="font-semibold text-gray-900">{st.name}</div>
+                          <div className="text-xs text-gray-500">{st.schoolName} · {st.gradeName}</div>
+                          <span className="inline-block mt-1 px-2 py-0.5 rounded text-xs" style={{ backgroundColor: `${st.bandColor}20`, color: st.bandColor }}>{st.band}</span>
+                        </div>
+                      </div>
+                      <div className="space-y-1.5 border-t border-gray-100 pt-2">
+                        <div className="flex justify-between text-xs"><span className="text-gray-500">Score</span><span className="font-mono font-semibold" style={{ color: st.bandColor }}>{st.score}</span></div>
+                        <div className="flex justify-between text-xs"><span className="text-gray-500">YoY Growth</span><span className={st.growth >= 0 ? 'text-emerald-600 font-semibold' : 'text-rose-600 font-semibold'}>{st.growth >= 0 ? '+' : ''}{st.growth}</span></div>
+                        <div className="flex justify-between text-xs"><span className="text-gray-500">Lexile</span><span>—</span></div>
+                        <div className="flex justify-between text-xs"><span className="text-gray-500">Weak area</span><span className="text-gray-600">—</span></div>
+                      </div>
+                      <div className="text-xs text-gray-600 border border-sky-100 bg-sky-50/50 rounded-lg p-2 mt-1">
+                        {st.growth < 0 ? 'Declining — requires urgent review.' : st.growth < 10 ? 'Slow growth — monitor and increase support.' : st.growth < 20 ? 'Steady growth — maintain approach.' : 'Exceptional growth — consider enrichment.'}
+                      </div>
+                    </div>
+                    <div className="space-y-4">
+                      <div className="bg-white rounded-xl border border-gray-200 p-4 shadow-sm">
+                        <h3 className="text-sm font-semibold text-gray-800 mb-2">{st.name} — Score History</h3>
+                        <p className="text-[11px] text-gray-500 mb-2">Growth metric across assessment periods</p>
+                        {chartData.length >= 2 ? (
+                          <ResponsiveContainer width="100%" height={160}>
+                            <LineChart data={chartData} margin={{ top: 8, right: 8, left: 8, bottom: 24 }}>
+                              <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
+                              <XAxis dataKey="name" tick={{ fontSize: 10 }} />
+                              <YAxis domain={['auto', 'auto']} tick={{ fontSize: 10 }} />
+                              <Tooltip />
+                              <Line type="monotone" dataKey="value" stroke={st.bandColor} strokeWidth={2} dot={{ r: 4 }} name="Score" />
+                            </LineChart>
+                          </ResponsiveContainer>
+                        ) : (
+                          <div className="h-[160px] flex items-center justify-center text-gray-500 text-sm">Not enough periods for chart.</div>
+                        )}
+                      </div>
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div className="bg-white rounded-xl border border-gray-200 p-4 shadow-sm">
+                          <h3 className="text-sm font-semibold text-gray-800 mb-2">Competency Breakdown</h3>
+                          <p className="text-xs text-gray-500">Per-competency data available when competency report is loaded for this cohort.</p>
+                        </div>
+                        <div className="bg-white rounded-xl border border-gray-200 p-4 shadow-sm">
+                          <h3 className="text-sm font-semibold text-gray-800 mb-2">Peer Comparison</h3>
+                          <div className="space-y-1.5 text-xs">
+                            <div className="flex justify-between"><span className="text-gray-500">Score vs grade avg</span><span className={st.score - avgScore > 5 ? 'text-emerald-600 font-semibold' : st.score - avgScore < -5 ? 'text-rose-600 font-semibold' : 'text-gray-600'}>{st.score - avgScore > 0 ? '+' : ''}{st.score - avgScore}</span></div>
+                            <div className="flex justify-between"><span className="text-gray-500">Growth vs grade avg</span><span className={st.growth - avgGrowth > 5 ? 'text-emerald-600' : st.growth - avgGrowth < -5 ? 'text-rose-600' : 'text-gray-600'}>{st.growth - avgGrowth > 0 ? '+' : ''}{st.growth - avgGrowth}</span></div>
+                          </div>
+                          <p className="text-xs text-gray-600 mt-2">{st.score > avgScore + 10 ? `${st.name} is above grade average.` : st.score < avgScore - 10 ? `${st.name} is below grade average — prioritise support.` : `${st.name} is close to grade average.`}</p>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                  <div className="bg-white rounded-xl border border-gray-200 p-4 shadow-sm">
+                    <h3 className="text-sm font-semibold text-gray-800 mb-2">Personalised Recommendations</h3>
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+                      <div className="border border-sky-100 rounded-lg p-3 bg-sky-50/30"><span className="font-semibold text-sky-700">Priority focus</span><p className="text-gray-600 mt-1">{st.band === 'Beginning' || st.growth < 0 ? 'Targeted intervention and review of core skills.' : 'Maintain current approach.'}</p></div>
+                      <div className="border border-amber-100 rounded-lg p-3 bg-amber-50/30"><span className="font-semibold text-amber-700">Growth strategy</span><p className="text-gray-600 mt-1">{st.growth < 10 ? 'Increase check-ins and set incremental targets.' : 'Continue current programme.'}</p></div>
+                      <div className="border border-emerald-100 rounded-lg p-3 bg-emerald-50/30"><span className="font-semibold text-emerald-700">Enrichment</span><p className="text-gray-600 mt-1">{st.band === 'Advanced' ? 'Consider peer-tutoring or advanced material.' : 'Use grade-level materials.'}</p></div>
+                    </div>
+                  </div>
+                </>
+              );
+            })()}
+
+            {/* COMPARE MODE (2–4 students) */}
+            {saMode === 'compare' && selectedRows.length >= 2 && (() => {
+              const colors = ['#4fc3f7', '#f06292', '#81c784', '#ab47bc'];
+              const seriesByStudent = selectedRows.map((r) => ({ name: r.name, data: r.series, color: colors[selectedRows.indexOf(r) % colors.length] }));
+              const allPeriods = seriesByStudent[0]?.data?.length ?? 0;
+              const compareChartData = Array.from({ length: allPeriods }, (_, i) => {
+                const point: Record<string, string | number> = { name: `P${i + 1}` };
+                seriesByStudent.forEach((s) => { point[s.name] = s.data[i] ?? 0; });
+                return point;
+              });
+
+              return (
+                <>
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-4">
+                    <div className="bg-white rounded-xl border border-gray-200 p-4 shadow-sm">
+                      <h3 className="text-sm font-semibold text-gray-800 mb-2">Score Progression Comparison</h3>
+                      {compareChartData.length >= 2 ? (
+                        <ResponsiveContainer width="100%" height={200}>
+                          <LineChart data={compareChartData} margin={{ top: 8, right: 8, left: 8, bottom: 24 }}>
+                            <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
+                            <XAxis dataKey="name" tick={{ fontSize: 10 }} />
+                            <YAxis domain={['auto', 'auto']} tick={{ fontSize: 10 }} />
+                            <Tooltip />
+                            {seriesByStudent.map((s) => (
+                              <Line key={s.name} type="monotone" dataKey={s.name} stroke={s.color} strokeWidth={2} dot={{ r: 3 }} name={s.name} />
+                            ))}
+                          </LineChart>
+                        </ResponsiveContainer>
+                      ) : (
+                        <div className="h-[200px] flex items-center justify-center text-gray-500 text-sm">Not enough data for chart.</div>
+                      )}
+                      <div className="flex gap-3 mt-2 flex-wrap text-[11px]">
+                        {selectedRows.map((r, i) => (
+                          <span key={r.studentId} className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full" style={{ backgroundColor: colors[i % colors.length] }} />{r.name}</span>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      {selectedRows.map((r, i) => (
+                        <div key={r.studentId} className="bg-white rounded-xl border p-3 shadow-sm" style={{ borderColor: `${colors[i % colors.length]}44` }}>
+                          <div className="text-xs font-semibold" style={{ color: colors[i % colors.length] }}>{r.name}</div>
+                          <div className="text-[10px] text-gray-500">{r.schoolName} · {r.gradeName}</div>
+                          <div className="text-2xl font-bold font-mono mt-1" style={{ color: r.bandColor }}>{r.score}</div>
+                          <div className="text-[10px] text-gray-500">{subjectLabel} · <span className={r.growth >= 0 ? 'text-emerald-600' : 'text-rose-600'}>{r.growth >= 0 ? '+' : ''}{r.growth}</span></div>
+                          <span className="inline-block mt-1 px-1.5 py-0.5 rounded text-[10px]" style={{ backgroundColor: `${r.bandColor}20`, color: r.bandColor }}>{r.band}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="bg-white rounded-xl border border-gray-200 p-4 shadow-sm mb-4">
+                    <h3 className="text-sm font-semibold text-gray-800 mb-2">Side-by-Side Comparison</h3>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-sm border-collapse">
+                        <thead>
+                          <tr className="border-b border-gray-200">
+                            <th className="text-left py-2 px-2 font-semibold text-gray-600 text-xs">Metric</th>
+                            {selectedRows.map((r, i) => (
+                              <th key={r.studentId} className="py-2 px-2 font-semibold text-xs" style={{ color: colors[i % colors.length] }}>{r.name}</th>
+                            ))}
+                            <th className="text-left py-2 px-2 font-semibold text-gray-600 text-xs">Leader</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {[
+                            { label: 'School', vals: selectedRows.map((r) => r.schoolName) },
+                            { label: 'Grade', vals: selectedRows.map((r) => r.gradeName) },
+                            { label: 'Score', vals: selectedRows.map((r) => r.score), numeric: true },
+                            { label: 'Growth', vals: selectedRows.map((r) => r.growth), numeric: true, signed: true },
+                            { label: 'Band', vals: selectedRows.map((r) => r.band) },
+                          ].map((row) => {
+                            const maxVal = row.numeric ? Math.max(...(row.vals as number[])) : null;
+                            return (
+                              <tr key={row.label} className="border-b border-gray-100">
+                                <td className="py-2 px-2 font-medium text-gray-600">{row.label}</td>
+                                {(row.vals as (string | number)[]).map((v, i) => (
+                                  <td key={i} className="py-2 px-2" style={row.numeric && v === maxVal ? { fontWeight: 700, color: colors[i % colors.length] } : undefined}>
+                                    {row.signed && typeof v === 'number' ? (v >= 0 ? `+${v}` : `${v}`) : String(v)}
+                                  </td>
+                                ))}
+                                <td className="py-2 px-2 text-gray-500 text-xs">
+                                  {row.numeric && maxVal != null ? `★ ${selectedRows[(row.vals as number[]).indexOf(maxVal)].name}` : '—'}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                    <div className="mt-3 p-3 bg-gray-50 rounded-lg border border-gray-100">
+                      <div className="text-xs font-semibold text-gray-800 mb-1">Comparison insights</div>
+                      <ul className="text-xs text-gray-600 list-disc list-inside space-y-0.5">
+                        <li>{selectedRows.reduce((a, b) => (a.score >= b.score ? a : b)).name} leads on score.</li>
+                        <li>{selectedRows.reduce((a, b) => (a.growth >= b.growth ? a : b)).name} shows highest growth.</li>
+                      </ul>
+                    </div>
+                  </div>
+                </>
+              );
+            })()}
+          </>
+        );
+      })()}
           </div>
         </div>
       </div>
