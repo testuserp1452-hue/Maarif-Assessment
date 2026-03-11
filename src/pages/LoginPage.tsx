@@ -27,7 +27,12 @@ const LoginPage: React.FC = () => {
 
   useEffect(() => {
     if (user) {
-      const redirectPath = user.role === 'admin' ? '/admin' : user.role === 'reviewer' ? '/reviewer' : '/dashboard';
+      const redirectPath = 
+        user.role === 'admin' ? '/admin' 
+        : user.role === 'reviewer' ? '/reviewer' 
+        : user.role === 'school' ? '/school'
+        : user.role === 'teacher' ? '/teacher'
+        : '/dashboard';
       navigate(redirectPath, { replace: true });
     }
   }, [user, navigate]);
