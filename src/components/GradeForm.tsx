@@ -17,6 +17,7 @@ const GradeForm: React.FC<GradeFormProps> = ({ grade, onClose, onGradeCreated, o
     description: '',
     is_active: true
   });
+  const [section, setSection] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
@@ -24,13 +25,20 @@ const GradeForm: React.FC<GradeFormProps> = ({ grade, onClose, onGradeCreated, o
 
   useEffect(() => {
     if (grade) {
+      // Parse section from display_name if it contains a hyphen (e.g., "Grade 1-A" -> section "A")
+      const displayName = grade.display_name || '';
+      const sectionMatch = displayName.match(/^(.+?)\s*-\s*([A-Za-z0-9]+)$/);
+      const baseDisplayName = sectionMatch ? sectionMatch[1] : displayName;
+      const parsedSection = sectionMatch ? sectionMatch[2] : '';
+
       setFormData({
         name: grade.name || '',
-        display_name: grade.display_name || '',
+        display_name: baseDisplayName,
         grade_level: grade.grade_level ?? null,
         description: grade.description || '',
         is_active: grade.is_active
       });
+      setSection(parsedSection);
     }
   }, [grade]);
 
@@ -40,11 +48,21 @@ const GradeForm: React.FC<GradeFormProps> = ({ grade, onClose, onGradeCreated, o
     setError('');
 
     try {
+      // Combine display_name with section if section is provided
+      const finalDisplayName = section.trim() 
+        ? `${formData.display_name.trim()}-${section.trim()}`
+        : formData.display_name.trim();
+
+      const submitData = {
+        ...formData,
+        display_name: finalDisplayName
+      };
+
       if (isEditing && grade) {
-        await gradesAPI.update(grade.id, formData);
+        await gradesAPI.update(grade.id, submitData);
         onGradeUpdated();
       } else {
-        await gradesAPI.create(formData);
+        await gradesAPI.create(submitData);
         onGradeCreated();
       }
       onClose();
@@ -122,22 +140,23 @@ const GradeForm: React.FC<GradeFormProps> = ({ grade, onClose, onGradeCreated, o
           </div>
 
           <div>
-            <label htmlFor="grade_level" className="block text-sm font-medium text-gray-700 mb-1">
-              Grade Level
+            <label htmlFor="section" className="block text-sm font-medium text-gray-700 mb-1">
+              Section
             </label>
             <input
-              type="number"
-              id="grade_level"
-              name="grade_level"
-              value={formData.grade_level ?? ''}
-              onChange={(e) => {
-                const value = e.target.value === '' ? null : parseInt(e.target.value);
-                setFormData(prev => ({ ...prev, grade_level: value }));
-              }}
-              min="0"
+              type="text"
+              id="section"
+              name="section"
+              value={section}
+              onChange={(e) => setSection(e.target.value)}
               className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-              placeholder="e.g., 1, 2, 3... (for sorting)"
+              placeholder="e.g., A, B, C (optional)"
             />
+            <p className="text-xs text-gray-500 mt-1">
+              {section.trim() 
+                ? `Will create: ${formData.display_name.trim()}-${section.trim()}`
+                : 'Leave empty if no section needed'}
+            </p>
           </div>
 
           <div>
