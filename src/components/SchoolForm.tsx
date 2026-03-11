@@ -12,6 +12,36 @@ interface SchoolFormProps {
   refreshTrigger?: number; // Optional prop to trigger refresh when changed
 }
 
+// Common country codes with short country codes (for display like "+91 IN")
+const countryCodes = [
+  { code: '+1', short: 'US' },
+  { code: '+44', short: 'UK' },
+  { code: '+91', short: 'IN' },
+  { code: '+92', short: 'PK' },
+  { code: '+971', short: 'AE' },
+  { code: '+966', short: 'SA' },
+  { code: '+61', short: 'AU' },
+  { code: '+27', short: 'ZA' },
+  { code: '+33', short: 'FR' },
+  { code: '+49', short: 'DE' },
+  { code: '+39', short: 'IT' },
+  { code: '+34', short: 'ES' },
+  { code: '+86', short: 'CN' },
+  { code: '+81', short: 'JP' },
+  { code: '+82', short: 'KR' },
+  { code: '+65', short: 'SG' },
+  { code: '+60', short: 'MY' },
+  { code: '+62', short: 'ID' },
+  { code: '+66', short: 'TH' },
+  { code: '+84', short: 'VN' },
+  { code: '+20', short: 'EG' },
+  { code: '+234', short: 'NG' },
+  { code: '+254', short: 'KE' },
+  { code: '+55', short: 'BR' },
+  { code: '+52', short: 'MX' },
+  { code: '+54', short: 'AR' },
+];
+
 const SchoolForm: React.FC<SchoolFormProps> = ({ school, onClose, onSchoolCreated, onSchoolUpdated, refreshTrigger }) => {
   const [formData, setFormData] = useState({
     name: '',
@@ -29,6 +59,8 @@ const SchoolForm: React.FC<SchoolFormProps> = ({ school, onClose, onSchoolCreate
   const [regions, setRegions] = useState<Region[]>([]);
   const [selectedRegionIds, setSelectedRegionIds] = useState<number[]>([]);
   const [showRegionForm, setShowRegionForm] = useState(false);
+  const [countryCode, setCountryCode] = useState('+1'); // Default to US/Canada
+  const [phoneNumber, setPhoneNumber] = useState('');
 
   const isEditing = !!school;
 
@@ -93,10 +125,46 @@ const SchoolForm: React.FC<SchoolFormProps> = ({ school, onClose, onSchoolCreate
         contact_phone: school.contact_phone || '',
         school_type: school.school_type || ''
       });
+      
+      // Parse existing phone number to extract country code and local number
+      if (school.contact_phone) {
+        const phone = school.contact_phone.trim();
+        // Try to find matching country code (check longer codes first to avoid partial matches)
+        const sortedCodes = [...countryCodes].sort((a, b) => b.code.length - a.code.length);
+        const matchedCode = sortedCodes.find(cc => phone.startsWith(cc.code));
+        if (matchedCode) {
+          setCountryCode(matchedCode.code);
+          // Extract local number and remove any non-digits, limit to 10 digits
+          const localNumber = phone.substring(matchedCode.code.length).replace(/\D/g, '').substring(0, 10);
+          setPhoneNumber(localNumber);
+          // Update formData with combined phone number
+          setFormData(prev => ({
+            ...prev,
+            contact_phone: matchedCode.code + localNumber
+          }));
+        } else {
+          // Default to +1 if no match found, treat entire phone as local number
+          setCountryCode('+1');
+          const localNumber = phone.replace(/\D/g, '').substring(0, 10);
+          setPhoneNumber(localNumber);
+          setFormData(prev => ({
+            ...prev,
+            contact_phone: '+1' + localNumber
+          }));
+        }
+      } else {
+        setCountryCode('+1');
+        setPhoneNumber('');
+      }
+      
       // Load school regions if editing
       if (school.id) {
         loadSchoolRegions(school.id);
       }
+    } else {
+      // Reset for new school
+      setCountryCode('+1');
+      setPhoneNumber('');
     }
   }, [school]);
 
@@ -158,6 +226,35 @@ const SchoolForm: React.FC<SchoolFormProps> = ({ school, onClose, onSchoolCreate
     setFormData(prev => ({
       ...prev,
       [name]: value
+    }));
+  };
+
+  // Handle phone number input - only allow numbers and limit to 10 digits
+  const handlePhoneNumberChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const value = e.target.value;
+    // Only allow digits
+    const numericValue = value.replace(/\D/g, '');
+    // Limit to 10 digits
+    if (numericValue.length <= 10) {
+      setPhoneNumber(numericValue);
+      // Update formData with combined phone number
+      const fullPhone = countryCode + numericValue;
+      setFormData(prev => ({
+        ...prev,
+        contact_phone: fullPhone
+      }));
+    }
+  };
+
+  // Handle country code change
+  const handleCountryCodeChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
+    const newCode = e.target.value;
+    setCountryCode(newCode);
+    // Update formData with combined phone number
+    const fullPhone = newCode + phoneNumber;
+    setFormData(prev => ({
+      ...prev,
+      contact_phone: fullPhone
     }));
   };
 
@@ -254,15 +351,36 @@ const SchoolForm: React.FC<SchoolFormProps> = ({ school, onClose, onSchoolCreate
               <label htmlFor="contact_phone" className="block text-sm font-medium text-gray-700 mb-1">
                 Contact Phone
               </label>
-              <input
-                type="tel"
-                id="contact_phone"
-                name="contact_phone"
-                value={formData.contact_phone}
-                onChange={handleChange}
-                className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-                placeholder="Enter contact phone"
-              />
+              <div className="flex gap-2">
+                {/* Country Code Dropdown */}
+                <select
+                  value={countryCode}
+                  onChange={handleCountryCodeChange}
+                  className="px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white"
+                  style={{ minWidth: '120px' }}
+                >
+                  {countryCodes.map((country) => (
+                    <option key={country.code} value={country.code}>
+                      {country.code} {country.short}
+                    </option>
+                  ))}
+                </select>
+                {/* Phone Number Input */}
+                <input
+                  type="tel"
+                  id="contact_phone"
+                  name="contact_phone"
+                  value={phoneNumber}
+                  onChange={handlePhoneNumberChange}
+                  maxLength={10}
+                  className="flex-1 px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  placeholder="Enter 10-digit phone number"
+                  pattern="[0-9]{10}"
+                />
+              </div>
+              <p className="text-xs text-gray-500 mt-1">
+                {phoneNumber.length}/10 digits
+              </p>
             </div>
           </div>
 
@@ -431,14 +549,6 @@ const SchoolForm: React.FC<SchoolFormProps> = ({ school, onClose, onSchoolCreate
               disabled={loading}
             >
               Cancel
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowRegionForm(true)}
-              className="px-4 py-2 text-blue-600 border border-blue-300 rounded-md hover:bg-blue-50"
-              disabled={loading}
-            >
-              Add Region
             </button>
             <button
               type="submit"
