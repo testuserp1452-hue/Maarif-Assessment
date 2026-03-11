@@ -39,6 +39,7 @@ const StudentList: React.FC<StudentListProps> = ({ onStudentSelected, refreshTri
   const [showConfirmModal, setShowConfirmModal] = useState(false);
   const [confirmAction, setConfirmAction] = useState<(() => void) | null>(null);
   const [confirmMessage, setConfirmMessage] = useState('');
+  const [filtersLoading, setFiltersLoading] = useState(false);
 
   // Ensure schools is always an array
   const safeSchools = Array.isArray(schools) ? schools : [];
@@ -61,15 +62,29 @@ const StudentList: React.FC<StudentListProps> = ({ onStudentSelected, refreshTri
 
   const fetchAllStudents = async () => {
     try {
-      setLoading(true);
-      // Fetch all students with a large limit
-      const response = await studentsAPI.getAll(1, 10000);
-      const allStudentsData = response.students || [];
-      setAllStudents(allStudentsData);
+      setFiltersLoading(true);
+      // Backend caps limit to 1000, so fetch in chunks until we have all students.
+      const chunkSize = 1000;
+      const first = await studentsAPI.getAll(1, chunkSize);
+      const firstPageStudents: any[] = first.students || [];
+      const totalPagesFromApi = Number(first.pagination?.totalPages || 1);
+
+      if (totalPagesFromApi <= 1) {
+        setAllStudents(firstPageStudents);
+        return;
+      }
+
+      const pagePromises: Array<Promise<any>> = [];
+      for (let p = 2; p <= totalPagesFromApi; p++) {
+        pagePromises.push(studentsAPI.getAll(p, chunkSize));
+      }
+      const rest = await Promise.all(pagePromises);
+      const restStudents = rest.flatMap((r) => r.students || []);
+      setAllStudents([...firstPageStudents, ...restStudents]);
     } catch (err: any) {
       setError(err.response?.data?.error || 'Failed to fetch all students');
     } finally {
-      setLoading(false);
+      setFiltersLoading(false);
     }
   };
 
@@ -88,8 +103,8 @@ const StudentList: React.FC<StudentListProps> = ({ onStudentSelected, refreshTri
     }
   };
 
-  // Check if filters are active
-  const hasActiveFilters = searchTerm || selectedSchoolId || selectedGradeId;
+  // Check if filters are active (must be boolean; avoid re-fetching on every keystroke)
+  const hasActiveFilters = Boolean(searchTerm || selectedSchoolId || selectedGradeId);
 
   useEffect(() => {
     if (hasActiveFilters) {
@@ -123,10 +138,10 @@ const StudentList: React.FC<StudentListProps> = ({ onStudentSelected, refreshTri
         (`${student.first_name || ''} ${student.last_name || ''}`.toLowerCase().includes(searchTerm.toLowerCase()));
 
       // School filter
-      const matchesSchool = !selectedSchoolId || student.school_id === selectedSchoolId;
+      const matchesSchool = !selectedSchoolId || Number(student.school_id) === Number(selectedSchoolId);
 
       // Grade filter
-      const matchesGrade = !selectedGradeId || student.grade_id === selectedGradeId;
+      const matchesGrade = !selectedGradeId || Number(student.grade_id) === Number(selectedGradeId);
 
       return matchesSearch && matchesSchool && matchesGrade;
     });
@@ -329,7 +344,7 @@ const StudentList: React.FC<StudentListProps> = ({ onStudentSelected, refreshTri
     }
   };
 
-  if (loading) {
+  if (loading && !hasActiveFilters) {
     return (
       <div className="flex justify-center items-center h-32">
         <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div>
@@ -493,21 +508,27 @@ const StudentList: React.FC<StudentListProps> = ({ onStudentSelected, refreshTri
         {/* Results Count */}
         <div className="mt-4 pt-4 border-t border-gray-200">
           <p className="text-sm text-gray-600">
-            {hasActiveFilters ? (
+            {filtersLoading && (
+              <span className="inline-flex items-center gap-1.5 text-blue-600 mr-2">
+                <span className="animate-spin rounded-full h-3.5 w-3.5 border-2 border-blue-600 border-t-transparent" />
+                Loading filter results…
+              </span>
+            )}
+            {hasActiveFilters && !filtersLoading ? (
               <>
                 Showing <span className="font-semibold text-gray-900">
                   {Math.min((currentPage - 1) * studentsPerPage + 1, filteredStudents.length)} - {Math.min(currentPage * studentsPerPage, filteredStudents.length)}
                 </span> of{' '}
                 <span className="font-semibold text-gray-900">{filteredStudents.length}</span> filtered students
               </>
-            ) : (
+            ) : !filtersLoading ? (
               <>
                 Showing <span className="font-semibold text-gray-900">
                   {Math.min((currentPage - 1) * studentsPerPage + 1, totalStudents)} - {Math.min(currentPage * studentsPerPage, totalStudents)}
                 </span> of{' '}
                 <span className="font-semibold text-gray-900">{totalStudents}</span> students
               </>
-            )}
+            ) : null}
           </p>
         </div>
       </div>

@@ -76,7 +76,8 @@ const LoginPage: React.FC = () => {
       await new Promise(resolve => setTimeout(resolve, 500));
       await login(username, password);
     } catch (error: any) {
-      setError(error.response?.data?.error || 'Invalid username or password.');
+      console.error('Login error:', error.message);
+      setError(error.response?.data?.error || error.message || 'Invalid username or password.');
     } finally {
       setLoading(false);
     }

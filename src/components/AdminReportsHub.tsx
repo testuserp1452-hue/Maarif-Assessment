@@ -1345,53 +1345,43 @@ const AdminReportsHub: React.FC<AdminReportsHubProps> = ({ schools, grades }) =>
     return total ? (Number(c.proficient_count || 0) / total) * 100 : 0;
   };
 
+  /** Parent score = average of direct children's (recursively derived) scores; leaf = own mastery row. */
+  const getDerivedScorePct = (competencyId: number, masteryList: any[]): number => {
+    const directChildren = allCompetencies.filter(
+      (c) => (c.parent_id ?? 0) === competencyId && competencyIdsInSelectedFramework.has(c.id)
+    );
+    if (directChildren.length === 0) {
+      const m = (masteryList || []).find((r: any) => Number(r.competency_id) === competencyId);
+      const total = Number(m?.proficient_count || 0) + Number(m?.developing_count || 0) + Number(m?.struggling_count || 0);
+      return total ? Math.round((Number(m?.proficient_count || 0) / total) * 100) : 0;
+    }
+    let sum = 0;
+    directChildren.forEach((child) => {
+      sum += getDerivedScorePct(child.id, masteryList);
+    });
+    return Math.round(sum / directChildren.length);
+  };
+
+  const getDirectChildrenForInterpretation = (competencyId: number, masteryList: any[]) => {
+    const directChildren = allCompetencies
+      .filter((c) => (c.parent_id ?? 0) === competencyId && competencyIdsInSelectedFramework.has(c.id))
+      .sort((a, b) => (a.code || a.name || '').localeCompare(b.code || b.name || ''));
+    if (directChildren.length === 0) return [];
+    return directChildren.map((c) => ({
+      competencyId: c.id,
+      competencyCode: c.code ?? '',
+      competencyName: c.name ?? '',
+      scorePct: getDerivedScorePct(c.id, masteryList),
+    }));
+  };
+
   // Fetch AI-generated actionable interpretations — ONE request per framework (+ one per school when 2 schools)
   useEffect(() => {
     if (reportSubSection !== 'competencies' || selectedFrameworkId == null || !competencyData?.competencyMastery?.length || !allCompetencies.length) {
       return;
     }
     const framework = allCompetencies.find((c) => c.id === selectedFrameworkId);
-    const masteryByChildId = new Map(masteryForFramework.map((c: any) => [Number(c.competency_id), c]));
-    const getChildPctForOverview = (childId: number): number => {
-      const m = masteryByChildId.get(childId);
-      if (m) {
-        const total = Number(m.proficient_count || 0) + Number(m.developing_count || 0) + Number(m.struggling_count || 0);
-        return total ? Math.round((Number(m.proficient_count || 0) / total) * 100) : 0;
-      }
-      const descendantIds = getCompetencyIdsUnderFramework(childId);
-      let prof = 0, total = 0;
-      masteryForFramework.forEach((row: any) => {
-        if (descendantIds.has(Number(row.competency_id))) {
-          prof += Number(row.proficient_count || 0);
-          total += Number(row.proficient_count || 0) + Number(row.developing_count || 0) + Number(row.struggling_count || 0);
-        }
-      });
-      return total ? Math.round((prof / total) * 100) : 0;
-    };
-    const getChildPctFromMastery = (masteryList: any[], childId: number): number => {
-      const byId = new Map((masteryList || []).map((m: any) => [Number(m.competency_id), m]));
-      const m = byId.get(childId);
-      if (m) {
-        const total = Number(m.proficient_count || 0) + Number(m.developing_count || 0) + Number(m.struggling_count || 0);
-        return total ? Math.round((Number(m.proficient_count || 0) / total) * 100) : 0;
-      }
-      const descendantIds = getCompetencyIdsUnderFramework(childId);
-      let prof = 0, total = 0;
-      (masteryList || []).forEach((row: any) => {
-        if (descendantIds.has(Number(row.competency_id))) {
-          prof += Number(row.proficient_count || 0);
-          total += Number(row.proficient_count || 0) + Number(row.developing_count || 0) + Number(row.struggling_count || 0);
-        }
-      });
-      return total ? Math.round((prof / total) * 100) : 0;
-    };
-    let sumProficient = 0, sumTotal = 0;
-    masteryForFramework.forEach((c: any) => {
-      const p = Number(c.proficient_count || 0), d = Number(c.developing_count || 0), s = Number(c.struggling_count || 0);
-      sumProficient += p;
-      sumTotal += p + d + s;
-    });
-    const overallPct = sumTotal > 0 ? Math.round((sumProficient / sumTotal) * 100) : 0;
+    const overallPct = getDerivedScorePct(selectedFrameworkId, masteryForFramework);
     const allIdsInFramework = Array.from(competencyIdsInSelectedFramework);
     const gradeName = selectedGrades.length === 1 && grades.length ? (grades.find((g) => g.id === selectedGrades[0])?.display_name ?? '') : selectedGrades.length > 1 ? 'Multiple grades' : 'All grades';
     const subjectName = selectedSubjects.length === 1 && subjects.length ? (subjects.find((s) => s.id === selectedSubjects[0])?.name ?? '') : selectedSubjects.length > 1 ? 'Multiple subjects' : 'All subjects';
@@ -1408,10 +1398,23 @@ const AdminReportsHub: React.FC<AdminReportsHubProps> = ({ schools, grades }) =>
     if (twoSchools) {
       const [schoolA, schoolB] = masteryForFrameworkBySchool!;
       const buildItemsForSchool = (masteryList: any[]) => [
-        { competencyId: selectedFrameworkId, competencyCode: framework?.code ?? '', competencyName: framework?.name ?? 'Framework', scorePct: (() => { let p = 0, t = 0; masteryList.forEach((r: any) => { p += Number(r.proficient_count || 0); t += Number(r.proficient_count || 0) + Number(r.developing_count || 0) + Number(r.struggling_count || 0); }); return t ? Math.round((p / t) * 100) : 0; })() },
+        {
+          competencyId: selectedFrameworkId,
+          competencyCode: framework?.code ?? '',
+          competencyName: framework?.name ?? 'Framework',
+          scorePct: getDerivedScorePct(selectedFrameworkId, masteryList),
+          children: getDirectChildrenForInterpretation(selectedFrameworkId, masteryList),
+        },
         ...allIdsInFramework.filter((id) => id !== selectedFrameworkId).map((id) => {
           const comp = allCompetencies.find((c) => c.id === id);
-          return { competencyId: id, competencyCode: comp?.code ?? '', competencyName: comp?.name ?? '', scorePct: getChildPctFromMastery(masteryList, id) };
+          const children = getDirectChildrenForInterpretation(id, masteryList);
+          return {
+            competencyId: id,
+            competencyCode: comp?.code ?? '',
+            competencyName: comp?.name ?? '',
+            scorePct: getDerivedScorePct(id, masteryList),
+            ...(children.length ? { children } : {}),
+          };
         }),
       ];
       const itemsA = buildItemsForSchool(schoolA.mastery || []);
@@ -1432,16 +1435,29 @@ const AdminReportsHub: React.FC<AdminReportsHubProps> = ({ schools, grades }) =>
         .finally(() => setCompetencyOverviewInterpretationsLoading(false));
     } else {
       const items = [
-        { competencyId: selectedFrameworkId, competencyCode: framework?.code ?? '', competencyName: framework?.name ?? 'Framework', scorePct: overallPct },
+        {
+          competencyId: selectedFrameworkId,
+          competencyCode: framework?.code ?? '',
+          competencyName: framework?.name ?? 'Framework',
+          scorePct: overallPct,
+          children: getDirectChildrenForInterpretation(selectedFrameworkId, masteryForFramework),
+        },
         ...allIdsInFramework.filter((id) => id !== selectedFrameworkId).map((id) => {
           const comp = allCompetencies.find((c) => c.id === id);
-          return { competencyId: id, competencyCode: comp?.code ?? '', competencyName: comp?.name ?? '', scorePct: getChildPctForOverview(id) };
+          const children = getDirectChildrenForInterpretation(id, masteryForFramework);
+          return {
+            competencyId: id,
+            competencyCode: comp?.code ?? '',
+            competencyName: comp?.name ?? '',
+            scorePct: getDerivedScorePct(id, masteryForFramework),
+            ...(children.length ? { children } : {}),
+          };
         }),
       ];
       const schoolNames = selectedSchools.map((id) => schools.find((s) => s.id === id)?.name).filter(Boolean) as string[];
       adminAPI
         .postCompetencyOverviewInterpretations({
-          items: items.map((i) => ({ competencyId: i.competencyId, competencyCode: i.competencyCode, competencyName: i.competencyName, scorePct: i.scorePct })),
+          items,
           context: { schoolNames, gradeName, subjectName },
         })
         .then((res) => {
@@ -2101,7 +2117,7 @@ const AdminReportsHub: React.FC<AdminReportsHubProps> = ({ schools, grades }) =>
                   {masteryForFramework
                     .sort((a: any, b: any) => (a.competency_code || '').localeCompare(b.competency_code || ''))
                     .map((c: any) => {
-                      const pct = getPct(c);
+                      const pct = getDerivedScorePct(Number(c.competency_id), masteryForFramework);
                       const color = pctProficientColor(pct);
                       return (
                         <div key={c.competency_id} className="flex items-center gap-3">
@@ -2573,49 +2589,19 @@ const AdminReportsHub: React.FC<AdminReportsHubProps> = ({ schools, grades }) =>
           {selectedFrameworkId != null && (() => {
             // First-level competencies = direct children of the selected framework (same for ELA, Math, NGSS, etc.)
             const directChildren = allCompetencies.filter((c) => (c.parent_id ?? 0) === selectedFrameworkId);
-            const masteryByChildId = new Map(masteryForFramework.map((c: any) => [Number(c.competency_id), c]));
-            // For each first-level category: use its own mastery row if present, else aggregate all descendants' proficiency
-            const getChildPct = (childId: number): number => {
-              const m = masteryByChildId.get(childId);
-              if (m) {
-                const total = Number(m.proficient_count || 0) + Number(m.developing_count || 0) + Number(m.struggling_count || 0);
-                return total ? Math.round((Number(m.proficient_count || 0) / total) * 100) : 0;
-              }
-              const descendantIds = getCompetencyIdsUnderFramework(childId);
-              let prof = 0, total = 0;
-              masteryForFramework.forEach((row: any) => {
-                if (descendantIds.has(Number(row.competency_id))) {
-                  prof += Number(row.proficient_count || 0);
-                  total += Number(row.proficient_count || 0) + Number(row.developing_count || 0) + Number(row.struggling_count || 0);
-                }
-              });
-              return total ? Math.round((prof / total) * 100) : 0;
-            };
             const donutData = directChildren.map((c, i) => {
-              const pct = getChildPct(c.id);
+              const pct = getDerivedScorePct(c.id, masteryForFramework);
               const colors = [BAND_COLORS.Approaching, BAND_COLORS.Proficient, BAND_COLORS.Beginning, BAND_COLORS.Developing, BAND_COLORS.Advanced];
               return { name: c.name || c.code, value: pct, color: colors[i % colors.length] };
             });
-            // Overall = framework-wide proficient % (all competencies under this framework), not average of slices
-            let overallPct = 0;
-            let sumProficient = 0, sumTotal = 0;
-            masteryForFramework.forEach((c: any) => {
-              const p = Number(c.proficient_count || 0), d = Number(c.developing_count || 0), s = Number(c.struggling_count || 0);
-              sumProficient += p;
-              sumTotal += p + d + s;
-            });
-            if (sumTotal > 0) overallPct = Math.round((sumProficient / sumTotal) * 100);
+            const overallPct = getDerivedScorePct(selectedFrameworkId, masteryForFramework);
 
             const radarData = directChildren.map((c) => {
               const out: Record<string, string | number> = { subject: (c.name || c.code).slice(0, 12), fullMark: 100, schoolA: 0, schoolB: 0 };
               if (masteryForFrameworkBySchool?.length === 2) {
                 const [s1, s2] = masteryForFrameworkBySchool;
-                const m1 = (s1.mastery || []).find((m: any) => Number(m.competency_id) === c.id);
-                const m2 = (s2.mastery || []).find((m: any) => Number(m.competency_id) === c.id);
-                const t1 = m1 ? Number(m1.proficient_count || 0) + Number(m1.developing_count || 0) + Number(m1.struggling_count || 0) : 0;
-                const t2 = m2 ? Number(m2.proficient_count || 0) + Number(m2.developing_count || 0) + Number(m2.struggling_count || 0) : 0;
-                out.schoolA = t1 ? Math.round((Number(m1?.proficient_count || 0) / t1) * 100) : 0;
-                out.schoolB = t2 ? Math.round((Number(m2?.proficient_count || 0) / t2) * 100) : 0;
+                out.schoolA = getDerivedScorePct(c.id, s1.mastery || []);
+                out.schoolB = getDerivedScorePct(c.id, s2.mastery || []);
               }
               return out;
             });
@@ -2628,24 +2614,6 @@ const AdminReportsHub: React.FC<AdminReportsHubProps> = ({ schools, grades }) =>
             const twoSchools = masteryForFrameworkBySchool?.length === 2;
             const schoolAName = twoSchools ? masteryForFrameworkBySchool[0].schoolName : '';
             const schoolBName = twoSchools ? masteryForFrameworkBySchool[1].schoolName : '';
-            // % for a first-level child from a given mastery list (own row or aggregate descendants)
-            const getChildPctFromMastery = (masteryList: any[], childId: number): number => {
-              const byId = new Map((masteryList || []).map((m: any) => [Number(m.competency_id), m]));
-              const m = byId.get(childId);
-              if (m) {
-                const total = Number(m.proficient_count || 0) + Number(m.developing_count || 0) + Number(m.struggling_count || 0);
-                return total ? Math.round((Number(m.proficient_count || 0) / total) * 100) : 0;
-              }
-              const descendantIds = getCompetencyIdsUnderFramework(childId);
-              let prof = 0, total = 0;
-              (masteryList || []).forEach((row: any) => {
-                if (descendantIds.has(Number(row.competency_id))) {
-                  prof += Number(row.proficient_count || 0);
-                  total += Number(row.proficient_count || 0) + Number(row.developing_count || 0) + Number(row.struggling_count || 0);
-                }
-              });
-              return total ? Math.round((prof / total) * 100) : 0;
-            };
             // Bar chart: first-level competencies only (same as donut/radar) for a clean, tidy chart
             const competencyBarData = [...directChildren]
               .sort((a, b) => (a.code || a.name || '').localeCompare(b.code || b.name || ''))
@@ -2657,11 +2625,11 @@ const AdminReportsHub: React.FC<AdminReportsHubProps> = ({ schools, grades }) =>
                     code: c.code,
                     name,
                     fullName,
-                    schoolA: getChildPctFromMastery(masteryForFrameworkBySchool![0].mastery || [], c.id),
-                    schoolB: getChildPctFromMastery(masteryForFrameworkBySchool![1].mastery || [], c.id),
+                    schoolA: getDerivedScorePct(c.id, masteryForFrameworkBySchool![0].mastery || []),
+                    schoolB: getDerivedScorePct(c.id, masteryForFrameworkBySchool![1].mastery || []),
                   };
                 }
-                const pct = getChildPct(c.id);
+                const pct = getDerivedScorePct(c.id, masteryForFramework);
                 const fill = pct >= 75 ? '#5DADE2' : pct >= 50 ? '#E6B800' : '#FF6B81';
                 return { code: c.code, name, fullName, pct, fill };
               });
@@ -2848,30 +2816,14 @@ const AdminReportsHub: React.FC<AdminReportsHubProps> = ({ schools, grades }) =>
                           .sort((a, b) => (a.code || '').localeCompare(b.code || ''))
                           .map((c) => ({ competency: { id: c.id, name: c.name, code: c.code }, children: buildTree(c.id) }));
                       };
-                      const getChildPctFromMastery = (masteryList: any[], childId: number): number => {
-                        const byId = new Map((masteryList || []).map((m: any) => [Number(m.competency_id), m]));
-                        const m = byId.get(childId);
-                        if (m) {
-                          const total = Number(m.proficient_count || 0) + Number(m.developing_count || 0) + Number(m.struggling_count || 0);
-                          return total ? Math.round((Number(m.proficient_count || 0) / total) * 100) : 0;
-                        }
-                        const descendantIds = getCompetencyIdsUnderFramework(childId);
-                        let prof = 0, total = 0;
-                        (masteryList || []).forEach((row: any) => {
-                          if (descendantIds.has(Number(row.competency_id))) {
-                            prof += Number(row.proficient_count || 0);
-                            total += Number(row.proficient_count || 0) + Number(row.developing_count || 0) + Number(row.struggling_count || 0);
-                          }
-                        });
-                        return total ? Math.round((prof / total) * 100) : 0;
-                      };
                       const framework = allCompetencies.find((c) => c.id === selectedFrameworkId);
                       const rootChildren = buildTree(selectedFrameworkId!);
                       const twoSchools = masteryForFrameworkBySchool?.length === 2;
                       const schoolA = twoSchools ? masteryForFrameworkBySchool![0] : null;
                       const schoolB = twoSchools ? masteryForFrameworkBySchool![1] : null;
-                      const overallPctA = twoSchools && schoolA?.mastery?.length ? (() => { let p = 0, t = 0; (schoolA.mastery || []).forEach((r: any) => { p += Number(r.proficient_count || 0); t += Number(r.proficient_count || 0) + Number(r.developing_count || 0) + Number(r.struggling_count || 0); }); return t ? Math.round((p / t) * 100) : 0; })() : 0;
-                      const overallPctB = twoSchools && schoolB?.mastery?.length ? (() => { let p = 0, t = 0; (schoolB.mastery || []).forEach((r: any) => { p += Number(r.proficient_count || 0); t += Number(r.proficient_count || 0) + Number(r.developing_count || 0) + Number(r.struggling_count || 0); }); return t ? Math.round((p / t) * 100) : 0; })() : 0;
+                      const overallPct = getDerivedScorePct(selectedFrameworkId!, masteryForFramework);
+                      const overallPctA = twoSchools && schoolA?.mastery ? getDerivedScorePct(selectedFrameworkId!, schoolA.mastery) : 0;
+                      const overallPctB = twoSchools && schoolB?.mastery ? getDerivedScorePct(selectedFrameworkId!, schoolB.mastery) : 0;
                       const toggleOverview = (id: number) => {
                         setCompetencyOverviewExpanded((prev) => {
                           const next = new Set(prev);
@@ -2883,9 +2835,9 @@ const AdminReportsHub: React.FC<AdminReportsHubProps> = ({ schools, grades }) =>
                       const scoreBg = (pct: number) => pct >= 75 ? 'bg-green-600 text-white' : pct >= 50 ? 'bg-amber-500 text-white' : 'bg-rose-400 text-white';
                       const renderRow = (node: TreeNode | { competency: { id: number; name?: string; code?: string }; children: TreeNode[] }, depth: number, rowIndex: { current: number }): React.ReactNode => {
                         const c = node.competency;
-                        const pct = c.id === selectedFrameworkId ? overallPct : getChildPct(c.id);
-                        const pctA = twoSchools && schoolA ? (c.id === selectedFrameworkId ? overallPctA : getChildPctFromMastery(schoolA.mastery || [], c.id)) : pct;
-                        const pctB = twoSchools && schoolB ? (c.id === selectedFrameworkId ? overallPctB : getChildPctFromMastery(schoolB.mastery || [], c.id)) : pct;
+                        const pct = c.id === selectedFrameworkId ? overallPct : getDerivedScorePct(c.id, masteryForFramework);
+                        const pctA = twoSchools && schoolA ? (c.id === selectedFrameworkId ? overallPctA : getDerivedScorePct(c.id, schoolA.mastery || [])) : pct;
+                        const pctB = twoSchools && schoolB ? (c.id === selectedFrameworkId ? overallPctB : getDerivedScorePct(c.id, schoolB.mastery || [])) : pct;
                         const hasChildren = node.children.length > 0;
                         const isExpanded = competencyOverviewExpanded.has(c.id);
                         const isEven = rowIndex.current++ % 2 === 0;
@@ -3442,25 +3394,7 @@ const AdminReportsHub: React.FC<AdminReportsHubProps> = ({ schools, grades }) =>
                     </div>
                   </div>
 
-                  <div className="rounded-xl border border-sky-200 bg-sky-50/30 p-4 mb-4 flex flex-wrap items-center gap-4">
-                    <div className="text-2xl">📊</div>
-                    <div className="flex-1 min-w-0">
-                      <div className="font-semibold text-gray-900">Select a grade above for detailed analysis</div>
-                      <p className="text-sm text-gray-500 mt-1">When a grade is selected you&apos;ll see: distribution histogram, box-and-whisker spread, school-by-school at-benchmark gauges, percentile breakdowns, Lexile growth over time, and intervention groups with recommended text ranges.</p>
-                    </div>
-                    <div className="flex gap-2 flex-wrap">
-                      {lexileAggregateData.grades.filter((g) => g.gradeId != null).map((g) => (
-                        <button
-                          key={g.gradeLevel}
-                          type="button"
-                          onClick={() => setSelectedGrades([g.gradeId!])}
-                          className="ar-pill"
-                        >
-                          {g.displayName}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
+               
                 </>
               )}
             </>

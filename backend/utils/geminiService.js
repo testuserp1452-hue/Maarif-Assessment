@@ -1729,10 +1729,21 @@ Requirements:
   }
 }
 
-function getAdminFallbackInterpretation(competencyName, scorePct) {
-  if (scorePct >= 75) return `Consider reinforcing and extending ${competencyName} across the cohort.`;
-  if (scorePct >= 50) return `Focus on targeted support and practice for ${competencyName}.`;
-  return `Prioritize instruction and resources to improve ${competencyName}.`;
+function getAdminFallbackInterpretation(competencyName, scorePct, children = []) {
+  const name = competencyName || 'this competency';
+  const list = Array.isArray(children) ? children : [];
+  if (list.length > 0) {
+    const sorted = [...list].sort((a, b) => (Number(a.scorePct) || 0) - (Number(b.scorePct) || 0));
+    const weakest = sorted.slice(0, 2).map((c) => c.competencyName || c.competencyCode).filter(Boolean);
+    const strongest = sorted.slice(-1).map((c) => c.competencyName || c.competencyCode).filter(Boolean);
+    const focus = weakest.length ? ` Focus on ${weakest.join(' and ')} to lift the overall ${name} score.` : '';
+    if (scorePct >= 75) return `Overall strength in ${name}.${focus}`;
+    if (scorePct >= 50) return `Mixed performance in ${name}.${focus}`;
+    return `Priority support needed in ${name}.${focus || (strongest.length ? ` Reinforce ${strongest[0]} while addressing key gaps.` : '')}`;
+  }
+  if (scorePct >= 75) return `Consider reinforcing and extending ${name} across the cohort.`;
+  if (scorePct >= 50) return `Focus on targeted support and practice for ${name}.`;
+  return `Prioritize instruction and resources to improve ${name}.`;
 }
 
 /**
@@ -1758,17 +1769,25 @@ export async function generateAdminCompetencyInterpretationsBatch({ items = [], 
   if (items.length === 0) return interpretations;
   for (const item of items) {
     const id = item.competencyId != null ? Number(item.competencyId) : null;
-    if (id != null) interpretations[id] = getAdminFallbackInterpretation(item.competencyName || '', Number(item.scorePct) || 0);
+    if (id != null) interpretations[id] = getAdminFallbackInterpretation(item.competencyName || '', Number(item.scorePct) || 0, item.children || []);
   }
 
   if (!apiKey?.trim()) return interpretations;
 
   const listText = items.map((item, idx) => {
     const id = item.competencyId != null ? Number(item.competencyId) : idx;
-    return `- ID ${id}: "${item.competencyName || ''}" (${item.competencyCode || ''}) — Score: ${Number(item.scorePct) || 0}%`;
+    const base = `- ID ${id}: "${item.competencyName || ''}" (${item.competencyCode || ''}) — Score: ${Number(item.scorePct) || 0}%`;
+    const children = Array.isArray(item.children) ? item.children : [];
+    if (!children.length) return base;
+    const sorted = [...children].sort((a, b) => (Number(a.scorePct) || 0) - (Number(b.scorePct) || 0));
+    const weakest = sorted.slice(0, 2).map((c) => `${c.competencyName || c.competencyCode} ${Number(c.scorePct) || 0}%`).filter(Boolean);
+    const strongest = sorted.slice(-2).reverse().map((c) => `${c.competencyName || c.competencyCode} ${Number(c.scorePct) || 0}%`).filter(Boolean);
+    return `${base}\n  Children (weakest→strongest): ${weakest.join(' · ')}${strongest.length ? ` … ${strongest.join(' · ')}` : ''}`;
   }).join('\n');
 
   const prompt = `You are an expert education advisor for school and district reports. For the Competency Overview table, write ONE short actionable interpretation (1-2 sentences, max ~30 words) for EACH competency below. Each interpretation must be ACTIONABLE and SUGGESTIVE (what to do next, reinforce, or improve; address school/instruction level, not students).
+
+Important rule for PARENT competencies (items that include a "Children" line): base the interpretation on the child breakdown. Call out the weakest 1-2 sub-competencies to prioritize, and acknowledge any strong areas to maintain. Avoid generic statements that treat the parent as a standalone skill.
 
 Report context: ${contextLine}
 

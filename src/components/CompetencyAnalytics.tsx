@@ -154,14 +154,31 @@ const CompetencyAnalytics: React.FC<CompetencyAnalyticsProps> = ({
     }
   };
 
-  // Get earned competencies (strong performance - typically >= 80% or feedbackType === 'strong')
-  const sorted = [...currentScores].sort((a, b) => (Number(b.finalScore) || 0) - (Number(a.finalScore) || 0));
+  const getDerivedScoreForNode = (n: CompetencyTreeNode): number => {
+    if (n.children.length > 0) {
+      const sum = n.children.reduce((acc, child) => acc + getDerivedScoreForNode(child), 0);
+      return Math.round(sum / n.children.length);
+    }
+    return Number(n.item.finalScore) ?? 0;
+  };
+  const derivedScoreByCompetencyId = useMemo(() => {
+    const map = new Map<number, number>();
+    const visit = (nodes: CompetencyTreeNode[]) => {
+      nodes.forEach((n) => {
+        map.set(n.item.competencyId, getDerivedScoreForNode(n));
+        visit(n.children);
+      });
+    };
+    visit(competencyTree);
+    return map;
+  }, [competencyTree]);
+  const sorted = [...currentScores].sort((a, b) => (derivedScoreByCompetencyId.get(b.competencyId) ?? (Number(b.finalScore) || 0)) - (derivedScoreByCompetencyId.get(a.competencyId) ?? (Number(a.finalScore) || 0)));
   const top3 = sorted.slice(0, 3);
   const bottom3 = sorted.slice(-3).reverse();
   const byId = [...currentScores].sort((a, b) => a.competencyId - b.competencyId);
   const truncate = (str: string, max: number) => (str.length > max ? str.slice(0, max) + '...' : str);
   const barData = byId.map((s, i) => {
-    const pct = Number(s.finalScore) || 0;
+    const pct = derivedScoreByCompetencyId.get(s.competencyId) ?? (Number(s.finalScore) || 0);
     const fullName = s.competencyName || s.competencyCode || `C${i + 1}`;
     const barColor = pct >= 75 ? '#5DADE2' : pct >= 50 ? '#E6B800' : '#FF6B81';
     return {
@@ -202,37 +219,41 @@ const CompetencyAnalytics: React.FC<CompetencyAnalyticsProps> = ({
               <div className="bg-gray-100/80 rounded-xl p-5 border border-gray-200">
                 <h4 className="text-base font-bold text-gray-900 mb-4">Top 3 Competencies</h4>
                 <div className="grid grid-cols-3 gap-4 items-start">
-                  {top3.map((s) => (
+                  {top3.map((s) => {
+                    const pct = derivedScoreByCompetencyId.get(s.competencyId) ?? Number(s.finalScore) ?? 0;
+                    return (
                     <div key={s.competencyId} className="flex flex-col items-center text-center min-w-0">
                       <div className="relative w-20 h-20 mb-3 flex-shrink-0">
                         <svg className="w-20 h-20 -rotate-90" viewBox="0 0 36 36">
                           <path className="text-gray-200" stroke="currentColor" strokeWidth="4" fill="none" d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" />
-                          <path className="text-emerald-500" stroke="currentColor" strokeWidth="4" strokeDasharray={`${Number(s.finalScore) || 0}, ${100 - (Number(s.finalScore) || 0)}`} fill="none" strokeLinecap="round" d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" />
+                          <path className="text-emerald-500" stroke="currentColor" strokeWidth="4" strokeDasharray={`${pct}, ${100 - pct}`} fill="none" strokeLinecap="round" d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" />
                         </svg>
-                        <span className="absolute inset-0 flex items-center justify-center text-xs font-bold text-gray-900">{s.finalScore}%</span>
+                        <span className="absolute inset-0 flex items-center justify-center text-xs font-bold text-gray-900">{pct}%</span>
                       </div>
                       <span className="text-xs text-gray-600 leading-tight mb-0.5">{s.competencyName}</span>
                       <span className="text-[10px] font-semibold text-gray-700">{s.competencyCode || `C${s.competencyId}`}</span>
                     </div>
-                  ))}
+                  ); })}
                 </div>
               </div>
               <div className="bg-gray-100/80 rounded-xl p-5 border border-gray-200">
                 <h4 className="text-base font-bold text-gray-900 mb-4">Bottom 3 Competencies</h4>
                 <div className="grid grid-cols-3 gap-4 items-start">
-                  {bottom3.map((s) => (
+                  {bottom3.map((s) => {
+                    const pct = derivedScoreByCompetencyId.get(s.competencyId) ?? Number(s.finalScore) ?? 0;
+                    return (
                     <div key={s.competencyId} className="flex flex-col items-center text-center min-w-0">
                       <div className="relative w-20 h-20 mb-3 flex-shrink-0">
                         <svg className="w-20 h-20 -rotate-90" viewBox="0 0 36 36">
                           <path className="text-gray-200" stroke="currentColor" strokeWidth="4" fill="none" d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" />
-                          <path className="text-red-500" stroke="currentColor" strokeWidth="4" strokeDasharray={`${Number(s.finalScore) || 0}, ${100 - (Number(s.finalScore) || 0)}`} fill="none" strokeLinecap="round" d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" />
+                          <path className="text-red-500" stroke="currentColor" strokeWidth="4" strokeDasharray={`${pct}, ${100 - pct}`} fill="none" strokeLinecap="round" d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" />
                         </svg>
-                        <span className="absolute inset-0 flex items-center justify-center text-xs font-bold text-gray-900">{s.finalScore}%</span>
+                        <span className="absolute inset-0 flex items-center justify-center text-xs font-bold text-gray-900">{pct}%</span>
                       </div>
                       <span className="text-xs text-gray-600 leading-tight mb-0.5">{s.competencyName}</span>
                       <span className="text-[10px] font-semibold text-gray-700">{s.competencyCode || `C${s.competencyId}`}</span>
                     </div>
-                  ))}
+                  ); })}
                 </div>
               </div>
             </div>
@@ -265,7 +286,7 @@ const CompetencyAnalytics: React.FC<CompetencyAnalyticsProps> = ({
                   };
                   const renderRow = (node: CompetencyTreeNode, depth: number, rowIndex: { current: number }): React.ReactNode => {
                     const s = node.item;
-                    const score = Number(s.finalScore) ?? 0;
+                    const score = getDerivedScoreForNode(node);
                     const scoreBg = score >= 75 ? 'bg-green-600 text-white' : score >= 50 ? 'bg-amber-500 text-white' : 'bg-rose-400 text-white';
                     const hasChildren = node.children.length > 0;
                     const isExpanded = competencyOverviewExpanded.has(s.competencyId);
@@ -291,7 +312,7 @@ const CompetencyAnalytics: React.FC<CompetencyAnalyticsProps> = ({
                           </td>
                           <td className="py-3 px-4 text-center align-middle">
                             <span className={`inline-block px-3 py-1 rounded-full font-medium ${scoreBg}`}>
-                              {s.finalScore}%
+                              {score}%
                             </span>
                           </td>
                           <td className="py-3 px-4 text-gray-700 align-middle">{s.feedbackText || '—'}</td>

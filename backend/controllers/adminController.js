@@ -155,11 +155,12 @@ export const getStudents = async (req, res) => {
 export const getGrowthData = async (req, res) => {
   try {
     // Support both single IDs and arrays
-    const { schoolId, gradeId, studentId, subjectId } = req.query;
-    const schoolIds = req.query.schoolIds ? (Array.isArray(req.query.schoolIds) ? req.query.schoolIds : [req.query.schoolIds]) : [];
-    const gradeIds = req.query.gradeIds ? (Array.isArray(req.query.gradeIds) ? req.query.gradeIds : [req.query.gradeIds]) : [];
-    const studentIds = req.query.studentIds ? (Array.isArray(req.query.studentIds) ? req.query.studentIds : [req.query.studentIds]) : [];
-    const subjectIds = req.query.subjectIds ? (Array.isArray(req.query.subjectIds) ? req.query.subjectIds : [req.query.subjectIds]) : [];
+    const source = (req.body && Object.keys(req.body).length > 0) ? req.body : req.query;
+    const { schoolId, gradeId, studentId, subjectId } = source;
+    const schoolIds = source.schoolIds ? (Array.isArray(source.schoolIds) ? source.schoolIds : [source.schoolIds]) : [];
+    const gradeIds = source.gradeIds ? (Array.isArray(source.gradeIds) ? source.gradeIds : [source.gradeIds]) : [];
+    const studentIds = source.studentIds ? (Array.isArray(source.studentIds) ? source.studentIds : [source.studentIds]) : [];
+    const subjectIds = source.subjectIds ? (Array.isArray(source.subjectIds) ? source.subjectIds : [source.subjectIds]) : [];
     
     // Use arrays if provided, otherwise fall back to single IDs
     const finalSchoolIds = schoolIds.length > 0 ? schoolIds : (schoolId ? [schoolId] : []);
@@ -4996,7 +4997,16 @@ export const postCompetencyOverviewInterpretations = async (req, res) => {
       competencyId: item.competencyId != null ? Number(item.competencyId) : null,
       competencyCode: item.competencyCode != null ? String(item.competencyCode) : '',
       competencyName: item.competencyName != null ? String(item.competencyName) : '',
-      scorePct: Number(item.scorePct) || 0
+      scorePct: Number(item.scorePct) || 0,
+      // Optional child breakdown to guide parent interpretations
+      children: Array.isArray(item.children)
+        ? item.children.map((c) => ({
+            competencyId: c.competencyId != null ? Number(c.competencyId) : null,
+            competencyCode: c.competencyCode != null ? String(c.competencyCode) : '',
+            competencyName: c.competencyName != null ? String(c.competencyName) : '',
+            scorePct: Number(c.scorePct) || 0,
+          })).filter((c) => c.competencyId != null)
+        : []
     })).filter((item) => item.competencyId != null);
 
     const interpretations = await generateAdminCompetencyInterpretationsBatch({ items: normalizedItems, context: ctx });

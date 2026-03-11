@@ -107,6 +107,7 @@ router.get('/analytics/lexile-growth-over-time', getLexileGrowthOverTimeReport);
 router.post('/analytics/lexile-summary', postLexileChartSummary);
 router.get('/analytics/competency-growth', getCompetencyGrowthTracking);
 router.get('/analytics/growth-data', getGrowthData);
+router.post('/analytics/growth-data', getGrowthData);
 
 // Student Competency Analytics
 router.get('/student-competency-scores', getStudentCompetencyScores);
