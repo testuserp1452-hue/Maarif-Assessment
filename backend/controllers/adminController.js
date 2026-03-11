@@ -1152,6 +1152,7 @@ export const getAdminStats = async (req, res) => {
       : (schoolsNow > 0 ? 100 : 0);
 
     // Get difficulty distribution
+    // Count all questions, including those outside the standard range (100-350)
     const difficultyDistribution = await executeQuery(`
       SELECT 
         CASE 
@@ -1160,6 +1161,8 @@ export const getAdminStats = async (req, res) => {
           WHEN difficulty_level BETWEEN 201 AND 250 THEN '201-250'
           WHEN difficulty_level BETWEEN 251 AND 300 THEN '251-300'
           WHEN difficulty_level BETWEEN 301 AND 350 THEN '301-350'
+          WHEN difficulty_level IS NULL OR difficulty_level < 100 OR difficulty_level > 350 THEN 'Other'
+          ELSE 'Other'
         END as difficulty_range,
         COUNT(*) as count
       FROM questions 
@@ -1170,8 +1173,18 @@ export const getAdminStats = async (req, res) => {
           WHEN difficulty_level BETWEEN 201 AND 250 THEN '201-250'
           WHEN difficulty_level BETWEEN 251 AND 300 THEN '251-300'
           WHEN difficulty_level BETWEEN 301 AND 350 THEN '301-350'
+          WHEN difficulty_level IS NULL OR difficulty_level < 100 OR difficulty_level > 350 THEN 'Other'
+          ELSE 'Other'
         END
-      ORDER BY difficulty_range
+      ORDER BY 
+        CASE 
+          WHEN difficulty_range = '100-150' THEN 1
+          WHEN difficulty_range = '151-200' THEN 2
+          WHEN difficulty_range = '201-250' THEN 3
+          WHEN difficulty_range = '251-300' THEN 4
+          WHEN difficulty_range = '301-350' THEN 5
+          ELSE 6
+        END
     `);
 
     // Get subject distribution (questions)
@@ -1237,15 +1250,154 @@ export const getAdminStats = async (req, res) => {
       };
     });
 
+    // Get DOK distribution (questions by DOK level)
+    // Count all questions, including those without DOK level (NULL = "Not Set")
+    const dokDistribution = await executeQuery(`
+      SELECT 
+        CASE 
+          WHEN dok_level IS NULL THEN 0
+          WHEN dok_level = 1 THEN 1
+          WHEN dok_level = 2 THEN 2
+          WHEN dok_level = 3 THEN 3
+          WHEN dok_level = 4 THEN 4
+          ELSE 0
+        END as dok_level,
+        COUNT(*) as count
+      FROM questions 
+      GROUP BY 
+        CASE 
+          WHEN dok_level IS NULL THEN 0
+          WHEN dok_level = 1 THEN 1
+          WHEN dok_level = 2 THEN 2
+          WHEN dok_level = 3 THEN 3
+          WHEN dok_level = 4 THEN 4
+          ELSE 0
+        END
+      ORDER BY dok_level
+    `);
+
+    // Format DOK distribution with labels - ensure all levels are represented
+    const dokLevels = [0, 1, 2, 3, 4];
+    const dokMap = new Map(dokDistribution.map(item => [item.dok_level, item.count]));
+    
+    const dokDistributionFormatted = dokLevels.map((dokLevel) => {
+      const count = dokMap.get(dokLevel) || 0;
+      let label = 'Not Set';
+      if (dokLevel === 1) label = 'DOK 1 (Recall)';
+      else if (dokLevel === 2) label = 'DOK 2 (Skill/Concept)';
+      else if (dokLevel === 3) label = 'DOK 3 (Strategic Thinking)';
+      else if (dokLevel === 4) label = 'DOK 4 (Extended Thinking)';
+      
+      return {
+        dok_level: dokLevel,
+        label: label,
+        count: count
+      };
+    });
+
+    // Get Competency distribution (questions by competency)
+    // Count distinct questions per competency (a question can be linked to multiple competencies)
+    // Join with questions table to ensure we're only counting existing questions
+    const competencyDistribution = await executeQuery(`
+      SELECT 
+        c.id,
+        c.code,
+        c.name,
+        COUNT(DISTINCT qc.question_id) as question_count
+      FROM competencies c
+      INNER JOIN questions_competencies qc ON c.id = qc.competency_id
+      INNER JOIN questions q ON qc.question_id = q.id
+      GROUP BY c.id, c.code, c.name
+      HAVING question_count > 0
+      ORDER BY question_count DESC, c.name ASC
+      LIMIT 20
+    `);
+
+    // Format competency distribution - ensure question_count is a number
+    const competencyDistributionFormatted = competencyDistribution.map((item) => ({
+      id: parseInt(item.id, 10),
+      code: item.code || '',
+      name: item.name || 'Unnamed Competency',
+      question_count: parseInt(item.question_count, 10) || 0
+    }));
+
+    // Get Lexile distribution (questions by Lexile ranges)
+    // Lexile is stored on questions; range here is 0-2000 (as per validation on creation)
+    const lexileDistribution = await executeQuery(`
+      SELECT 
+        CASE
+          WHEN q.lexile IS NULL THEN 'Not Set'
+          WHEN q.lexile BETWEEN 0 AND 200 THEN '0-200'
+          WHEN q.lexile BETWEEN 201 AND 400 THEN '201-400'
+          WHEN q.lexile BETWEEN 401 AND 600 THEN '401-600'
+          WHEN q.lexile BETWEEN 601 AND 800 THEN '601-800'
+          WHEN q.lexile BETWEEN 801 AND 1000 THEN '801-1000'
+          WHEN q.lexile BETWEEN 1001 AND 1200 THEN '1001-1200'
+          WHEN q.lexile BETWEEN 1201 AND 1400 THEN '1201-1400'
+          WHEN q.lexile BETWEEN 1401 AND 1600 THEN '1401-1600'
+          WHEN q.lexile BETWEEN 1601 AND 1800 THEN '1601-1800'
+          WHEN q.lexile BETWEEN 1801 AND 2000 THEN '1801-2000'
+          ELSE 'Other'
+        END AS lexile_range,
+        COUNT(*) AS count
+      FROM questions q
+      JOIN subjects s ON s.id = q.subject_id
+      WHERE
+        LOWER(s.name) LIKE '%english%'
+        OR LOWER(s.name) LIKE '%ela%'
+        OR LOWER(s.name) LIKE '%reading%'
+        OR LOWER(s.name) LIKE '%language%'
+      GROUP BY lexile_range
+      ORDER BY 
+        CASE
+          WHEN lexile_range = 'Not Set' THEN 0
+          WHEN lexile_range = '0-200' THEN 1
+          WHEN lexile_range = '201-400' THEN 2
+          WHEN lexile_range = '401-600' THEN 3
+          WHEN lexile_range = '601-800' THEN 4
+          WHEN lexile_range = '801-1000' THEN 5
+          WHEN lexile_range = '1001-1200' THEN 6
+          WHEN lexile_range = '1201-1400' THEN 7
+          WHEN lexile_range = '1401-1600' THEN 8
+          WHEN lexile_range = '1601-1800' THEN 9
+          WHEN lexile_range = '1801-2000' THEN 10
+          ELSE 11
+        END
+    `);
+
+    const lexileDistributionFormatted = lexileDistribution.map((item) => ({
+      lexile_range: item.lexile_range || 'Other',
+      count: parseInt(item.count, 10) || 0
+    }));
+
+    // Ensure all count values are properly formatted as integers
+    const formattedDifficultyDistribution = difficultyDistribution.map((item) => ({
+      difficulty_range: item.difficulty_range || 'Other',
+      count: parseInt(item.count, 10) || 0
+    }));
+
+    const formattedSubjectDistribution = subjectDistribution.map((item) => ({
+      id: parseInt(item.id, 10),
+      name: item.name || 'Unknown',
+      question_count: parseInt(item.question_count, 10) || 0
+    }));
+
     res.json({
-      totalQuestions,
-      totalStudents,
-      totalAssessments,
-      totalSchools,
-      difficultyDistribution,
-      subjectDistribution,
-      subjectAssessmentCounts,
+      totalQuestions: parseInt(totalQuestions, 10) || 0,
+      totalStudents: parseInt(totalStudents, 10) || 0,
+      totalAssessments: parseInt(totalAssessments, 10) || 0,
+      totalSchools: parseInt(totalSchools, 10) || 0,
+      difficultyDistribution: formattedDifficultyDistribution,
+      subjectDistribution: formattedSubjectDistribution,
+      subjectAssessmentCounts: subjectAssessmentCounts?.map((item) => ({
+        id: parseInt(item.id, 10),
+        name: item.name || 'Unknown',
+        assessment_count: parseInt(item.assessment_count, 10) || 0
+      })) || [],
       gradePerformance: gradePerformanceWithPercentage,
+      dokDistribution: dokDistributionFormatted,
+      competencyDistribution: competencyDistributionFormatted,
+      lexileDistribution: lexileDistributionFormatted,
       trends: {
         questions: {
           percentage: Math.round(questionsTrend * 10) / 10,

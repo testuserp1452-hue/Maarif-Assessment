@@ -487,6 +487,21 @@ export interface AdminStats {
     name: string;
     assessment_count: number;
   }>;
+  dokDistribution?: Array<{
+    dok_level: number;
+    label: string;
+    count: number;
+  }>;
+  competencyDistribution?: Array<{
+    id: number;
+    code: string;
+    name: string;
+    question_count: number;
+  }>;
+  lexileDistribution?: Array<{
+    lexile_range: string;
+    count: number;
+  }>;
   gradePerformance?: Array<{
     id: number;
     display_name: string;
