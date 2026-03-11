@@ -4,21 +4,55 @@
   max-width: 65ch;
 }
 
+/* Question rich text should not be constrained to prose's 65ch width */
+.prose.question-rich-text {
+  max-width: 100% !important;
+}
+
+.question-rich-text {
+  width: 100%;
+  text-align: center;
+}
+
 .prose img {
-  max-width: 100%;
-  height: auto;
+  /* Force thumbnail-like rendering for embedded question images */
+  max-width: 2000px !important;
+  max-height: 500px !important;
+  /* Make it sit more centered and readable */
+  width: 100% !important;
+  height: auto !important;
+  object-fit: contain !important;
   border-radius: 0.5rem;
-  margin: 1rem 0;
-  display: block;
+  margin: 0.75rem auto !important;
+  display: block !important;
 }
 
 /* Ensure images in question cards are properly sized */
 .question-rich-text img {
-  max-width: 100%;
-  height: auto;
+  max-width: 2000px !important;
+  max-height: 500px !important;
+  width: 100% !important;
+  height: auto !important;
+  object-fit: contain !important;
   border-radius: 0.5rem;
-  margin: 0.75rem 0;
-  display: block;
+  margin: 0.75rem auto !important;
+  display: block !important;
+}
+
+/* Override inline attributes/styles that may exist on older uploaded images */
+.prose img[style],
+.question-rich-text img[style],
+.prose img[width],
+.prose img[height],
+.question-rich-text img[width],
+.question-rich-text img[height] {
+  max-width: 900px !important;
+  max-height: 380px !important;
+  width: 100% !important;
+  height: auto !important;
+  object-fit: contain !important;
+  margin: 0.75rem auto !important;
+  display: block !important;
 }
 
 .prose video {

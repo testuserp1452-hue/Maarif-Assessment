@@ -2135,7 +2135,7 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
                       )}
                     </div>
                   </div>
-                  <div className="prose prose-sm max-w-none mb-3" dangerouslySetInnerHTML={{ __html: question.questionText }} />
+                  <div className="prose prose-sm max-w-none question-rich-text mb-3" dangerouslySetInnerHTML={{ __html: question.questionText }} />
                   {question.description && (
                     <p className="text-sm text-gray-600 mb-2">Instructions: {question.description}</p>
                   )}
@@ -2315,7 +2315,7 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
                       <div className="flex items-start justify-between">
                         <div className="flex-1">
                           <div 
-                            className="text-sm text-gray-900 line-clamp-2"
+                            className="text-sm text-gray-900 line-clamp-2 prose prose-sm question-rich-text"
                             dangerouslySetInnerHTML={{ __html: question.questionText }}
                           />
                           <div className="flex items-center space-x-2 mt-1">
@@ -2922,7 +2922,7 @@ const QuestionForm: React.FC<QuestionFormProps> = ({
                       )}
                     </div>
                   </div>
-                  <div className="prose prose-sm max-w-none mb-3" dangerouslySetInnerHTML={{ __html: question.questionText }} />
+                  <div className="prose prose-sm max-w-none question-rich-text mb-3" dangerouslySetInnerHTML={{ __html: question.questionText }} />
                   {question.description && (
                     <p className="text-sm text-gray-600 mb-2">Instructions: {question.description}</p>
                   )}
