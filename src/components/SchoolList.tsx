@@ -240,15 +240,7 @@ const SchoolList: React.FC<SchoolListProps> = ({ onSchoolSelected }) => {
           <p className="text-sm text-gray-600 mt-1">Manage all schools in the system</p>
         </div>
         <div className="flex items-center gap-3">
-          <button
-            onClick={() => setShowRegionForm(true)}
-            className="px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 flex items-center space-x-2 shadow-md"
-          >
-            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
-            </svg>
-            <span>+ Add Region</span>
-          </button>
+         
         <button
           onClick={handleAddSchool}
           className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 flex items-center space-x-2 shadow-md"
@@ -256,7 +248,7 @@ const SchoolList: React.FC<SchoolListProps> = ({ onSchoolSelected }) => {
           <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
           </svg>
-          <span>+ Add School</span>
+          <span>Add School</span>
         </button>
         </div>
       </div>

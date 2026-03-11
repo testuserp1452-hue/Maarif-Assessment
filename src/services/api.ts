@@ -2,8 +2,8 @@ import axios from 'axios';
 import { Subject, Question, Assessment, AssessmentResponse, DashboardData, AdminStats, School, Grade, AssessmentConfiguration, Competency, CompetencyStats, PaginationInfo, StartAssessmentResponse, AssessmentSubmission } from '../types';
 
 // const API_BASE_URL = 'https://maarif-assessment.legatolxp.online/api/';
-const API_BASE_URL = 'https://maarif-test.legatolxp.online/api/';
-//  const API_BASE_URL = 'http://localhost:5000/api';
+// const API_BASE_URL = 'https://maarif-test.legatolxp.online/api/';
+ const API_BASE_URL = 'http://localhost:5000/api';
 
 const api = axios.create({
   baseURL: API_BASE_URL,
@@ -622,12 +622,12 @@ export const schoolsAPI = {
     return response.data;
   },
 
-  create: async (schoolData: { name: string; address?: string; contact_email?: string; contact_phone?: string; school_type?: 'National & International' | 'National' | 'International'; username?: string; password?: string; regionIds?: number[] }) => {
+  create: async (schoolData: { name: string; address?: string; contact_email?: string; contact_phone?: string; school_type_id?: number | null; username?: string; password?: string; regionIds?: number[] }) => {
     const response = await api.post('/schools', schoolData);
     return response.data;
   },
 
-  update: async (id: number, schoolData: { name: string; address?: string; contact_email?: string; contact_phone?: string; school_type?: 'National & International' | 'National' | 'International' }) => {
+  update: async (id: number, schoolData: { name: string; address?: string; contact_email?: string; contact_phone?: string; school_type_id?: number | null; username?: string; password?: string }) => {
     const response = await api.put(`/schools/${id}`, schoolData);
     return response.data;
   },
@@ -639,6 +639,18 @@ export const schoolsAPI = {
 
   getStats: async (id: number) => {
     const response = await api.get(`/schools/${id}/stats`);
+    return response.data;
+  }
+};
+
+export const schoolTypesAPI = {
+  getAll: async () => {
+    const response = await api.get('/school-types');
+    return response.data;
+  },
+
+  create: async (data: { name: string }) => {
+    const response = await api.post('/school-types', data);
     return response.data;
   }
 };

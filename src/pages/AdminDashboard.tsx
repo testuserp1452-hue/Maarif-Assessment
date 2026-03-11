@@ -869,9 +869,6 @@ const AdminDashboard: React.FC = () => {
                     {/* School Comparison Section */}
                     <SchoolComparison />
 
-                    {/* Student Distribution by Grade Section */}
-                    <StudentDistributionByGrade />
-
                   </div>
                 )}
               </div>
