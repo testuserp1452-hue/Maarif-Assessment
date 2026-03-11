@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Question, Grade, Competency } from '../types';
 import { adminAPI, gradesAPI } from '../services/api';
-import { Edit, Trash2, AlertTriangle, Filter, ChevronLeft, ChevronRight, List, CheckCircle2, Type, FileText, ArrowLeftRight, Droplets, Search, X, CheckCircle, XCircle, Clock, Tag, BookOpen, RefreshCw, Loader2, Target } from 'lucide-react';
+import { Edit, Trash2, AlertTriangle, Filter, ChevronLeft, ChevronRight, ChevronDown, ChevronUp, List, CheckCircle2, Type, FileText, ArrowLeftRight, Droplets, Search, X, CheckCircle, XCircle, Clock, Tag, BookOpen, RefreshCw, Loader2, Target } from 'lucide-react';
 import CompetencySelectorModal from './CompetencySelectorModal';
 
 interface QuestionListProps {
@@ -45,6 +45,7 @@ const QuestionList: React.FC<QuestionListProps> = ({
   
   // Temporary filter states (for UI inputs) - these don't trigger filtering until Apply is clicked
   const [tempSearchTerm, setTempSearchTerm] = useState('');
+  const [filtersExpanded, setFiltersExpanded] = useState(false);
   const [tempFilterQuestionType, setTempFilterQuestionType] = useState<string[]>([]);
   const [tempFilterDokLevel, setTempFilterDokLevel] = useState<number | 'all'>('all');
   const [tempFilterDifficulty, setTempFilterDifficulty] = useState<string | 'all'>('all');
@@ -1008,16 +1009,30 @@ const QuestionList: React.FC<QuestionListProps> = ({
           </div>
         </div>
 
-        {/* Filters Section */}
+        {/* Filters Section (Collapsible) */}
         <div className="bg-gray-50 border border-gray-200 rounded-lg p-4 mb-6 space-y-4">
-          <div className="flex items-center mb-3">
+          <div className="flex items-center justify-between mb-3">
             <div className="flex items-center space-x-2">
               <Filter className="h-4 w-4 text-gray-600" />
               <h3 className="text-sm font-semibold text-gray-700">Additional Filters</h3>
             </div>
+            <button
+              type="button"
+              onClick={() => setFiltersExpanded(!filtersExpanded)}
+              className="flex items-center space-x-1 text-xs text-gray-600 hover:text-gray-800 transition-colors"
+              aria-expanded={filtersExpanded}
+              aria-controls="question-additional-filters"
+            >
+              <span>{filtersExpanded ? 'Show Less' : 'Show More'}</span>
+              {filtersExpanded ? (
+                <ChevronUp className="h-4 w-4" />
+              ) : (
+                <ChevronDown className="h-4 w-4" />
+              )}
+            </button>
           </div>
           
-          <div className="space-y-4">
+          <div id="question-additional-filters" className={filtersExpanded ? 'space-y-4' : 'hidden'}>
             {/* Question Type Filter - Multi-select with icon buttons in one line */}
             <div>
               <label className="block text-xs font-medium text-gray-700 mb-3">
@@ -1517,7 +1532,7 @@ const QuestionList: React.FC<QuestionListProps> = ({
                     )}
                   </div>
                   <div 
-                    className="text-gray-900 font-medium mb-3 max-w-none prose-max-w-none"
+                    className="text-gray-900 font-medium mb-3 max-w-none prose prose-sm question-rich-text"
                     dangerouslySetInnerHTML={{ __html: question.questionText }}
                   />
                   

@@ -33,6 +33,7 @@ import DistributionCharts from '../components/DistributionCharts';
 import GradeWisePerformance from '../components/GradeWisePerformance';
 import MonthlyTrends from '../components/MonthlyTrends';
 import GradeDistribution from '../components/GradeDistribution';
+import SubjectDistributionCard from '../components/SubjectDistributionCard';
 import { Plus, BookOpen, Users, FileQuestion, BarChart3, TrendingUp, User, Settings, Building, GraduationCap, Clock, Target, Brain, Upload, Database, Activity, Zap, Key, FileText, ChevronDown, ChevronRight, AlertTriangle, ArrowDownRight, CheckCircle, Menu, ArrowLeft } from 'lucide-react';
 
 const AdminDashboard: React.FC = () => {
@@ -839,7 +840,7 @@ const AdminDashboard: React.FC = () => {
                                 Schools Overview
                               </h3>
                               <p className="text-xs text-gray-600">
-                                Track and manage all schools in the Maarif Assessment system. Monitor performance across different institutions.
+                                Manage all schools in the Maarif Assessment system. Monitor performance across different institutions.
                               </p>
                             </div>
                           </div>
@@ -957,7 +958,7 @@ const AdminDashboard: React.FC = () => {
                   <BookOpen className="h-6 w-6 text-blue-600" />
                   <span>Subjects</span>
                 </h2>
-                <div className="space-y-3">
+                <div className="space-y-3 mb-6">
                   {subjects.map((subject) => (
                     <button
                       key={subject.id}
@@ -972,9 +973,17 @@ const AdminDashboard: React.FC = () => {
                     </button>
                   ))}
                 </div>
+
+                {/* Questions by Subject Chart - Inside Subjects Container */}
+                {stats && stats.subjectDistribution && stats.subjectDistribution.length > 0 && (
+                  <div className="border-t border-gray-200 pt-6">
+                    <h3 className="text-sm font-semibold text-gray-700 mb-4">Questions by Subject</h3>
+                    <SubjectDistributionCard stats={stats} />
+                  </div>
+                )}
               </div>
 
-              {stats && <AdminStatsCard stats={stats} />}
+              {stats && <AdminStatsCard stats={stats} subjectName={selectedSubject?.name} />}
             </div>
 
             {/* Enhanced Main Content */}

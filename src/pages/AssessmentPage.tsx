@@ -931,7 +931,7 @@ const AssessmentPage: React.FC = () => {
                 ) : (
                   // Regular question text (render HTML if present)
                   <div 
-                    className="prose prose-sm max-w-none"
+                    className="prose prose-sm max-w-none question-rich-text"
                     dangerouslySetInnerHTML={{ __html: currentQuestion.text }}
                   />
                 )}
