@@ -65,13 +65,20 @@ export interface Region {
   created_at?: string;
 }
 
+export interface SchoolType {
+  id: number;
+  name: string;
+  created_at?: string;
+}
+
 export interface School {
   id: number;
   name: string;
   address?: string;
   contact_email?: string;
   contact_phone?: string;
-  school_type?: 'National & International' | 'National' | 'International';
+  school_type_id?: number | null;
+  school_type?: string;
   created_at?: string;
   regions?: Region[];
 }

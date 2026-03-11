@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { studentsAPI, schoolsAPI, gradesAPI } from '../services/api';
 import StudentForm from './StudentForm';
+import StudentDistributionByGrade from './StudentDistributionByGrade';
 import { Search, Building, GraduationCap, X, Upload, ChevronLeft, ChevronRight, Edit, Trash2, CheckCircle, AlertTriangle } from 'lucide-react';
 
 interface StudentListProps {
@@ -343,6 +344,7 @@ const StudentList: React.FC<StudentListProps> = ({ onStudentSelected, refreshTri
           <h2 className="text-2xl font-bold text-gray-900">Students</h2>
           <p className="text-sm text-gray-600 mt-1">Manage all students in the system</p>
         </div>
+        
         <div className="flex items-center gap-3">
           {!isSelectionMode ? (
             <>
@@ -509,6 +511,8 @@ const StudentList: React.FC<StudentListProps> = ({ onStudentSelected, refreshTri
           </p>
         </div>
       </div>
+
+      <StudentDistributionByGrade schoolId={selectedSchoolId} />
 
       {error && (
         <div className="text-red-600 text-sm bg-red-50 p-3 rounded-md">

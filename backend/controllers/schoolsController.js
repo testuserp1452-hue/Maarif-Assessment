@@ -20,7 +20,10 @@ export const getAllSchools = async (req, res) => {
     const validatedLimit = Math.max(1, Math.min(1000, limit)); // Ensure limit is between 1 and 1000
     const validatedOffset = Math.max(0, offset); // Ensure offset is non-negative
     const schools = await executeQuery(
-      `SELECT id, name, address, contact_email, contact_phone, school_type, created_at FROM schools ORDER BY name LIMIT ${validatedLimit} OFFSET ${validatedOffset}`
+      `SELECT s.id, s.name, s.address, s.contact_email, s.contact_phone, s.school_type_id, st.name AS school_type, s.created_at
+       FROM schools s
+       LEFT JOIN school_types st ON s.school_type_id = st.id
+       ORDER BY s.name LIMIT ${validatedLimit} OFFSET ${validatedOffset}`
     );
 
     res.json({
@@ -41,13 +44,16 @@ export const getAllSchools = async (req, res) => {
   }
 };
 
-// Get school by ID
+// Get school by ID (includes school login username when present, for edit form)
 export const getSchoolById = async (req, res) => {
   try {
     const { id } = req.params;
-    
+
     const schools = await executeQuery(
-      'SELECT id, name, address, contact_email, contact_phone, school_type, created_at FROM schools WHERE id = ?',
+      `SELECT s.id, s.name, s.address, s.contact_email, s.contact_phone, s.school_type_id, st.name AS school_type, s.created_at
+       FROM schools s
+       LEFT JOIN school_types st ON s.school_type_id = st.id
+       WHERE s.id = ?`,
       [id]
     );
 
@@ -58,7 +64,15 @@ export const getSchoolById = async (req, res) => {
       });
     }
 
-    res.json(schools[0]);
+    const school = schools[0];
+    const schoolUser = await executeQuery(
+      "SELECT username FROM users WHERE school_id = ? AND role = 'school' LIMIT 1",
+      [id]
+    );
+    if (schoolUser.length > 0) {
+      school.username = schoolUser[0].username;
+    }
+    res.json(school);
   } catch (error) {
     console.error('Error fetching school:', error);
     res.status(500).json({
@@ -71,7 +85,7 @@ export const getSchoolById = async (req, res) => {
 // Create new school (admin only)
 export const createSchool = async (req, res) => {
   try {
-    const { name, address, contact_email, contact_phone, school_type, username, password, regionIds } = req.body;
+    const { name, address, contact_email, contact_phone, school_type_id, username, password, regionIds } = req.body;
 
     // Check if school already exists
     const existingSchools = await executeQuery(
@@ -88,8 +102,8 @@ export const createSchool = async (req, res) => {
 
     // Insert new school
     const result = await executeQuery(
-      'INSERT INTO schools (name, address, contact_email, contact_phone, school_type) VALUES (?, ?, ?, ?, ?)',
-      [name, address, contact_email, contact_phone, school_type]
+      'INSERT INTO schools (name, address, contact_email, contact_phone, school_type_id) VALUES (?, ?, ?, ?, ?)',
+      [name, address, contact_email, contact_phone, school_type_id || null]
     );
 
     const schoolId = result.insertId;
@@ -163,7 +177,8 @@ export const createSchool = async (req, res) => {
 
     // Get the created school
     const newSchools = await executeQuery(
-      'SELECT id, name, address, contact_email, contact_phone, school_type, created_at FROM schools WHERE id = ?',
+      `SELECT s.id, s.name, s.address, s.contact_email, s.contact_phone, s.school_type_id, st.name AS school_type, s.created_at
+       FROM schools s LEFT JOIN school_types st ON s.school_type_id = st.id WHERE s.id = ?`,
       [schoolId]
     );
 
@@ -185,15 +200,15 @@ export const createSchool = async (req, res) => {
   }
 };
 
-// Update school (admin only)
+// Update school (admin only). Optional username/password create or update the school login.
 export const updateSchool = async (req, res) => {
   try {
     const { id } = req.params;
-    const { name, address, contact_email, contact_phone, school_type } = req.body;
+    const { name, address, contact_email, contact_phone, school_type_id, username, password } = req.body;
 
     // Check if school exists
     const existingSchools = await executeQuery(
-      'SELECT id FROM schools WHERE id = ?',
+      'SELECT id, school_type_id FROM schools WHERE id = ?',
       [id]
     );
 
@@ -217,22 +232,62 @@ export const updateSchool = async (req, res) => {
       });
     }
 
+    const resolvedTypeId = school_type_id !== undefined ? school_type_id : existingSchools[0].school_type_id;
+
     // Update school
     await executeQuery(
-      'UPDATE schools SET name = ?, address = ?, contact_email = ?, contact_phone = ?, school_type = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
-      [name, address, contact_email, contact_phone, school_type, id]
+      'UPDATE schools SET name = ?, address = ?, contact_email = ?, contact_phone = ?, school_type_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+      [name, address, contact_email, contact_phone, resolvedTypeId, id]
     );
+
+    let credentials = null;
+    const updateCredentials = username !== undefined && username !== '' || password !== undefined && password !== '';
+    if (updateCredentials) {
+      const schoolUser = await executeQuery(
+        "SELECT id, username FROM users WHERE school_id = ? AND role = 'school' LIMIT 1",
+        [id]
+      );
+      const saltRounds = parseInt(process.env.BCRYPT_ROUNDS) || 12;
+      const newUsername = username && String(username).trim() ? String(username).trim() : (schoolUser[0]?.username || `school_${id}_${String(name).toLowerCase().replace(/[^a-z0-9]/g, '_').substring(0, 20)}`);
+      const newPassword = password && String(password).trim() ? String(password).trim() : null;
+
+      if (schoolUser.length > 0) {
+        const userId = schoolUser[0].id;
+        if (newPassword) {
+          const hashedPassword = await bcrypt.hash(newPassword, saltRounds);
+          await executeQuery('UPDATE users SET password = ? WHERE id = ?', [hashedPassword, userId]);
+        }
+        if (newUsername && newUsername !== schoolUser[0].username) {
+          const existingByUsername = await executeQuery('SELECT id FROM users WHERE username = ? AND id != ?', [newUsername, userId]);
+          if (existingByUsername.length === 0) {
+            await executeQuery('UPDATE users SET username = ?, first_name = ? WHERE id = ?', [newUsername, name || schoolUser[0].username, userId]);
+          }
+        }
+        if (newPassword) credentials = { username: newUsername || schoolUser[0].username, password: newPassword };
+      } else {
+        const tempPassword = newPassword || crypto.randomBytes(8).toString('hex');
+        const hashedPassword = await bcrypt.hash(tempPassword, saltRounds);
+        let finalUsername = newUsername;
+        const existingUsers = await executeQuery('SELECT id FROM users WHERE username = ?', [finalUsername]);
+        if (existingUsers.length > 0) finalUsername = `${finalUsername}_${id}`;
+        await executeQuery(
+          'INSERT INTO users (username, password, role, first_name, last_name, school_id) VALUES (?, ?, ?, ?, ?, ?)',
+          [finalUsername, hashedPassword, 'school', name || finalUsername, 'Administrator', id]
+        );
+        credentials = { username: finalUsername, password: tempPassword };
+      }
+    }
 
     // Get updated school
     const updatedSchools = await executeQuery(
-      'SELECT id, name, address, contact_email, contact_phone, school_type, created_at FROM schools WHERE id = ?',
+      `SELECT s.id, s.name, s.address, s.contact_email, s.contact_phone, s.school_type_id, st.name AS school_type, s.created_at
+       FROM schools s LEFT JOIN school_types st ON s.school_type_id = st.id WHERE s.id = ?`,
       [id]
     );
 
-    res.json({
-      message: 'School updated successfully',
-      school: updatedSchools[0]
-    });
+    const payload = { message: 'School updated successfully', school: updatedSchools[0] };
+    if (credentials) payload.credentials = credentials;
+    res.json(payload);
 
   } catch (error) {
     console.error('Error updating school:', error);

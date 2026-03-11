@@ -622,12 +622,12 @@ export const schoolsAPI = {
     return response.data;
   },
 
-  create: async (schoolData: { name: string; address?: string; contact_email?: string; contact_phone?: string; school_type?: 'National & International' | 'National' | 'International'; username?: string; password?: string; regionIds?: number[] }) => {
+  create: async (schoolData: { name: string; address?: string; contact_email?: string; contact_phone?: string; school_type_id?: number | null; username?: string; password?: string; regionIds?: number[] }) => {
     const response = await api.post('/schools', schoolData);
     return response.data;
   },
 
-  update: async (id: number, schoolData: { name: string; address?: string; contact_email?: string; contact_phone?: string; school_type?: 'National & International' | 'National' | 'International' }) => {
+  update: async (id: number, schoolData: { name: string; address?: string; contact_email?: string; contact_phone?: string; school_type_id?: number | null; username?: string; password?: string }) => {
     const response = await api.put(`/schools/${id}`, schoolData);
     return response.data;
   },
@@ -639,6 +639,18 @@ export const schoolsAPI = {
 
   getStats: async (id: number) => {
     const response = await api.get(`/schools/${id}/stats`);
+    return response.data;
+  }
+};
+
+export const schoolTypesAPI = {
+  getAll: async () => {
+    const response = await api.get('/school-types');
+    return response.data;
+  },
+
+  create: async (data: { name: string }) => {
+    const response = await api.post('/school-types', data);
     return response.data;
   }
 };
@@ -1096,6 +1108,16 @@ export const studentsAPI = {
 
   getBySchoolAndGrade: async (schoolId: number, gradeId: number) => {
     const response = await api.get(`/admin/students/school/${schoolId}/grade/${gradeId}`);
+    return response.data;
+  },
+
+  /** Single request for student roster; optional schoolIds/gradeIds arrays (empty = all). */
+  getRoster: async (filters?: { schoolIds?: number[]; gradeIds?: number[] }) => {
+    const params = new URLSearchParams();
+    if (filters?.schoolIds?.length) params.set('schoolIds', filters.schoolIds.join(','));
+    if (filters?.gradeIds?.length) params.set('gradeIds', filters.gradeIds.join(','));
+    const q = params.toString();
+    const response = await api.get(`/admin/students/roster${q ? `?${q}` : ''}`);
     return response.data;
   },
 

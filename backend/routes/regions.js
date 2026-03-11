@@ -16,12 +16,13 @@ const router = express.Router();
 // Public routes (require authentication)
 router.get('/', authenticateToken, getAllRegions);
 router.get('/:id', authenticateToken, validateId, getRegionById);
-router.get('/school/:schoolId', authenticateToken, validateId, getSchoolRegions);
+// schoolId is a separate param; basic numeric validation happens inside the controller
+router.get('/school/:schoolId', authenticateToken, getSchoolRegions);
 
 // Admin-only routes
 router.post('/', authenticateToken, adminOnly, createRegion);
 router.put('/:id', authenticateToken, adminOnly, validateId, updateRegion);
 router.delete('/:id', authenticateToken, adminOnly, validateId, deleteRegion);
-router.post('/school/:schoolId/assign', authenticateToken, adminOnly, validateId, assignRegionsToSchool);
+router.post('/school/:schoolId/assign', authenticateToken, adminOnly, assignRegionsToSchool);
 
 export default router;

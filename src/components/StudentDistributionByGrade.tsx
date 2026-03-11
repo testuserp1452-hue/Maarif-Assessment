@@ -8,91 +8,37 @@ interface GradeData {
   studentCount: number;
 }
 
-interface SchoolData {
-  schoolId: number;
-  schoolName: string;
-  schoolType?: string;
+interface StudentDistributionByGradeProps {
+  /** When provided (e.g. from parent Filters), chart shows distribution for this school only */
+  schoolId?: number | null;
 }
 
-const StudentDistributionByGrade: React.FC = () => {
+const StudentDistributionByGrade: React.FC<StudentDistributionByGradeProps> = ({ schoolId }) => {
   const [loading, setLoading] = useState(true);
-  const [selectedSchool, setSelectedSchool] = useState<string>('all');
   const [gradeData, setGradeData] = useState<GradeData[]>([]);
-  const [schools, setSchools] = useState<SchoolData[]>([]);
-  const [selectedSchoolType, setSelectedSchoolType] = useState<string>('');
 
   useEffect(() => {
-    loadData();
-  }, []);
-
-  const loadData = async () => {
+    let cancelled = false;
     setLoading(true);
-    try {
-      // Fetch schools for the filter dropdown
-      const schoolsResponse = await adminAPI.getSchoolComparison();
-      if (schoolsResponse.allSchools) {
-        setSchools(schoolsResponse.allSchools.map((s: any) => ({
-          schoolId: s.schoolId,
-          schoolName: s.schoolName,
-          schoolType: s.schoolType
-        })));
-      }
-      
-      // Fetch real grade distribution data
-      await fetchGradeData();
-    } catch (error) {
-      console.error('Failed to load student distribution data:', error);
-    } finally {
-      setLoading(false);
-    }
-  };
+    const schoolIdParam = schoolId ?? undefined;
+    adminAPI
+      .getStudentDistributionByGrade(schoolIdParam)
+      .then((response) => {
+        if (!cancelled && response.grades) setGradeData(response.grades);
+      })
+      .catch((error) => {
+        if (!cancelled) {
+          console.error('Failed to fetch grade distribution:', error);
+          setGradeData([]);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => { cancelled = true; };
+  }, [schoolId]);
 
-  const fetchGradeData = async () => {
-    try {
-      const schoolIdParam = selectedSchool === 'all' ? undefined : parseInt(selectedSchool);
-      const response = await adminAPI.getStudentDistributionByGrade(schoolIdParam);
-      
-      if (response.grades) {
-        setGradeData(response.grades);
-      }
-      
-      // Update selected school type
-      if (selectedSchool !== 'all') {
-        const school = schools.find(s => s.schoolId.toString() === selectedSchool);
-        setSelectedSchoolType(school?.schoolType || '');
-      } else {
-        setSelectedSchoolType('');
-      }
-    } catch (error) {
-      console.error('Failed to fetch grade distribution:', error);
-      setGradeData([]);
-    }
-  };
-
-  // Refetch data when school filter changes
-  useEffect(() => {
-    if (!loading && schools.length > 0) {
-      fetchGradeData();
-    }
-  }, [selectedSchool]);
-
-  const getBarColor = () => {
-    if (selectedSchool === 'all') {
-      return '#3b82f6'; // Default blue for all schools
-    }
-    
-    // Match colors with school type badges
-    switch (selectedSchoolType) {
-      case 'International':
-        return '#10b981'; // Green
-      case 'National':
-        return '#ec4899'; // Pink
-      case 'National & International':
-        return '#3b82f6'; // Blue
-      default:
-        return '#3b82f6'; // Default blue
-    }
-  };
+  const getBarColor = () => '#3b82f6';
 
   if (loading) {
     return (
@@ -104,31 +50,12 @@ const StudentDistributionByGrade: React.FC = () => {
 
   return (
     <div className="bg-white rounded-xl border-2 border-gray-200 p-6">
-      <div className="flex items-center justify-between mb-6">
-        <div>
-          <div className="flex items-center gap-2 mb-2">
-            <Users className="h-5 w-5 text-blue-600" />
-            <h3 className="text-lg font-bold text-gray-900">Student Distribution by Grade</h3>
-          </div>
-          <p className="text-sm text-gray-600">Total student count per grade level</p>
+      <div className="mb-6">
+        <div className="flex items-center gap-2 mb-2">
+          <Users className="h-5 w-5 text-blue-600" />
+          <h3 className="text-lg font-bold text-gray-900">Student Distribution by Grade</h3>
         </div>
-        
-        {/* School Filter */}
-        <div className="flex items-center gap-2">
-          <label className="text-sm font-medium text-gray-700">Filter by School:</label>
-          <select
-            value={selectedSchool}
-            onChange={(e) => setSelectedSchool(e.target.value)}
-            className="px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-          >
-            <option value="all">All Schools</option>
-            {schools.map((school) => (
-              <option key={school.schoolId} value={school.schoolId.toString()}>
-                {school.schoolName}
-              </option>
-            ))}
-          </select>
-        </div>
+        <p className="text-sm text-gray-600">Total student count per grade level</p>
       </div>
 
       {/* Vertical Bar Chart for Grades */}

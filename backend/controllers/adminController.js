@@ -1372,15 +1372,16 @@ export const getTopPerformingSchools = async (req, res) => {
       SELECT 
         s.id as school_id,
         s.name as school_name,
-        s.school_type,
+        st.name as school_type,
         COUNT(DISTINCT u.id) as student_count,
         COUNT(DISTINCT a.id) as assessment_count,
         COALESCE(AVG(a.rit_score), 0) as average_score,
         COALESCE(MAX(a.rit_score), 0) as highest_score
       FROM schools s
+      LEFT JOIN school_types st ON s.school_type_id = st.id
       LEFT JOIN users u ON s.id = u.school_id AND u.role = 'student'
       LEFT JOIN assessments a ON u.id = a.student_id AND a.rit_score IS NOT NULL
-      GROUP BY s.id, s.name, s.school_type
+      GROUP BY s.id, s.name, st.name
       HAVING COUNT(DISTINCT a.id) > 0
       ORDER BY average_score DESC, student_count DESC
       LIMIT ${limit}
@@ -1416,7 +1417,7 @@ export const getSchoolComparison = async (req, res) => {
       SELECT 
         s.id as school_id,
         s.name as school_name,
-        s.school_type,
+        st.name as school_type,
         COUNT(DISTINCT u.id) as total_students,
         COUNT(DISTINCT CASE WHEN a.id IS NOT NULL THEN u.id END) as students_with_assessments,
         COUNT(DISTINCT a.id) as total_assessments,
@@ -1424,9 +1425,10 @@ export const getSchoolComparison = async (req, res) => {
         COALESCE(MAX(a.rit_score), 0) as highest_score,
         COALESCE(MIN(a.rit_score), 0) as lowest_score
       FROM schools s
+      LEFT JOIN school_types st ON s.school_type_id = st.id
       LEFT JOIN users u ON s.id = u.school_id AND u.role = 'student'
       LEFT JOIN assessments a ON u.id = a.student_id AND a.rit_score IS NOT NULL
-      GROUP BY s.id, s.name, s.school_type
+      GROUP BY s.id, s.name, st.name
       ORDER BY s.name
     `);
 
@@ -1490,10 +1492,11 @@ export const getDistributionData = async (req, res) => {
     // Get school type distribution
     const schoolTypeDistribution = await executeQuery(`
       SELECT 
-        COALESCE(school_type, 'Unknown') as type,
+        COALESCE(st.name, 'Unknown') as type,
         COUNT(*) as count
-      FROM schools
-      GROUP BY school_type
+      FROM schools s
+      LEFT JOIN school_types st ON s.school_type_id = st.id
+      GROUP BY COALESCE(st.name, 'Unknown')
       ORDER BY count DESC
     `);
 
@@ -1513,11 +1516,12 @@ export const getDistributionData = async (req, res) => {
     // Get student distribution by school type
     const studentSchoolTypeDistribution = await executeQuery(`
       SELECT 
-        COALESCE(s.school_type, 'Unknown') as type,
+        COALESCE(st.name, 'Unknown') as type,
         COUNT(u.id) as student_count
       FROM schools s
+      LEFT JOIN school_types st ON s.school_type_id = st.id
       LEFT JOIN users u ON s.id = u.school_id AND u.role = 'student'
-      GROUP BY s.school_type
+      GROUP BY COALESCE(st.name, 'Unknown')
       ORDER BY student_count DESC
     `);
 
@@ -1722,21 +1726,19 @@ export const getCompletionRateBySchoolType = async (req, res) => {
       SELECT 
         s.id as school_id,
         s.name as school_name,
-        s.school_type,
+        st.name as school_type,
         COUNT(DISTINCT a.id) as total_assigned,
         COUNT(DISTINCT CASE WHEN a.rit_score IS NOT NULL THEN a.id END) as total_completed
       FROM schools s
+      LEFT JOIN school_types st ON s.school_type_id = st.id
       LEFT JOIN users u ON s.id = u.school_id AND u.role = 'student'
       LEFT JOIN assessments a ON u.id = a.student_id
-      GROUP BY s.id, s.name, s.school_type
-      ORDER BY s.school_type, s.name
+      GROUP BY s.id, s.name, st.name
+      ORDER BY st.name, s.name
     `);
 
-    // Format and group by school type
-    const international = [];
-    const national = [];
-    const nationalAndInternational = [];
-
+    // Format and group by school type (dynamic: push into type-named buckets)
+    const byType = {};
     schoolData.forEach((school) => {
       const completionRate = school.total_assigned > 0
         ? Math.round((school.total_completed / school.total_assigned) * 100)
@@ -1751,14 +1753,14 @@ export const getCompletionRateBySchoolType = async (req, res) => {
         totalCompleted: school.total_completed
       };
 
-      if (school.school_type === 'International') {
-        international.push(schoolInfo);
-      } else if (school.school_type === 'National') {
-        national.push(schoolInfo);
-      } else if (school.school_type === 'National & International') {
-        nationalAndInternational.push(schoolInfo);
-      }
+      const type = school.school_type || 'Unknown';
+      if (!byType[type]) byType[type] = [];
+      byType[type].push(schoolInfo);
     });
+
+    const international = byType['International'] || [];
+    const national = byType['National'] || [];
+    const nationalAndInternational = byType['National & International'] || [];
 
     res.json({
       international,
@@ -3810,6 +3812,68 @@ export const deleteStudent = async (req, res) => {
     res.status(500).json({
       error: 'Failed to delete student',
       code: 'DELETE_STUDENT_ERROR'
+    });
+  }
+};
+
+// Get students roster in one request (optional filters: schoolIds, gradeIds as comma-separated)
+export const getStudentsRoster = async (req, res) => {
+  try {
+    const schoolIdsParam = req.query.schoolIds;
+    const gradeIdsParam = req.query.gradeIds;
+    const schoolIds = [];
+    if (schoolIdsParam) {
+      const arr = Array.isArray(schoolIdsParam) ? schoolIdsParam : String(schoolIdsParam).split(',');
+      for (const v of arr) {
+        const id = parseInt(v, 10);
+        if (!isNaN(id)) schoolIds.push(id);
+      }
+    }
+    const gradeIds = [];
+    if (gradeIdsParam) {
+      const arr = Array.isArray(gradeIdsParam) ? gradeIdsParam : String(gradeIdsParam).split(',');
+      for (const v of arr) {
+        const id = parseInt(v, 10);
+        if (!isNaN(id)) gradeIds.push(id);
+      }
+    }
+
+    let sql = `
+      SELECT 
+        u.id, 
+        u.username, 
+        u.first_name, 
+        u.last_name, 
+        u.role, 
+        u.created_at,
+        s.name as school_name, 
+        s.id as school_id,
+        g.display_name as grade_name, 
+        g.id as grade_id, 
+        g.grade_level
+      FROM users u
+      LEFT JOIN schools s ON u.school_id = s.id
+      LEFT JOIN grades g ON u.grade_id = g.id
+      WHERE u.role = 'student'
+    `;
+    const params = [];
+    if (schoolIds.length > 0) {
+      sql += ` AND u.school_id IN (${schoolIds.map(() => '?').join(',')})`;
+      params.push(...schoolIds);
+    }
+    if (gradeIds.length > 0) {
+      sql += ` AND u.grade_id IN (${gradeIds.map(() => '?').join(',')})`;
+      params.push(...gradeIds);
+    }
+    sql += ` ORDER BY u.first_name, u.last_name, u.username`;
+
+    const students = await executeQuery(sql, params);
+    res.json(students);
+  } catch (error) {
+    console.error('Error fetching students roster:', error);
+    res.status(500).json({
+      error: 'Failed to fetch students roster',
+      code: 'FETCH_STUDENTS_ROSTER_ERROR'
     });
   }
 };
@@ -7976,13 +8040,14 @@ export const getSubjectWiseAssignmentReport = async (req, res) => {
         u.last_name,
         sch.id as school_id,
         sch.name as school_name,
-        sch.school_type,
+        st.name as school_type,
         ROUND((a.correct_answers / a.total_questions) * 100, 2) as accuracy_percentage
       FROM assessments a
       JOIN subjects s ON a.subject_id = s.id
       JOIN grades g ON a.grade_id = g.id
       JOIN users u ON a.student_id = u.id
       LEFT JOIN schools sch ON u.school_id = sch.id
+      LEFT JOIN school_types st ON sch.school_type_id = st.id
       ${whereClause}
       ORDER BY s.name, g.grade_level, a.date_taken DESC
     `;
