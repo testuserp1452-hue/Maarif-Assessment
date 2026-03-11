@@ -1184,6 +1184,20 @@ const ResultsPage: React.FC = () => {
                   return next;
                 });
               };
+              const getDerivedPct = (n: StandardsLevelTreeNode): number => {
+                if (n.children.length > 0) {
+                  const sum = n.children.reduce((acc, child) => acc + getDerivedPct(child), 0);
+                  return Math.round(sum / n.children.length);
+                }
+                return n.item.pct ?? 0;
+              };
+              const pctToBand = (pct: number): string => {
+                if (pct >= 90) return 'Advanced';
+                if (pct >= 75) return 'Proficient';
+                if (pct >= 60) return 'Approaching';
+                if (pct >= 40) return 'Developing';
+                return 'Beginning';
+              };
               const renderRow = (node: StandardsLevelTreeNode, depth: number, rowIndex: { current: number }): React.ReactNode => {
                 const row = node.item;
                 const name = row.name && String(row.name).trim();
@@ -1191,6 +1205,8 @@ const ResultsPage: React.FC = () => {
                 const hasChildren = node.children.length > 0;
                 const isExpanded = standardsLevelExpanded.has(row.competencyId);
                 const isEven = rowIndex.current++ % 2 === 0;
+                const pct = getDerivedPct(node);
+                const band = hasChildren ? pctToBand(pct) : row.band;
                 return (
                   <React.Fragment key={row.competencyId + (row.isParentRow ? '-parent' : '')}>
                     <tr className={`border-b border-gray-100 hover:bg-gray-50/50 ${row.isParentRow ? 'bg-gray-50/70 font-medium' : ''} ${isEven ? 'bg-white' : 'bg-gray-50/30'}`}>
@@ -1213,10 +1229,10 @@ const ResultsPage: React.FC = () => {
                         </div>
                       </td>
                       <td className="py-2.5 px-3 align-middle">{row.attempted}</td>
-                      <td className="py-2.5 px-3 font-mono font-semibold text-gray-900 align-middle">{row.pct}%</td>
+                      <td className="py-2.5 px-3 font-mono font-semibold text-gray-900 align-middle">{pct}%</td>
                       <td className="py-2.5 px-3 align-middle">
-                        <span className="inline-flex px-2 py-0.5 rounded-full text-[11px] font-semibold" style={{ backgroundColor: `${bandColor[row.band] || '#e5e7eb'}20`, color: bandColor[row.band] || '#374151' }}>
-                          {row.band}
+                        <span className="inline-flex px-2 py-0.5 rounded-full text-[11px] font-semibold" style={{ backgroundColor: `${bandColor[band] || '#e5e7eb'}20`, color: bandColor[band] || '#374151' }}>
+                          {band}
                         </span>
                       </td>
                       <td className="py-2.5 px-3 text-gray-500 text-xs align-middle">{row.suggestedAction}</td>
