@@ -300,7 +300,7 @@ const SubmissionsManagement: React.FC = () => {
                   <AlertTriangle className="h-6 w-6 text-yellow-600" />
                 </div>
                 <div className="ml-4">
-                  <p className="text-sm font-medium text-gray-600">Avg RIT Score</p>
+                  <p className="text-sm font-medium text-gray-600">Avg Growth Metric Score</p>
                   <p className="text-2xl font-bold text-gray-900">
                     {submissions.length > 0 
                       ? Math.round(submissions.reduce((sum: number, s: AssessmentSubmission) => sum + s.rit_score, 0) / submissions.length)
@@ -331,7 +331,7 @@ const SubmissionsManagement: React.FC = () => {
                       <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Student</th>
                       <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Subject</th>
                       <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Score</th>
-                      <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">RIT</th>
+                      <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Growth Metric Score</th>
                       <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Date</th>
                       <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Actions</th>
                     </tr>

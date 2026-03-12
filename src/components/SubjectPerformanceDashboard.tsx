@@ -199,7 +199,6 @@ const SubjectPerformanceDashboard: React.FC<SubjectPerformanceDashboardProps> = 
       const growth = await adminAPI.getGrowthData({
         schoolIds: selectedSchools.length > 0 ? selectedSchools : undefined,
         gradeIds: selectedGrades.length > 0 ? selectedGrades : undefined,
-        studentIds: selectedStudents.length > 0 ? selectedStudents : undefined,
         subjectIds: selectedSubjects.length > 0 ? selectedSubjects : undefined
       });
       setGrowthData(growth);
