@@ -167,46 +167,43 @@ export const getGrowthData = async (req, res) => {
     const finalGradeIds = gradeIds.length > 0 ? gradeIds : (gradeId ? [gradeId] : []);
     const finalStudentIds = studentIds.length > 0 ? studentIds : (studentId ? [studentId] : []);
     const finalSubjectIds = subjectIds.length > 0 ? subjectIds : (subjectId ? [subjectId] : []);
-    
-    // If no subject provided, get the first available subject or use a default
-    let actualSubjectId = finalSubjectIds.length > 0 ? finalSubjectIds[0] : subjectId;
-    if (!actualSubjectId) {
-      const defaultSubject = await executeQuery('SELECT id, name FROM subjects ORDER BY id ASC LIMIT 1', []);
-      if (defaultSubject.length === 0) {
+
+    // When no subject filter: aggregate across all subjects (avg). When subject(s) selected: filter by them.
+    const allSubjects = finalSubjectIds.length === 0;
+    let actualSubjectId = finalSubjectIds.length > 0 ? finalSubjectIds[0] : null;
+    let subjectName = 'All Subjects';
+    if (!allSubjects) {
+      const subjectResult = await executeQuery(
+        'SELECT name FROM subjects WHERE id IN (' + finalSubjectIds.map(() => '?').join(',') + ')',
+        finalSubjectIds.map(id => parseInt(id))
+      );
+      if (subjectResult.length === 0) {
         return res.status(404).json({
-          error: 'No subjects available',
-          code: 'NO_SUBJECTS'
+          error: 'Subject not found',
+          code: 'SUBJECT_NOT_FOUND'
         });
       }
-      actualSubjectId = defaultSubject[0].id;
+      subjectName = finalSubjectIds.length === 1 ? subjectResult[0].name : 'Selected subjects';
     }
 
-    // Get subject name
-    const subjectResult = await executeQuery('SELECT name FROM subjects WHERE id = ?', [actualSubjectId]);
-    if (subjectResult.length === 0) {
-      return res.status(404).json({
-        error: 'Subject not found',
-        code: 'SUBJECT_NOT_FOUND'
-      });
-    }
-    const subjectName = subjectResult[0].name;
-
-    // Get all periods to ensure consistent data structure
+    // Get all periods (from filtered subject(s) or all assessments)
+    const periodWhere = allSubjects ? 'rit_score IS NOT NULL' : 'subject_id IN (' + finalSubjectIds.map(() => '?').join(',') + ') AND rit_score IS NOT NULL';
+    const periodParams = allSubjects ? [] : finalSubjectIds.map(id => parseInt(id));
     const allPeriods = await executeQuery(`
       SELECT DISTINCT 
         CONCAT(assessment_period, ' ', year) as period,
         year,
         assessment_period
       FROM assessments
-      WHERE subject_id = ? AND rit_score IS NOT NULL
+      WHERE ${periodWhere}
       ORDER BY year ASC, 
         CASE assessment_period 
           WHEN 'BOY' THEN 1 
           WHEN 'EOY' THEN 2 
         END ASC
-    `, [actualSubjectId]);
+    `, periodParams);
 
-    // 1. District averages (always included - across all schools for the grade if gradeId provided, otherwise all)
+    // 1. District averages — filter by school/grade when provided; subject filter only when not all-subjects
     let districtQuery = `
       SELECT 
         CONCAT(a.assessment_period, ' ', a.year) as period,
@@ -216,16 +213,21 @@ export const getGrowthData = async (req, res) => {
         COUNT(DISTINCT a.student_id) as studentCount
       FROM assessments a
       JOIN users u ON a.student_id = u.id
-      WHERE a.subject_id = ? 
-      AND a.rit_score IS NOT NULL
+      WHERE a.rit_score IS NOT NULL
     `;
-    const districtParams = [actualSubjectId];
-    
-    if (gradeId) {
-      districtQuery += ' AND u.grade_id = ?';
-      districtParams.push(gradeId);
+    const districtParams = [];
+    if (!allSubjects) {
+      districtQuery += ' AND a.subject_id IN (' + finalSubjectIds.map(() => '?').join(',') + ')';
+      districtParams.push(...finalSubjectIds.map(id => parseInt(id)));
     }
-    
+    if (finalSchoolIds.length > 0) {
+      districtQuery += ' AND u.school_id IN (' + finalSchoolIds.map(() => '?').join(',') + ')';
+      districtParams.push(...finalSchoolIds.map(id => parseInt(id)));
+    }
+    if (finalGradeIds.length > 0) {
+      districtQuery += ' AND u.grade_id IN (' + finalGradeIds.map(() => '?').join(',') + ')';
+      districtParams.push(...finalGradeIds.map(id => parseInt(id)));
+    }
     districtQuery += `
       GROUP BY a.assessment_period, a.year
       ORDER BY a.year ASC, 
@@ -234,13 +236,11 @@ export const getGrowthData = async (req, res) => {
           WHEN 'EOY' THEN 2 
         END ASC
     `;
-    
     const districtAverages = await executeQuery(districtQuery, districtParams);
 
     // 2. School averages (if schoolIds provided) - support multiple schools
     let schoolAverages = [];
     if (finalSchoolIds.length > 0) {
-      // Build query with IN clause for multiple schools
       const placeholders = finalSchoolIds.map(() => '?').join(',');
       let schoolQuery = `
         SELECT 
@@ -252,11 +252,14 @@ export const getGrowthData = async (req, res) => {
           COUNT(DISTINCT a.student_id) as studentCount
         FROM assessments a
         JOIN users u ON a.student_id = u.id
-        WHERE a.subject_id = ? 
-        AND a.rit_score IS NOT NULL
+        WHERE a.rit_score IS NOT NULL
         AND u.school_id IN (${placeholders})
       `;
-      const schoolParams = [actualSubjectId, ...finalSchoolIds.map(id => parseInt(id))];
+      const schoolParams = [...finalSchoolIds.map(id => parseInt(id))];
+      if (!allSubjects) {
+        schoolQuery = schoolQuery.replace('WHERE a.rit_score', 'WHERE a.subject_id IN (' + finalSubjectIds.map(() => '?').join(',') + ') AND a.rit_score');
+        schoolParams.unshift(...finalSubjectIds.map(id => parseInt(id)));
+      }
       
       if (finalGradeIds.length > 0) {
         const gradePlaceholders = finalGradeIds.map(() => '?').join(',');
@@ -298,10 +301,10 @@ export const getGrowthData = async (req, res) => {
     // 3. Class averages (if gradeIds and schoolIds provided)
     let classAverages = [];
     if (finalGradeIds.length > 0 && finalSchoolIds.length > 0) {
-      // Support multiple schools and grades
       const schoolPlaceholders = finalSchoolIds.map(() => '?').join(',');
       const gradePlaceholders = finalGradeIds.map(() => '?').join(',');
-      const classQuery = `
+      const subjectClause = allSubjects ? '' : 'AND a.subject_id IN (' + finalSubjectIds.map(() => '?').join(',') + ') ';
+      let classQuery = `
         SELECT 
           CONCAT(a.assessment_period, ' ', a.year) as period,
           a.year,
@@ -310,8 +313,8 @@ export const getGrowthData = async (req, res) => {
           COUNT(DISTINCT a.student_id) as studentCount
         FROM assessments a
         JOIN users u ON a.student_id = u.id
-        WHERE a.subject_id = ? 
-        AND a.rit_score IS NOT NULL
+        WHERE a.rit_score IS NOT NULL
+        ${subjectClause}
         AND u.school_id IN (${schoolPlaceholders})
         AND u.grade_id IN (${gradePlaceholders})
         GROUP BY a.assessment_period, a.year
@@ -321,14 +324,13 @@ export const getGrowthData = async (req, res) => {
             WHEN 'EOY' THEN 2 
           END ASC
       `;
-      
-      classAverages = await executeQuery(classQuery, [
-        actualSubjectId,
-        ...finalSchoolIds.map(id => parseInt(id)),
-        ...finalGradeIds.map(id => parseInt(id))
-      ]);
+      const classParams = allSubjects
+        ? [...finalSchoolIds.map(id => parseInt(id)), ...finalGradeIds.map(id => parseInt(id))]
+        : [...finalSubjectIds.map(id => parseInt(id)), ...finalSchoolIds.map(id => parseInt(id)), ...finalGradeIds.map(id => parseInt(id))];
+      classAverages = await executeQuery(classQuery, classParams);
     } else if (gradeId && schoolId) {
-      // Legacy support for single IDs
+      const subjectClause = allSubjects ? '' : 'AND a.subject_id IN (' + finalSubjectIds.map(() => '?').join(',') + ') ';
+      const classParams = allSubjects ? [schoolId, gradeId] : [...finalSubjectIds.map(id => parseInt(id)), schoolId, gradeId];
       const classQuery = `
         SELECT 
           CONCAT(a.assessment_period, ' ', a.year) as period,
@@ -338,8 +340,8 @@ export const getGrowthData = async (req, res) => {
           COUNT(DISTINCT a.student_id) as studentCount
         FROM assessments a
         JOIN users u ON a.student_id = u.id
-        WHERE a.subject_id = ? 
-        AND a.rit_score IS NOT NULL
+        WHERE a.rit_score IS NOT NULL
+        ${subjectClause}
         AND u.school_id = ?
         AND u.grade_id = ?
         GROUP BY a.assessment_period, a.year
@@ -349,108 +351,152 @@ export const getGrowthData = async (req, res) => {
             WHEN 'EOY' THEN 2 
           END ASC
       `;
-      
-      classAverages = await executeQuery(classQuery, [actualSubjectId, schoolId, gradeId]);
+      classAverages = await executeQuery(classQuery, classParams);
     }
 
-    // 4. Student scores (if studentIds provided)
+    // 4. Student scores (only when studentIds explicitly provided — e.g. roster; keep list small)
     let studentScores = [];
     if (finalStudentIds.length > 0) {
-      // Support multiple students
       const studentPlaceholders = finalStudentIds.map(() => '?').join(',');
-      const studentQuery = `
-        SELECT 
-          CONCAT(assessment_period, ' ', year) as period,
-          year,
-          assessment_period,
-          student_id,
-          rit_score,
-          date_taken
-        FROM (
+      if (allSubjects) {
+        const studentQuery = `
           SELECT 
-            assessment_period,
+            CONCAT(assessment_period, ' ', year) as period,
             year,
+            assessment_period,
+            student_id,
+            AVG(rit_score) as rit_score,
+            MAX(date_taken) as date_taken
+          FROM assessments
+          WHERE student_id IN (${studentPlaceholders})
+          AND rit_score IS NOT NULL
+          GROUP BY student_id, year, assessment_period
+          ORDER BY student_id, year ASC, 
+            CASE assessment_period WHEN 'BOY' THEN 1 WHEN 'EOY' THEN 2 END ASC
+        `;
+        const studentResults = await executeQuery(studentQuery, finalStudentIds.map(id => parseInt(id)));
+        studentScores = studentResults.map(score => {
+          const sid = score.student_id !== undefined && score.student_id !== null ? parseInt(score.student_id) : null;
+          return {
+            period: score.period,
+            year: score.year,
+            assessmentPeriod: score.assessment_period,
+            studentId: sid,
+            ritScore: score.rit_score,
+            dateTaken: score.date_taken
+          };
+        });
+      } else {
+        const studentQuery = `
+          SELECT 
+            CONCAT(assessment_period, ' ', year) as period,
+            year,
+            assessment_period,
             student_id,
             rit_score,
-            date_taken,
-            ROW_NUMBER() OVER (
-              PARTITION BY student_id, year, assessment_period 
-              ORDER BY date_taken DESC, id DESC
-            ) as rn
-          FROM assessments 
-          WHERE student_id IN (${studentPlaceholders})
-          AND subject_id = ? 
-          AND rit_score IS NOT NULL
-        ) ranked
-        WHERE rn = 1
-        ORDER BY student_id, year ASC, 
-          CASE assessment_period 
-            WHEN 'BOY' THEN 1 
-            WHEN 'EOY' THEN 2 
-          END ASC
-      `;
-      
-      const studentResults = await executeQuery(studentQuery, [
-        ...finalStudentIds.map(id => parseInt(id)),
-        actualSubjectId
-      ]);
-      
-      // Format results - always include studentId for multiple students support
-      studentScores = studentResults.map(score => {
-        const studentId = score.student_id !== undefined && score.student_id !== null 
-          ? parseInt(score.student_id) 
-          : null;
-        return {
+            date_taken
+          FROM (
+            SELECT 
+              assessment_period,
+              year,
+              student_id,
+              rit_score,
+              date_taken,
+              ROW_NUMBER() OVER (
+                PARTITION BY student_id, year, assessment_period 
+                ORDER BY date_taken DESC, id DESC
+              ) as rn
+            FROM assessments 
+            WHERE student_id IN (${studentPlaceholders})
+            AND subject_id IN (${finalSubjectIds.map(() => '?').join(',')})
+            AND rit_score IS NOT NULL
+          ) ranked
+          WHERE rn = 1
+          ORDER BY student_id, year ASC, 
+            CASE assessment_period 
+              WHEN 'BOY' THEN 1 
+              WHEN 'EOY' THEN 2 
+            END ASC
+        `;
+        const studentResults = await executeQuery(studentQuery, [
+          ...finalStudentIds.map(id => parseInt(id)),
+          ...finalSubjectIds.map(id => parseInt(id))
+        ]);
+        studentScores = studentResults.map(score => {
+          const sid = score.student_id !== undefined && score.student_id !== null ? parseInt(score.student_id) : null;
+          return {
+            period: score.period,
+            year: score.year,
+            assessmentPeriod: score.assessment_period,
+            studentId: sid,
+            ritScore: score.rit_score,
+            dateTaken: score.date_taken
+          };
+        });
+      }
+    } else if (studentId) {
+      if (allSubjects) {
+        const singleResults = await executeQuery(`
+          SELECT 
+            CONCAT(assessment_period, ' ', year) as period,
+            year,
+            assessment_period,
+            AVG(rit_score) as rit_score,
+            MAX(date_taken) as date_taken
+          FROM assessments
+          WHERE student_id = ? AND rit_score IS NOT NULL
+          GROUP BY year, assessment_period
+          ORDER BY year ASC, CASE assessment_period WHEN 'BOY' THEN 1 WHEN 'EOY' THEN 2 END ASC
+        `, [studentId]);
+        studentScores = singleResults.map(score => ({
           period: score.period,
           year: score.year,
           assessmentPeriod: score.assessment_period,
-          studentId: studentId, // Always include studentId when students are filtered
+          studentId: parseInt(studentId),
           ritScore: score.rit_score,
           dateTaken: score.date_taken
-        };
-      });
-    } else if (studentId) {
-      // Legacy support for single student ID
-      const studentQuery = `
-        SELECT 
-          CONCAT(assessment_period, ' ', year) as period,
-          year,
-          assessment_period,
-          rit_score,
-          date_taken
-        FROM (
+        }));
+      } else {
+        const subjPlaceholders = finalSubjectIds.map(() => '?').join(',');
+        const studentQuery = `
           SELECT 
-            assessment_period,
+            CONCAT(assessment_period, ' ', year) as period,
             year,
+            assessment_period,
             rit_score,
-            date_taken,
-            ROW_NUMBER() OVER (
-              PARTITION BY year, assessment_period 
-              ORDER BY date_taken DESC, id DESC
-            ) as rn
-          FROM assessments 
-          WHERE student_id = ? 
-          AND subject_id = ? 
-          AND rit_score IS NOT NULL
-        ) ranked
-        WHERE rn = 1
-        ORDER BY year ASC, 
-          CASE assessment_period 
-            WHEN 'BOY' THEN 1 
-            WHEN 'EOY' THEN 2 
-          END ASC
-      `;
-      
-      const singleStudentResults = await executeQuery(studentQuery, [studentId, actualSubjectId]);
-      // Format results - include studentId for consistency
-      studentScores = singleStudentResults.map(score => ({
-        period: score.period,
-        year: score.year,
-        assessmentPeriod: score.assessment_period,
-        studentId: parseInt(studentId), // Include studentId for single student too
-        ritScore: score.rit_score,
-        dateTaken: score.date_taken
-      }));
+            date_taken
+          FROM (
+            SELECT 
+              assessment_period,
+              year,
+              rit_score,
+              date_taken,
+              ROW_NUMBER() OVER (
+                PARTITION BY year, assessment_period 
+                ORDER BY date_taken DESC, id DESC
+              ) as rn
+            FROM assessments 
+            WHERE student_id = ? 
+            AND subject_id IN (${subjPlaceholders})
+            AND rit_score IS NOT NULL
+          ) ranked
+          WHERE rn = 1
+          ORDER BY year ASC, 
+            CASE assessment_period 
+              WHEN 'BOY' THEN 1 
+              WHEN 'EOY' THEN 2 
+            END ASC
+        `;
+        const singleStudentResults = await executeQuery(studentQuery, [studentId, ...finalSubjectIds.map(id => parseInt(id))]);
+        studentScores = singleStudentResults.map(score => ({
+          period: score.period,
+          year: score.year,
+          assessmentPeriod: score.assessment_period,
+          studentId: parseInt(studentId),
+          ritScore: score.rit_score,
+          dateTaken: score.date_taken
+        }));
+      }
     }
 
     // 5. Period distributions (for background areas) - use selected school(s) only, not district
@@ -471,10 +517,13 @@ export const getGrowthData = async (req, res) => {
         SUM(CASE WHEN rit_score BETWEEN 301 AND 350 THEN 1 ELSE 0 END) as blue_count
       FROM assessments a
       JOIN users u ON a.student_id = u.id
-      WHERE a.subject_id = ? 
-      AND a.rit_score IS NOT NULL
+      WHERE a.rit_score IS NOT NULL
     `;
-    const distParams = [actualSubjectId];
+    const distParams = [];
+    if (!allSubjects) {
+      distQuery = distQuery.replace('WHERE a.rit_score', 'WHERE a.subject_id IN (' + finalSubjectIds.map(() => '?').join(',') + ') AND a.rit_score');
+      distParams.push(...finalSubjectIds.map(id => parseInt(id)));
+    }
     
     if (useSchoolLevel) {
       // Use selected school(s) for distribution - this is the key fix
@@ -599,15 +648,18 @@ export const getGrowthData = async (req, res) => {
           });
         }
       } else if (finalSchoolIds.length === 0 && districtAverages && districtAverages.length > 0) {
-        // District view: fetch all schools with data for latest year to show school cards
         let allSchoolsQuery = `
           SELECT u.school_id, a.assessment_period, a.year, AVG(a.rit_score) as averageRITScore
           FROM assessments a
           JOIN users u ON a.student_id = u.id
-          WHERE a.subject_id = ? AND a.rit_score IS NOT NULL AND a.year = ?
+          WHERE a.rit_score IS NOT NULL AND a.year = ?
           AND u.school_id IS NOT NULL
         `;
-        const allSchoolsParams = [actualSubjectId, latestYear];
+        const allSchoolsParams = [latestYear];
+        if (!allSubjects) {
+          allSchoolsQuery = allSchoolsQuery.replace('WHERE a.rit_score', 'WHERE a.subject_id IN (' + finalSubjectIds.map(() => '?').join(',') + ') AND a.rit_score');
+          allSchoolsParams.unshift(...finalSubjectIds.map(id => parseInt(id)));
+        }
         if (finalGradeIds.length > 0) {
           allSchoolsQuery += ' AND u.grade_id IN (' + finalGradeIds.map(() => '?').join(',') + ')';
           allSchoolsParams.push(...finalGradeIds.map(id => parseInt(id)));
@@ -684,12 +736,15 @@ export const getGrowthData = async (req, res) => {
           SUM(CASE WHEN rit_score BETWEEN 301 AND 350 THEN 1 ELSE 0 END) as blue_count
         FROM assessments a
         JOIN users u ON a.student_id = u.id
-        WHERE a.subject_id = ?
-          AND a.rit_score IS NOT NULL
+        WHERE a.rit_score IS NOT NULL
           AND a.year = ?
           AND u.school_id IN (${placeholders})
       `;
-      const params = [actualSubjectId, latestYear, ...schoolIdsInSeries];
+      const params = [latestYear, ...schoolIdsInSeries];
+      if (!allSubjects) {
+        q = q.replace('WHERE a.rit_score', 'WHERE a.subject_id IN (' + finalSubjectIds.map(() => '?').join(',') + ') AND a.rit_score');
+        params.unshift(...finalSubjectIds.map(id => parseInt(id)));
+      }
       if (finalGradeIds.length > 0) {
         const gp = finalGradeIds.map(() => '?').join(',');
         q += ` AND u.grade_id IN (${gp})`;
@@ -734,8 +789,9 @@ export const getGrowthData = async (req, res) => {
       const gradeClause = finalGradeIds.length
         ? `AND u.grade_id IN (${finalGradeIds.map(() => '?').join(',')})`
         : '';
+      const subjectClause = allSubjects ? '' : 'AND a.subject_id IN (' + finalSubjectIds.map(() => '?').join(',') + ') ';
       const params = [
-        actualSubjectId,
+        ...(allSubjects ? [] : finalSubjectIds.map(id => parseInt(id))),
         latestYear,
         ...(finalSchoolIds.length ? finalSchoolIds.map(id => parseInt(id)) : []),
         ...(finalGradeIds.length ? finalGradeIds.map(id => parseInt(id)) : []),
@@ -753,8 +809,8 @@ export const getGrowthData = async (req, res) => {
           FROM assessments a
           JOIN users u ON a.student_id = u.id
           LEFT JOIN grades g ON u.grade_id = g.id
-          WHERE a.subject_id = ?
-            AND a.rit_score IS NOT NULL
+          WHERE a.rit_score IS NOT NULL
+            ${subjectClause}
             AND a.year = ?
             ${schoolClause}
             ${gradeClause}
@@ -3815,7 +3871,7 @@ export const deleteQuestion = async (req, res) => {
 // Create new student (admin only)
 export const createStudent = async (req, res) => {
   try {
-    const { username, password, firstName, lastName, schoolId, gradeId } = req.body;
+    const { username, password, firstName, lastName, schoolId, gradeId, gradeSectionId } = req.body;
 
     // Check if username already exists
     const existingUsers = await executeQuery(
@@ -3835,8 +3891,8 @@ export const createStudent = async (req, res) => {
 
     // Insert new student
     const result = await executeQuery(
-      'INSERT INTO users (username, password, first_name, last_name, role, school_id, grade_id) VALUES (?, ?, ?, ?, ?, ?, ?)',
-      [username, hashedPassword, firstName, lastName, 'student', schoolId, gradeId]
+      'INSERT INTO users (username, password, first_name, last_name, role, school_id, grade_id, grade_section_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      [username, hashedPassword, firstName, lastName, 'student', schoolId, gradeId, gradeSectionId || null]
     );
 
     // Get the created student with school and grade info
@@ -3844,10 +3900,13 @@ export const createStudent = async (req, res) => {
       SELECT 
         u.id, u.username, u.first_name, u.last_name, u.role, u.created_at,
         s.name as school_name, s.id as school_id,
-        g.display_name as grade_name, g.id as grade_id, g.grade_level
+        g.display_name as grade_name, g.id as grade_id, g.grade_level,
+        u.grade_section_id,
+        gs.display_name as grade_section_name
       FROM users u
       LEFT JOIN schools s ON u.school_id = s.id
       LEFT JOIN grades g ON u.grade_id = g.id
+      LEFT JOIN grade_sections gs ON u.grade_section_id = gs.id
       WHERE u.id = ?
     `, [result.insertId]);
 
@@ -3869,7 +3928,7 @@ export const createStudent = async (req, res) => {
 export const updateStudent = async (req, res) => {
   try {
     const { id } = req.params;
-    const { firstName, lastName, schoolId, gradeId, password } = req.body;
+    const { firstName, lastName, schoolId, gradeId, gradeSectionId, password } = req.body;
 
     // Check if student exists
     const existingStudents = await executeQuery(
@@ -3885,8 +3944,8 @@ export const updateStudent = async (req, res) => {
     }
 
     // Build update query
-    let updateQuery = 'UPDATE users SET first_name = ?, last_name = ?, school_id = ?, grade_id = ?';
-    let queryParams = [firstName, lastName, schoolId, gradeId];
+    let updateQuery = 'UPDATE users SET first_name = ?, last_name = ?, school_id = ?, grade_id = ?, grade_section_id = ?';
+    let queryParams = [firstName, lastName, schoolId, gradeId, gradeSectionId || null];
 
     // Add password update if provided
     if (password) {
@@ -3906,10 +3965,13 @@ export const updateStudent = async (req, res) => {
       SELECT 
         u.id, u.username, u.first_name, u.last_name, u.role, u.created_at,
         s.name as school_name, s.id as school_id,
-        g.display_name as grade_name, g.id as grade_id, g.grade_level
+        g.display_name as grade_name, g.id as grade_id, g.grade_level,
+        u.grade_section_id,
+        gs.display_name as grade_section_name
       FROM users u
       LEFT JOIN schools s ON u.school_id = s.id
       LEFT JOIN grades g ON u.grade_id = g.id
+      LEFT JOIN grade_sections gs ON u.grade_section_id = gs.id
       WHERE u.id = ?
     `, [id]);
 

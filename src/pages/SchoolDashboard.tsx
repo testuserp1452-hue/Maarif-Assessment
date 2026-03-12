@@ -257,7 +257,7 @@ const SchoolDashboard: React.FC = () => {
                 <div className="bg-white rounded-xl shadow-sm p-5 border border-gray-100">
                   <div className="flex items-center justify-between">
                     <div>
-                      <p className="text-xs font-semibold text-gray-500 uppercase">Average RIT Score</p>
+                      <p className="text-xs font-semibold text-gray-500 uppercase">Average Growth Metric Score</p>
                       <p className="text-2xl font-bold text-gray-900 mt-1">
                         {stats.average_rit_score ? Math.round(stats.average_rit_score) : 'N/A'}
                       </p>
@@ -287,7 +287,7 @@ const SchoolDashboard: React.FC = () => {
                         <p className="font-semibold text-gray-900">{grade.grade_name}</p>
                         <p className="text-sm text-gray-600 mt-1">{grade.student_count} students</p>
                         {grade.average_rit && (
-                          <p className="text-xs text-gray-500 mt-1">Avg RIT: {Math.round(grade.average_rit)}</p>
+                          <p className="text-xs text-gray-500 mt-1">Avg Growth Metric Score: {Math.round(grade.average_rit)}</p>
                         )}
                       </div>
                     ))}
@@ -300,7 +300,7 @@ const SchoolDashboard: React.FC = () => {
                 <h2 className="text-lg font-semibold text-gray-900 mb-2">School Growth Snapshot</h2>
                 <p className="text-sm text-gray-600 mb-4">
                   Growth trends will update automatically as more assessments are completed. You can track changes
-                  in average RIT scores and student performance over time from the Comparative Reports tab.
+                  in average Growth Metric Score scores and student performance over time from the Comparative Reports tab.
                 </p>
               </div>
             </>
@@ -359,7 +359,7 @@ const SchoolDashboard: React.FC = () => {
                           <p className="text-sm font-semibold text-gray-700">{g.gradeName}</p>
                           <p className="mt-1 text-xs text-gray-500">{g.assessments} assessments</p>
                           <p className="mt-2 text-xl font-bold text-gray-900">
-                            {Math.round(g.averageRit)} <span className="text-sm font-normal text-gray-500">Avg RIT</span>
+                            {Math.round(g.averageRit)} <span className="text-sm font-normal text-gray-500">Avg Growth Metric Score</span>
                           </p>
                         </div>
                       ))}
@@ -377,7 +377,7 @@ const SchoolDashboard: React.FC = () => {
                               <li key={s.id} className="flex items-center justify-between">
                                 <span className="text-gray-800">{s.name}</span>
                                 <span className="font-semibold text-green-700">
-                                  {Math.round(s.averageRit)} RIT
+                                  {Math.round(s.averageRit)} Growth Metric Score
                                 </span>
                               </li>
                             ))}

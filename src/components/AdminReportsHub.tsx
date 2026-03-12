@@ -208,7 +208,7 @@ const DOKBarChartView = React.memo(function DOKBarChartView(props: {
   );
 });
 
-// Band colors (align with HTML design) — RIT bands: 100-150 Beginning, 151-200 Developing, 201-250 Approaching, 251-300 Proficient, 301-350 Advanced
+// Band colors (align with HTML design) — Growth Metric Score bands: 100-150 Beginning, 151-200 Developing, 201-250 Approaching, 251-300 Proficient, 301-350 Advanced
 const BAND_COLORS: Record<string, string> = {
   Beginning: '#f06292',
   Developing: '#ffb74d',
@@ -230,7 +230,7 @@ function ritScoreToBand(rit: number): { band: string; color: string } {
   return { band: 'Advanced', color: BAND_COLORS.Advanced };
 }
 
-// RIT difficulty band key → level color (Beginning, Developing, Approaching, Proficient, Advanced) for band-wise correctness report
+// Growth Metric Score difficulty band key → level color (Beginning, Developing, Approaching, Proficient, Advanced) for band-wise correctness report
 const DIFFICULTY_BAND_COLORS: Record<string, string> = {
   '100-150': '#EC6A92',   // Beginning
   '151-200': '#F9A825',   // Developing
@@ -1066,31 +1066,29 @@ const AdminReportsHub: React.FC<AdminReportsHubProps> = ({ schools, grades }) =>
       .getGrowthData({
         schoolIds: selectedSchools.length > 0 ? selectedSchools : undefined,
         gradeIds: selectedGrades.length > 0 ? selectedGrades : undefined,
-        studentIds: selectedStudents.length > 0 ? selectedStudents : undefined,
         subjectIds: selectedSubjects.length > 0 ? selectedSubjects : undefined,
       })
       .then(setGrowthData)
       .catch(() => setGrowthData(null));
-  }, [selectedSchools, selectedGrades, selectedStudents, selectedSubjects]);
+  }, [selectedSchools, selectedGrades, selectedSubjects]);
 
-  // Student Analysis roster: fetch growth for all filtered students (for scatter + table)
+  // Student Analysis roster: fetch growth for filtered students (scatter + table); limit to 150 students
   useEffect(() => {
     if (reportSubSection !== 'student-analysis' || filteredStudents.length === 0) {
       setStudentRosterGrowthData(null);
       return;
     }
-    const subjectIds = selectedSubjects.length > 0 ? selectedSubjects : (subjects[0] ? [subjects[0].id] : []);
     const rosterStudentIds = filteredStudents.slice(0, 150).map((s) => s.id);
     adminAPI
       .getGrowthData({
         schoolIds: selectedSchools.length > 0 ? selectedSchools : undefined,
         gradeIds: selectedGrades.length > 0 ? selectedGrades : undefined,
         studentIds: rosterStudentIds,
-        subjectIds: subjectIds.length > 0 ? subjectIds : undefined,
+        subjectIds: selectedSubjects.length > 0 ? selectedSubjects : undefined,
       })
       .then(setStudentRosterGrowthData)
       .catch(() => setStudentRosterGrowthData(null));
-  }, [reportSubSection, filteredStudents, selectedSchools, selectedGrades, selectedSubjects, subjects]);
+  }, [reportSubSection, filteredStudents, selectedSchools, selectedGrades, selectedSubjects]);
 
   useEffect(() => {
     if (reportSubSection !== 'growth') {
@@ -1278,7 +1276,7 @@ const AdminReportsHub: React.FC<AdminReportsHubProps> = ({ schools, grades }) =>
     ];
   };
 
-  // RIT-based band distribution per subject (from subjectBandDistribution API)
+  // Growth Metric Score-based band distribution per subject (from subjectBandDistribution API)
   const bandSegmentsFromRitRow = (row: any) => {
     const beg = Number(row.beginning_count || 0);
     const dev = Number(row.developing_count || 0);
@@ -1802,13 +1800,7 @@ const AdminReportsHub: React.FC<AdminReportsHubProps> = ({ schools, grades }) =>
       {/* Overview: dashboard (stats, band dist, school table, DOK, Lexile, band correctness) */}
       {reportSubSection === 'overview' && (
         <>
-          {/* Key takeaway — dynamic from band distribution and school comparison */}
-          {(hasRitBands || bandDist || (perfData?.subjectPerformance?.length ?? 0) > 0) && (
-            <div className="bg-sky-50 border border-sky-200 rounded-lg p-4 mb-6 text-sm text-gray-700">
-              <strong className="text-sky-700">Key takeaway:</strong>{' '}
-              {getKeyTakeaway()}
-            </div>
-          )}
+          
           {/* Stat chips: Total students, Total schools, Avg English, Avg Math, Avg Science */}
           <div className="grid grid-cols-2 md:grid-cols-5 gap-4 mb-6">
             <div className="bg-white rounded-xl border border-gray-200 p-4 shadow-sm">
@@ -1837,6 +1829,7 @@ const AdminReportsHub: React.FC<AdminReportsHubProps> = ({ schools, grades }) =>
               );
             })}
           </div>
+          
           {/* Band distribution + School-level statistics side by side */}
           <div className="grid grid-cols-1 lg:grid-cols-[7fr_3fr] gap-6 mb-6">
             {/* Band distribution by subject */}
@@ -1854,6 +1847,7 @@ const AdminReportsHub: React.FC<AdminReportsHubProps> = ({ schools, grades }) =>
                   ))}
                 </div>
               </div>
+              
               {(hasRitBands || (bandDist && bandDist.length > 0 && subjectNames.length > 0)) ? (
                 <div className="space-y-5">
                   {(hasRitBands ? perfData!.subjectBandDistribution! : subjectNames.map((sub) => ({ subject_id: sub.id, subject_name: sub.name }))).map((subOrRow: any) => {
@@ -1948,7 +1942,7 @@ const AdminReportsHub: React.FC<AdminReportsHubProps> = ({ schools, grades }) =>
                           <th className="text-right py-2 font-semibold text-gray-500 uppercase text-xs">Eng</th>
                           <th className="text-right py-2 font-semibold text-gray-500 uppercase text-xs">Math</th>
                           <th className="text-right py-2 font-semibold text-gray-500 uppercase text-xs">Sci</th>
-                          <th className="text-right py-2 font-semibold text-gray-500 uppercase text-xs" title="% of students whose average RIT (across their assessments) is Proficient or above (≥ 251); aligns with band distribution">Prof+</th>
+                          <th className="text-right py-2 font-semibold text-gray-500 uppercase text-xs" title="% of students whose average Growth Metric Score (across their assessments) is Proficient or above (≥ 251); aligns with band distribution">Prof+</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -1980,6 +1974,7 @@ const AdminReportsHub: React.FC<AdminReportsHubProps> = ({ schools, grades }) =>
                       </tbody>
                     </table>
                   </div>
+                  
                   {/* Proficient+ Rate by School — horizontal bar chart */}
                   {rows.some((r) => r.proficientPlusPct != null) && (
                     <div className="mt-5">
@@ -2009,6 +2004,13 @@ const AdminReportsHub: React.FC<AdminReportsHubProps> = ({ schools, grades }) =>
               </div>
             )}
           </div>
+          {/* Key takeaway — dynamic from band distribution and school comparison */}
+          {(hasRitBands || bandDist || (perfData?.subjectPerformance?.length ?? 0) > 0) && (
+            <div className="bg-sky-50 border border-sky-200 rounded-lg p-4 mb-6 text-sm text-gray-700">
+              <strong className="text-sky-700">Key takeaway:</strong>{' '}
+              {getKeyTakeaway()}
+            </div>
+          )}
           {/* Growth over time — always show below school-level statistics */}
           <div className="bg-white rounded-xl border border-gray-200 p-6 shadow-sm mb-6">
             <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-4">
@@ -2450,7 +2452,7 @@ const AdminReportsHub: React.FC<AdminReportsHubProps> = ({ schools, grades }) =>
             <p className="text-sm font-semibold text-gray-500 uppercase tracking-wider mb-1">
               Band-wise question correctness
             </p>
-            <p className="text-xs text-gray-500 mb-4">% of questions answered correctly by difficulty (RIT) band · Select 2 schools or 2 grades for comparison</p>
+            <p className="text-xs text-gray-500 mb-4">% of questions answered correctly by difficulty (Growth Metric Score) band · Select 2 schools or 2 grades for comparison</p>
             {bandCorrectnessLoading ? (
               <p className="text-sm text-gray-500 py-8 text-center">Loading band correctness data…</p>
             ) : bandCorrectnessData?.bandsBySchool?.length === 2 ? (
@@ -4184,7 +4186,7 @@ const AdminReportsHub: React.FC<AdminReportsHubProps> = ({ schools, grades }) =>
                                 <td key={sid} className="py-2 px-2">
                                   <div className="font-mono text-gray-800">{eoy == null ? '—' : `${eoy}`}</div>
                                   <div className="text-[10px] text-gray-500">
-                                    {boy == null || growth == null ? '—' : `BOY ${boy} → +${growth}`}
+                                    {boy == null || growth == null ? '—' : `BOY ${boy} → +${Math.round(Number(growth))}`}
                                   </div>
                                 </td>
                               );
@@ -4195,7 +4197,7 @@ const AdminReportsHub: React.FC<AdminReportsHubProps> = ({ schools, grades }) =>
                       });
                     }
                     return [{ grade: 'Grade 3', n: 267, boy: 188, eoy: 208, growth: '+20', band: 'Developing', pct: '24%', action: 'Priority' }, { grade: 'Grade 4', n: 274, boy: 214, eoy: 231, growth: '+17', band: 'Approaching', pct: '38%', action: 'Reinforce' }, { grade: 'Grade 5', n: 256, boy: 233, eoy: 247, growth: '+14', band: 'Approaching', pct: '46%', action: 'Monitor' }, { grade: 'Grade 6', n: 241, boy: 248, eoy: 263, growth: '+15', band: 'Proficient', pct: '52%', action: 'Maintain' }, { grade: 'Grade 7', n: 246, boy: 261, eoy: 278, growth: '+17', band: 'Proficient', pct: '57%', action: 'Maintain' }].map((r) => (
-                      <tr key={r.grade} className="border-b border-gray-100"><td className="py-2 px-2">{r.grade}</td><td className="py-2 px-2">{r.n}</td><td className="py-2 px-2">{r.boy}</td><td className="py-2 px-2">{r.eoy}</td><td className="py-2 px-2"><span className="text-emerald-600 font-medium">{r.growth}</span></td><td className="py-2 px-2"><span className="px-1.5 py-0.5 rounded text-xs bg-sky-100 text-sky-700">{r.band}</span></td><td className="py-2 px-2">{r.pct}</td><td className="py-2 px-2"><span className="text-xs text-gray-600">{r.action}</span></td></tr>
+                      <tr key={r.grade} className="border-b border-gray-100"><td className="py-2 px-2">{r.grade}</td><td className="py-2 px-2">{r.n}</td><td className="py-2 px-2">{r.boy}</td><td className="py-2 px-2">{r.eoy}</td><td className="py-2 px-2"><span className="text-emerald-600 font-medium">{Math.round(Number(r.growth))}</span></td><td className="py-2 px-2"><span className="px-1.5 py-0.5 rounded text-xs bg-sky-100 text-sky-700">{r.band}</span></td><td className="py-2 px-2">{r.pct}</td><td className="py-2 px-2"><span className="text-xs text-gray-600">{r.action}</span></td></tr>
                     ));
                   })()}
                 </tbody>
@@ -4248,7 +4250,7 @@ const AdminReportsHub: React.FC<AdminReportsHubProps> = ({ schools, grades }) =>
                 <>Roster · {rosterRows.length} students shown. {Object.entries(bandCounts).map(([b, n]) => `${n} ${b}`).join(', ')}. Select 1 student for profile or 2–4 to compare.</>
               )}
               {saMode === 'profile' && selectedRows[0] && (
-                <>{selectedRows[0].name} · {selectedRows[0].band} · {selectedRows[0].gradeName}: {subjectLabel} {selectedRows[0].score}, YoY growth {selectedRows[0].growth >= 0 ? '+' : ''}{selectedRows[0].growth}. Select another student in the filter to compare.</>
+                <>{selectedRows[0].name} · {selectedRows[0].band} · {selectedRows[0].gradeName}: {subjectLabel} {selectedRows[0].score}, YoY growth {selectedRows[0].growth >= 0 ? '+' : ''}{Math.round(Number(selectedRows[0].growth))}. Select another student in the filter to compare.</>
               )}
               {saMode === 'compare' && (
                 <>Comparing {selectedRows.map((r) => r.name).join(' · ')} — side-by-side scores, growth, and competency below.</>
@@ -4320,7 +4322,7 @@ const AdminReportsHub: React.FC<AdminReportsHubProps> = ({ schools, grades }) =>
                           <div key={s.studentId} className="flex items-center justify-between p-2 rounded-lg border border-gray-100 bg-gray-50/50">
                             <div>
                               <div className="text-xs font-semibold">{s.name} — {s.gradeName}, {s.schoolName}</div>
-                              <div className="text-[11px] text-gray-500">Score: {s.score} · Growth: {s.growth >= 0 ? '+' : ''}{s.growth}</div>
+                              <div className="text-[11px] text-gray-500">Score: {s.score} · Growth: {s.growth >= 0 ? '+' : ''}{Math.round(Number(s.growth))}</div>
                             </div>
                             <button type="button" onClick={() => setSelectedStudents((prev) => prev.includes(s.studentId) ? prev : prev.length < 4 ? [...prev, s.studentId] : prev)} className="text-[10px] font-semibold text-sky-600 hover:underline">Profile</button>
                           </div>
@@ -4354,7 +4356,7 @@ const AdminReportsHub: React.FC<AdminReportsHubProps> = ({ schools, grades }) =>
                             <td className="py-2 px-2">{row.gradeName}</td>
                             <td className="py-2 px-2 font-mono font-semibold" style={{ color: row.bandColor }}>{row.score}</td>
                             <td className="py-2 px-2"><span className="px-1.5 py-0.5 rounded text-xs" style={{ backgroundColor: `${row.bandColor}20`, color: row.bandColor }}>{row.band}</span></td>
-                            <td className="py-2 px-2"><span className={row.growth >= 0 ? 'text-emerald-600' : 'text-rose-600'}>{row.growth >= 0 ? '+' : ''}{row.growth}</span></td>
+                            <td className="py-2 px-2"><span className={row.growth >= 0 ? 'text-emerald-600' : 'text-rose-600'}>{row.growth >= 0 ? '+' : ''}{Math.round(Number(row.growth))}</span></td>
                             <td className="py-2 px-2 text-gray-500">—</td>
                             <td className="py-2 px-2 text-xs text-gray-500">—</td>
                           </tr>
@@ -4403,7 +4405,7 @@ const AdminReportsHub: React.FC<AdminReportsHubProps> = ({ schools, grades }) =>
                       </div>
                       <div className="space-y-1.5 border-t border-gray-100 pt-2">
                         <div className="flex justify-between text-xs"><span className="text-gray-500">Score</span><span className="font-mono font-semibold" style={{ color: st.bandColor }}>{st.score}</span></div>
-                        <div className="flex justify-between text-xs"><span className="text-gray-500">YoY Growth</span><span className={st.growth >= 0 ? 'text-emerald-600 font-semibold' : 'text-rose-600 font-semibold'}>{st.growth >= 0 ? '+' : ''}{st.growth}</span></div>
+                        <div className="flex justify-between text-xs"><span className="text-gray-500">YoY Growth</span><span className={st.growth >= 0 ? 'text-emerald-600 font-semibold' : 'text-rose-600 font-semibold'}>{st.growth >= 0 ? '+' : ''}{Math.round(Number(st.growth))}</span></div>
                         <div className="flex justify-between text-xs"><span className="text-gray-500">Lexile</span><span>—</span></div>
                         <div className="flex justify-between text-xs"><span className="text-gray-500">Weak area</span><span className="text-gray-600">—</span></div>
                       </div>
@@ -4500,7 +4502,7 @@ const AdminReportsHub: React.FC<AdminReportsHubProps> = ({ schools, grades }) =>
                           <div className="text-xs font-semibold" style={{ color: colors[i % colors.length] }}>{r.name}</div>
                           <div className="text-[10px] text-gray-500">{r.schoolName} · {r.gradeName}</div>
                           <div className="text-2xl font-bold font-mono mt-1" style={{ color: r.bandColor }}>{r.score}</div>
-                          <div className="text-[10px] text-gray-500">{subjectLabel} · <span className={r.growth >= 0 ? 'text-emerald-600' : 'text-rose-600'}>{r.growth >= 0 ? '+' : ''}{r.growth}</span></div>
+                          <div className="text-[10px] text-gray-500">{subjectLabel} · <span className={r.growth >= 0 ? 'text-emerald-600' : 'text-rose-600'}>{r.growth >= 0 ? '+' : ''}{Math.round(Number(r.growth))}</span></div>
                           <span className="inline-block mt-1 px-1.5 py-0.5 rounded text-[10px]" style={{ backgroundColor: `${r.bandColor}20`, color: r.bandColor }}>{r.band}</span>
                         </div>
                       ))}
@@ -4614,7 +4616,7 @@ const AdminReportsHub: React.FC<AdminReportsHubProps> = ({ schools, grades }) =>
             </div>
           )}
 
-          {/* Band Distribution BY SUBJECT — use RIT-based when available (same as hub) */}
+          {/* Band Distribution BY SUBJECT — use Growth Metric Score-based when available (same as hub) */}
           <div className="bg-white rounded-xl border border-gray-200 p-6 shadow-sm">
             <div className="flex items-center justify-between flex-wrap gap-2 mb-4">
               <p className="text-sm font-semibold text-gray-500 uppercase tracking-wider">

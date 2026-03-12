@@ -416,6 +416,16 @@ export interface DashboardData {
   assessments: Assessment[];
 }
 
+export interface GradeSection {
+  id: number;
+  grade_id: number;
+  name: string;
+  display_name: string;
+  description?: string;
+  is_active: boolean;
+  created_at?: string;
+}
+
 export interface AssessmentConfiguration {
   id: number;
   gradeId: number;

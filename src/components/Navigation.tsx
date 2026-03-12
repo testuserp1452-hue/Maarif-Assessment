@@ -55,7 +55,7 @@ const Navigation: React.FC = () => {
             )}
 
             {/* Admin Submissions Management Link */}
-            {user?.role === 'admin' && (
+            {/* {user?.role === 'admin' && (
               <button
                 onClick={() => navigate('/admin/grading')}
                 className={`ml-6 flex items-center space-x-2 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
@@ -67,7 +67,7 @@ const Navigation: React.FC = () => {
                 <Edit3 className="h-4 w-4" />
                 <span>Manage Submissions</span>
               </button>
-            )}
+            )} */}
           </div>
 
           <div className="flex items-center space-x-4">
