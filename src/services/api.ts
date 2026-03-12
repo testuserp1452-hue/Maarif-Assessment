@@ -783,6 +783,11 @@ export const gradesAPI = {
     return response.data;
   },
 
+  updateSection: async (gradeId: number, sectionId: number, data: { name: string }) => {
+    const response = await api.patch(`/grades/${gradeId}/sections/${sectionId}`, data);
+    return response.data;
+  },
+
   getById: async (id: number): Promise<Grade> => {
     const response = await api.get(`/grades/${id}`);
     return response.data;

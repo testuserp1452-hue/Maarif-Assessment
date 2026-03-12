@@ -393,6 +393,74 @@ export const getGradeSections = async (req, res) => {
   }
 };
 
+// Update a single grade section (admin only)
+export const updateGradeSection = async (req, res) => {
+  try {
+    const { id: gradeId, sectionId } = req.params;
+    const { name } = req.body;
+    const trimmed = name != null ? String(name).trim() : '';
+
+    if (!trimmed) {
+      return res.status(400).json({
+        error: 'Section name is required',
+        code: 'SECTION_NAME_REQUIRED'
+      });
+    }
+
+    const gradeRows = await executeQuery(
+      'SELECT id, display_name FROM grades WHERE id = ?',
+      [gradeId]
+    );
+    if (gradeRows.length === 0) {
+      return res.status(404).json({
+        error: 'Grade not found',
+        code: 'GRADE_NOT_FOUND'
+      });
+    }
+    const gradeDisplayName = gradeRows[0].display_name || gradeRows[0].id;
+
+    const sectionRows = await executeQuery(
+      'SELECT id, grade_id FROM grade_sections WHERE id = ? AND grade_id = ?',
+      [sectionId, gradeId]
+    );
+    if (sectionRows.length === 0) {
+      return res.status(404).json({
+        error: 'Section not found',
+        code: 'SECTION_NOT_FOUND'
+      });
+    }
+
+    const nameConflict = await executeQuery(
+      'SELECT id FROM grade_sections WHERE grade_id = ? AND name = ? AND id != ?',
+      [gradeId, trimmed, sectionId]
+    );
+    if (nameConflict.length > 0) {
+      return res.status(409).json({
+        error: 'A section with this name already exists for this grade',
+        code: 'SECTION_NAME_EXISTS'
+      });
+    }
+
+    const sectionDisplayName = `${gradeDisplayName}-${trimmed}`;
+    await executeQuery(
+      'UPDATE grade_sections SET name = ?, display_name = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND grade_id = ?',
+      [trimmed, sectionDisplayName, sectionId, gradeId]
+    );
+
+    const updated = await executeQuery(
+      'SELECT id, grade_id, name, display_name, description, is_active, created_at FROM grade_sections WHERE id = ?',
+      [sectionId]
+    );
+    res.json(updated[0]);
+  } catch (error) {
+    console.error('Error updating grade section:', error);
+    res.status(500).json({
+      error: 'Failed to update section',
+      code: 'UPDATE_GRADE_SECTION_ERROR'
+    });
+  }
+};
+
 // Get active grades only
 export const getActiveGrades = async (req, res) => {
   try {

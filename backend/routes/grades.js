@@ -7,7 +7,8 @@ import {
   deleteGrade,
   getGradeStats,
   getActiveGrades,
-  getGradeSections
+  getGradeSections,
+  updateGradeSection
 } from '../controllers/gradesController.js';
 import { authenticateToken, adminOnly } from '../middleware/auth.js';
 import { validateId } from '../middleware/validation.js';
@@ -20,6 +21,7 @@ router.get('/active', authenticateToken, getActiveGrades);
 router.get('/:id', authenticateToken, validateId, getGradeById);
 router.get('/:id/stats', authenticateToken, validateId, getGradeStats);
 router.get('/:id/sections', authenticateToken, validateId, getGradeSections);
+router.patch('/:id/sections/:sectionId', authenticateToken, adminOnly, updateGradeSection);
 
 // Admin-only routes
 router.post('/', authenticateToken, adminOnly, createGrade);

@@ -19,6 +19,8 @@ const GradeForm: React.FC<GradeFormProps> = ({ grade, onClose, onGradeCreated, o
   });
   const [section, setSection] = useState('');
   const [sections, setSections] = useState<GradeSection[]>([]);
+  const [editingSectionId, setEditingSectionId] = useState<number | null>(null);
+  const [editingSectionName, setEditingSectionName] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
@@ -60,7 +62,6 @@ const GradeForm: React.FC<GradeFormProps> = ({ grade, onClose, onGradeCreated, o
     setLoading(true);
     setError('');
     try {
-      // Reuse grade update endpoint to upsert a section for this grade
       const submitData = {
         ...formData,
         display_name: formData.display_name.trim(),
@@ -72,6 +73,38 @@ const GradeForm: React.FC<GradeFormProps> = ({ grade, onClose, onGradeCreated, o
       setSection('');
     } catch (err: any) {
       setError(err.response?.data?.error || 'Failed to add section');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const startEditSection = (sec: GradeSection) => {
+    setEditingSectionId(sec.id);
+    setEditingSectionName(sec.name);
+    setError('');
+  };
+
+  const cancelEditSection = () => {
+    setEditingSectionId(null);
+    setEditingSectionName('');
+  };
+
+  const handleSaveSectionName = async () => {
+    if (!grade || editingSectionId == null) return;
+    const trimmed = editingSectionName.trim();
+    if (!trimmed) {
+      cancelEditSection();
+      return;
+    }
+    setLoading(true);
+    setError('');
+    try {
+      await gradesAPI.updateSection(grade.id, editingSectionId, { name: trimmed });
+      const data = await gradesAPI.getSections(grade.id);
+      setSections(data || []);
+      cancelEditSection();
+    } catch (err: any) {
+      setError(err.response?.data?.error || 'Failed to update section name');
     } finally {
       setLoading(false);
     }
@@ -203,12 +236,64 @@ const GradeForm: React.FC<GradeFormProps> = ({ grade, onClose, onGradeCreated, o
             {isEditing && sections.length > 0 && (
               <div className="mt-2 flex flex-wrap gap-2">
                 {sections.map((sec) => (
-                  <span
+                  <div
                     key={sec.id}
-                    className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-blue-50 text-blue-700 border border-blue-200"
+                    className="inline-flex flex-col items-center gap-0.5"
                   >
-                    {sec.name}
-                  </span>
+                    <button
+                      type="button"
+                      onClick={() => startEditSection(sec)}
+                      className="p-0.5 rounded text-gray-500 hover:text-blue-600 hover:bg-blue-50"
+                      title="Edit section name"
+                      aria-label="Edit section name"
+                    >
+                      <svg className="w-2.5 h-2.5 ml-5 mt-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />
+                      </svg>
+                    </button>
+                    {editingSectionId === sec.id ? (
+                      <div className="flex items-center gap-1">
+                        <input
+                          type="text"
+                          value={editingSectionName}
+                          onChange={(e) => setEditingSectionName(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') handleSaveSectionName();
+                            if (e.key === 'Escape') cancelEditSection();
+                          }}
+                          className="w-20 px-2 py-0.5 text-xs border border-blue-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500"
+                          autoFocus
+                        />
+                        <button
+                          type="button"
+                          onClick={handleSaveSectionName}
+                          disabled={loading || !editingSectionName.trim()}
+                          className="p-0.5 text-green-600 hover:text-green-800 disabled:opacity-50"
+                          title="Save"
+                          aria-label="Save"
+                        >
+                          <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+                          </svg>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={cancelEditSection}
+                          className="p-0.5 text-gray-500 hover:text-gray-700"
+                          title="Cancel"
+                          aria-label="Cancel"
+                        >
+                          <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                          </svg>
+                        </button>
+                      </div>
+                    ) : (
+                      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-blue-50 text-blue-700 border border-blue-200">
+                        {sec.name}
+                      </span>
+                    )}
+                  </div>
                 ))}
               </div>
             )}
