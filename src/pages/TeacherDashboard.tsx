@@ -7,13 +7,13 @@ import Navigation from '../components/Navigation';
 import TeacherSidebar from '../components/TeacherSidebar';
 import { 
   User, BookOpen, TrendingUp, FileText, GraduationCap,
-  Filter, BarChart3, Calendar, CheckCircle, XCircle, Loader2,
-  Users, Target, Award, Activity, X, Search, ChevronLeft, ChevronRight,
+  BarChart3, CheckCircle, XCircle, Loader2,
+  Users, Target, X, Search, ChevronLeft, ChevronRight,
   Brain, BarChart as BarChartIcon, Timer, Eye
 } from 'lucide-react';
 import { 
   BarChart, Bar, LineChart, Line, XAxis, YAxis, CartesianGrid, 
-  Tooltip, ResponsiveContainer, Legend, PieChart, Pie, Cell 
+  Tooltip, ResponsiveContainer, Legend
 } from 'recharts';
 
 interface Student {
@@ -62,7 +62,6 @@ const TeacherDashboard: React.FC = () => {
   const [students, setStudents] = useState<Student[]>([]);
   const [loadingStudents, setLoadingStudents] = useState(false);
   const [comparisonData, setComparisonData] = useState<ComparisonData[]>([]);
-  const [loadingComparisons, setLoadingComparisons] = useState(false);
   const [selectedStudents, setSelectedStudents] = useState<number[]>([]);
   const [studentReports, setStudentReports] = useState<Record<number, any[]>>({});
   const [activeView, setActiveView] = useState<'overview' | 'comparison' | 'reports' | 'detailed-reports'>('overview');
@@ -166,7 +165,6 @@ const TeacherDashboard: React.FC = () => {
 
   const loadComparisons = async () => {
     if (!selectedGrade) return;
-    setLoadingComparisons(true);
     try {
       const response = await teacherDashboardAPI.getComparisons({
         gradeId: selectedGrade,
@@ -183,8 +181,6 @@ const TeacherDashboard: React.FC = () => {
     } catch (error) {
       console.error('Error loading comparisons:', error);
       setComparisonData([]);
-    } finally {
-      setLoadingComparisons(false);
     }
   };
 
@@ -655,7 +651,7 @@ const TeacherDashboard: React.FC = () => {
                             <button
                               onClick={() => {
                                 toggleStudentSelection(student.id);
-                                if (activeView !== 'comparison') setActiveView('comparison');
+                                setActiveView('comparison');
                               }}
                               className={`px-3 py-1 rounded text-xs font-medium transition-colors ${
                                 selectedStudents.includes(student.id)
@@ -889,7 +885,7 @@ const TeacherDashboard: React.FC = () => {
                       <tbody className="divide-y divide-gray-200">
                         {comparisonData
                           .filter(c => selectedStudents.includes(c.student.id))
-                          .map((comp, idx) => (
+                          .map((comp) => (
                             <tr key={`${comp.student.id}-${comp.subject.id}`} className="hover:bg-gray-50">
                               <td className="py-3 px-4 font-medium text-gray-900">
                                 {comp.student.firstName} {comp.student.lastName}
