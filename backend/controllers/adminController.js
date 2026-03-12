@@ -1304,14 +1304,17 @@ export const getAdminStats = async (req, res) => {
         c.id,
         c.code,
         c.name,
+        q.subject_id AS subjectId,
+        s.name AS subjectName,
         COUNT(DISTINCT qc.question_id) as question_count
       FROM competencies c
       INNER JOIN questions_competencies qc ON c.id = qc.competency_id
       INNER JOIN questions q ON qc.question_id = q.id
-      GROUP BY c.id, c.code, c.name
+      INNER JOIN subjects s ON q.subject_id = s.id
+      GROUP BY c.id, c.code, c.name, q.subject_id, s.name
       HAVING question_count > 0
       ORDER BY question_count DESC, c.name ASC
-      LIMIT 20
+      LIMIT 100
     `);
 
     // Format competency distribution - ensure question_count is a number
@@ -1319,6 +1322,8 @@ export const getAdminStats = async (req, res) => {
       id: parseInt(item.id, 10),
       code: item.code || '',
       name: item.name || 'Unnamed Competency',
+      subjectId: item.subjectId != null ? parseInt(item.subjectId, 10) : null,
+      subjectName: item.subjectName || null,
       question_count: parseInt(item.question_count, 10) || 0
     }));
 
@@ -8151,6 +8156,59 @@ export const getStudentDistributionByGrade = async (req, res) => {
   }
 };
 
+// Get teacher distribution by grade
+export const getTeacherDistributionByGrade = async (req, res) => {
+  try {
+    const schoolId = req.query.schoolId ? parseInt(req.query.schoolId, 10) : null;
+    
+    // Build the WHERE clause based on schoolId (filter using users.school_id so
+    // deleted teachers or teachers from other schools are not counted)
+    const schoolFilter = schoolId ? 'AND u.school_id = ?' : '';
+    const params = schoolId ? [schoolId] : [];
+
+    // Get teacher count by grade.
+    // We join through the users table so that:
+    // - only current teachers (role = 'teacher') are counted
+    // - deleted teachers (no user row) are automatically excluded
+    const gradeDistribution = await executeQuery(`
+      SELECT 
+        g.grade_level AS grade_id,
+        COUNT(DISTINCT u.id) AS teacher_count
+      FROM users u
+      JOIN teacher_grade_assignments tga ON u.id = tga.teacher_id
+      JOIN grades g ON tga.grade_id = g.id
+      WHERE u.role = 'teacher'
+        AND g.grade_level IS NOT NULL
+        ${schoolFilter}
+      GROUP BY g.grade_level
+      ORDER BY g.grade_level ASC
+    `, params);
+
+    // Format the data for grades 1-12, ensuring all grades are included with 0 counts
+    const formattedData = [];
+    for (let i = 1; i <= 12; i++) {
+      const gradeData = gradeDistribution.find(g => g.grade_id === i);
+      formattedData.push({
+        grade: i,
+        gradeName: `Grade ${i}`,
+        teacherCount: gradeData ? parseInt(gradeData.teacher_count, 10) : 0
+      });
+    }
+
+    res.json({
+      grades: formattedData,
+      totalTeachers: formattedData.reduce((sum, g) => sum + g.teacherCount, 0),
+      schoolId: schoolId || 'all'
+    });
+  } catch (error) {
+    console.error('Error fetching teacher distribution by grade:', error);
+    res.status(500).json({
+      error: 'Failed to fetch teacher distribution data',
+      code: 'FETCH_TEACHER_GRADE_DISTRIBUTION_ERROR',
+      details: error.message
+    });
+  }
+};
 
 // Get subject-wise assessment report (student assessments by schools and grades)
 export const getSubjectWiseAssignmentReport = async (req, res) => {

@@ -496,6 +496,8 @@ export interface AdminStats {
     id: number;
     code: string;
     name: string;
+    subjectId?: number | null;
+    subjectName?: string | null;
     question_count: number;
   }>;
   lexileDistribution?: Array<{
