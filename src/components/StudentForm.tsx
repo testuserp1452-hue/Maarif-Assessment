@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { studentsAPI, schoolsAPI, gradesAPI } from '../services/api';
-import { School, Grade } from '../types';
+import { School, Grade, GradeSection } from '../types';
 import { Eye, EyeOff } from 'lucide-react';
 
 interface StudentFormProps {
@@ -17,10 +17,12 @@ const StudentForm: React.FC<StudentFormProps> = ({ student, onClose, onStudentCr
     firstName: '',
     lastName: '',
     schoolId: 0,
-    gradeId: 0
+    gradeId: 0,
+    gradeSectionId: 0
   });
   const [schools, setSchools] = useState<School[]>([]);
   const [grades, setGrades] = useState<Grade[]>([]);
+  const [sections, setSections] = useState<GradeSection[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -54,7 +56,8 @@ const StudentForm: React.FC<StudentFormProps> = ({ student, onClose, onStudentCr
         firstName: student.first_name || '',
         lastName: student.last_name || '',
         schoolId: student.school_id || 0,
-        gradeId: student.grade_id || 0
+        gradeId: student.grade_id || 0,
+        gradeSectionId: student.grade_section_id || 0
       });
     } else {
       // Reset form when creating new student
@@ -64,10 +67,33 @@ const StudentForm: React.FC<StudentFormProps> = ({ student, onClose, onStudentCr
         firstName: '',
         lastName: '',
         schoolId: 0,
-        gradeId: 0
+        gradeId: 0,
+        gradeSectionId: 0
       });
     }
   }, [student]);
+
+  // Load sections when grade changes
+  useEffect(() => {
+    const loadSections = async () => {
+      if (!formData.gradeId) {
+        setSections([]);
+        setFormData(prev => ({ ...prev, gradeSectionId: 0 }));
+        return;
+      }
+      try {
+        const data = await gradesAPI.getSections(formData.gradeId);
+        setSections(data || []);
+        // If current section doesn't belong to this grade, reset
+        if (!data.find((s: GradeSection) => s.id === formData.gradeSectionId)) {
+          setFormData(prev => ({ ...prev, gradeSectionId: 0 }));
+        }
+      } catch {
+        setSections([]);
+      }
+    };
+    loadSections();
+  }, [formData.gradeId, formData.gradeSectionId]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -80,7 +106,8 @@ const StudentForm: React.FC<StudentFormProps> = ({ student, onClose, onStudentCr
           firstName: formData.firstName,
           lastName: formData.lastName,
           schoolId: formData.schoolId,
-          gradeId: formData.gradeId
+          gradeId: formData.gradeId,
+          gradeSectionId: formData.gradeSectionId || undefined
         };
         
         if (formData.password) {
@@ -90,7 +117,10 @@ const StudentForm: React.FC<StudentFormProps> = ({ student, onClose, onStudentCr
         await studentsAPI.update(student.id, updateData);
         onStudentUpdated();
       } else {
-        await studentsAPI.create(formData);
+        await studentsAPI.create({
+          ...formData,
+          gradeSectionId: formData.gradeSectionId || undefined
+        });
         onStudentCreated();
       }
       onClose();
@@ -105,7 +135,7 @@ const StudentForm: React.FC<StudentFormProps> = ({ student, onClose, onStudentCr
     const { name, value } = e.target;
     setFormData(prev => ({
       ...prev,
-      [name]: name === 'schoolId' || name === 'gradeId' ? parseInt(value) : value
+      [name]: name === 'schoolId' || name === 'gradeId' || name === 'gradeSectionId' ? parseInt(value) : value
     }));
   };
 
@@ -243,6 +273,27 @@ const StudentForm: React.FC<StudentFormProps> = ({ student, onClose, onStudentCr
               {grades.map((grade) => (
                 <option key={grade.id} value={grade.id}>
                   {grade.display_name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label htmlFor="gradeSectionId" className="block text-sm font-medium text-gray-700 mb-1">
+              Section (optional)
+            </label>
+            <select
+              id="gradeSectionId"
+              name="gradeSectionId"
+              value={formData.gradeSectionId}
+              onChange={handleChange}
+              disabled={!formData.gradeId || sections.length === 0}
+              className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-gray-100"
+            >
+              <option value={0}>{sections.length ? 'No section' : 'No sections for this grade'}</option>
+              {sections.map((section) => (
+                <option key={section.id} value={section.id}>
+                  {section.display_name}
                 </option>
               ))}
             </select>

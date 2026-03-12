@@ -1,8 +1,8 @@
 import React, { useState, useEffect } from 'react';
-import { Grade } from '../types';
+import { Grade, GradeSection } from '../types';
 import { gradesAPI } from '../services/api';
 import GradeForm from './GradeForm';
-import { Edit, Trash2, X } from 'lucide-react';
+import { Edit, Trash2, X, ChevronRight, ChevronDown } from 'lucide-react';
 
 interface GradeListProps {
   onGradeSelected?: (grade: Grade) => void;
@@ -18,12 +18,25 @@ const GradeList: React.FC<GradeListProps> = ({ onGradeSelected }) => {
   const [selectedGrades, setSelectedGrades] = useState<Set<number>>(new Set());
   const [bulkDeleting, setBulkDeleting] = useState(false);
   const [isSelectionMode, setIsSelectionMode] = useState(false);
+  const [sectionsByGrade, setSectionsByGrade] = useState<Record<number, GradeSection[]>>({});
+  const [expandedGrades, setExpandedGrades] = useState<Set<number>>(() => new Set());
 
   const fetchGrades = async () => {
     try {
       setLoading(true);
       const data = await gradesAPI.getAll();
       setGrades(data);
+      // Preload sections for all grades so we can show expand icons and child rows
+      const sectionPromises = data.map(async (g) => {
+        try {
+          const sections = await gradesAPI.getSections(g.id);
+          return [g.id, sections || []] as [number, GradeSection[]];
+        } catch {
+          return [g.id, []] as [number, GradeSection[]];
+        }
+      });
+      const sectionResults = await Promise.all(sectionPromises);
+      setSectionsByGrade(Object.fromEntries(sectionResults));
     } catch (err: any) {
       setError(err.response?.data?.error || 'Failed to fetch grades');
     } finally {
@@ -159,6 +172,15 @@ const GradeList: React.FC<GradeListProps> = ({ onGradeSelected }) => {
     return 'bg-blue-100 text-blue-800';
   };
 
+  const toggleGradeExpanded = (gradeId: number) => {
+    setExpandedGrades((prev) => {
+      const next = new Set(prev);
+      if (next.has(gradeId)) next.delete(gradeId);
+      else next.add(gradeId);
+      return next;
+    });
+  };
+
   if (loading) {
     return (
       <div className="flex justify-center items-center h-32">
@@ -291,84 +313,120 @@ const GradeList: React.FC<GradeListProps> = ({ onGradeSelected }) => {
                   const isSelected = selectedGrades.has(grade.id);
                   const isEven = index % 2 === 0;
                   return (
-                    <tr
-                      key={grade.id}
-                      className={`transition-colors ${
-                        isSelected 
-                          ? 'bg-purple-50 border-l-4 border-purple-500' 
-                          : isEven 
-                            ? 'bg-white' 
-                            : 'bg-gray-50'
-                      } hover:bg-gray-100`}
-                    >
-                      {isSelectionMode && (
+                    <React.Fragment key={grade.id}>
+                      <tr
+                        className={`transition-colors ${
+                          isSelected 
+                            ? 'bg-purple-50 border-l-4 border-purple-500' 
+                            : isEven 
+                              ? 'bg-white' 
+                              : 'bg-gray-50'
+                        } hover:bg-gray-100`}
+                      >
+                        {isSelectionMode && (
+                          <td className="px-6 py-4 whitespace-nowrap">
+                            <input
+                              type="checkbox"
+                              checked={isSelected}
+                              onChange={() => handleSelectGrade(grade.id)}
+                              className="w-4 h-4 text-blue-600 border-gray-300 rounded focus:ring-blue-500"
+                            />
+                          </td>
+                        )}
                         <td className="px-6 py-4 whitespace-nowrap">
-                          <input
-                            type="checkbox"
-                            checked={isSelected}
-                            onChange={() => handleSelectGrade(grade.id)}
-                            className="w-4 h-4 text-blue-600 border-gray-300 rounded focus:ring-blue-500"
-                          />
-                        </td>
-                      )}
-                      <td className="px-6 py-4 whitespace-nowrap">
-                        <div className="flex items-center gap-3">
-                          <div className="h-10 w-10 rounded-full bg-blue-100 flex items-center justify-center flex-shrink-0">
-                            <svg className="h-5 w-5 text-blue-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.746 0 3.332.477 4.5 1.253v13C19.832 18.477 18.246 18 16.5 18c-1.746 0-3.332.477-4.5 1.253" />
-                            </svg>
-                          </div>
-                          <div>
-                            <p className="text-sm font-semibold text-gray-900">
-                              {grade.display_name}
-                            </p>
-                          </div>
-                        </div>
-                      </td>
-                      <td className="px-6 py-4 whitespace-nowrap">
-                        <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${getGradeTypeColor(grade.grade_level)}`}>
-                          {getGradeType(grade.grade_level)}
-                        </span>
-                        {!grade.is_active && (
-                          <span className="ml-2 inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-800">
-                            Inactive
-                          </span>
-                        )}
-                      </td>
-                      <td className="px-6 py-4">
-                        <p className="text-sm text-gray-500">
-                          {grade.grade_level ? `Level ${grade.grade_level} • ` : ''}{grade.name}
-                        </p>
-                        {grade.description && (
-                          <p className="text-sm text-gray-400">
-                            {grade.description}
-                          </p>
-                        )}
-                      </td>
-                      <td className="px-6 py-4 whitespace-nowrap text-sm font-medium">
-                        <div className="flex items-center gap-3">
-                          <button
-                            onClick={() => handleEditGrade(grade)}
-                            className="text-gray-400 hover:text-blue-600 transition-colors"
-                            title="Edit grade"
-                          >
-                            <Edit className="w-4 h-4" />
-                          </button>
-                          <button
-                            onClick={() => handleDeleteGrade(grade.id)}
-                            disabled={deletingGrade === grade.id}
-                            className="text-gray-400 hover:text-red-600 disabled:opacity-50 transition-colors"
-                            title="Delete grade"
-                          >
-                            {deletingGrade === grade.id ? (
-                              <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-red-600"></div>
+                          <div className="flex items-center gap-2">
+                            {sectionsByGrade[grade.id] && sectionsByGrade[grade.id].length > 0 ? (
+                              <button
+                                type="button"
+                                onClick={() => toggleGradeExpanded(grade.id)}
+                                className="p-0.5 rounded hover:bg-gray-200 text-gray-600"
+                                aria-label={expandedGrades.has(grade.id) ? 'Collapse sections' : 'Expand sections'}
+                              >
+                                {expandedGrades.has(grade.id) ? (
+                                  <ChevronDown className="h-4 w-4" />
+                                ) : (
+                                  <ChevronRight className="h-4 w-4" />
+                                )}
+                              </button>
                             ) : (
-                              <Trash2 className="w-4 h-4" />
+                              <span className="w-4 inline-block" />
                             )}
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
+                            <div className="flex items-center gap-3">
+                              <div className="h-10 w-10 rounded-full bg-blue-100 flex items-center justify-center flex-shrink-0">
+                                <svg className="h-5 w-5 text-blue-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.746 0 3.332.477 4.5 1.253v13C19.832 18.477 18.246 18 16.5 18c-1.746 0-3.332.477-4.5 1.253" />
+                                </svg>
+                              </div>
+                              <div>
+                                <p className="text-sm font-semibold text-gray-900">
+                                  {grade.display_name}
+                                </p>
+                              </div>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="px-6 py-4 whitespace-nowrap">
+                          <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${getGradeTypeColor(grade.grade_level)}`}>
+                            {getGradeType(grade.grade_level)}
+                          </span>
+                          {!grade.is_active && (
+                            <span className="ml-2 inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-800">
+                              Inactive
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-6 py-4">
+                          <p className="text-sm text-gray-500">
+                            {grade.grade_level ? `Level ${grade.grade_level} • ` : ''}{grade.name}
+                          </p>
+                          {grade.description && (
+                            <p className="text-sm text-gray-400">
+                              {grade.description}
+                            </p>
+                          )}
+                        </td>
+                        <td className="px-6 py-4 whitespace-nowrap text-sm font-medium">
+                          <div className="flex items-center gap-3">
+                            <button
+                              onClick={() => handleEditGrade(grade)}
+                              className="text-gray-400 hover:text-blue-600 transition-colors"
+                              title="Edit grade"
+                            >
+                              <Edit className="w-4 h-4" />
+                            </button>
+                            <button
+                              onClick={() => handleDeleteGrade(grade.id)}
+                              disabled={deletingGrade === grade.id}
+                              className="text-gray-400 hover:text-red-600 disabled:opacity-50 transition-colors"
+                              title="Delete grade"
+                            >
+                              {deletingGrade === grade.id ? (
+                                <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-red-600"></div>
+                              ) : (
+                                <Trash2 className="w-4 h-4" />
+                              )}
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                      {sectionsByGrade[grade.id] && sectionsByGrade[grade.id].length > 0 && expandedGrades.has(grade.id) && (
+                        <tr className={isEven ? 'bg-white' : 'bg-gray-50'}>
+                          {isSelectionMode && <td />}
+                          <td colSpan={3} className="px-6 py-2">
+                            <div className="pl-8 flex flex-wrap gap-2 text-xs text-gray-700">
+                              {sectionsByGrade[grade.id].map((sec) => (
+                                <span
+                                  key={sec.id}
+                                  className="inline-flex items-center px-2.5 py-0.5 rounded-full border border-blue-200 bg-blue-50 text-blue-800 font-medium"
+                                >
+                                  {sec.display_name}
+                                </span>
+                              ))}
+                            </div>
+                          </td>
+                        </tr>
+                      )}
+                    </React.Fragment>
                   );
                 })}
               </tbody>

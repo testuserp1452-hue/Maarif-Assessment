@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Grade } from '../types';
+import { Grade, GradeSection } from '../types';
 import { gradesAPI } from '../services/api';
 
 interface GradeFormProps {
@@ -18,6 +18,7 @@ const GradeForm: React.FC<GradeFormProps> = ({ grade, onClose, onGradeCreated, o
     is_active: true
   });
   const [section, setSection] = useState('');
+  const [sections, setSections] = useState<GradeSection[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
@@ -25,22 +26,56 @@ const GradeForm: React.FC<GradeFormProps> = ({ grade, onClose, onGradeCreated, o
 
   useEffect(() => {
     if (grade) {
-      // Parse section from display_name if it contains a hyphen (e.g., "Grade 1-A" -> section "A")
-      const displayName = grade.display_name || '';
-      const sectionMatch = displayName.match(/^(.+?)\s*-\s*([A-Za-z0-9]+)$/);
-      const baseDisplayName = sectionMatch ? sectionMatch[1] : displayName;
-      const parsedSection = sectionMatch ? sectionMatch[2] : '';
-
       setFormData({
         name: grade.name || '',
-        display_name: baseDisplayName,
+        display_name: grade.display_name || '',
         grade_level: grade.grade_level ?? null,
         description: grade.description || '',
         is_active: grade.is_active
       });
-      setSection(parsedSection);
+      setSection('');
     }
   }, [grade]);
+
+  // Load existing sections for this grade when editing
+  useEffect(() => {
+    const loadSections = async () => {
+      if (!grade) {
+        setSections([]);
+        return;
+      }
+      try {
+        const data = await gradesAPI.getSections(grade.id);
+        setSections(data || []);
+      } catch {
+        setSections([]);
+      }
+    };
+    loadSections();
+  }, [grade]);
+
+  const handleAddSection = async () => {
+    const trimmed = section.trim();
+    if (!grade || !trimmed) return;
+    setLoading(true);
+    setError('');
+    try {
+      // Reuse grade update endpoint to upsert a section for this grade
+      const submitData = {
+        ...formData,
+        display_name: formData.display_name.trim(),
+        section: trimmed
+      };
+      await gradesAPI.update(grade.id, submitData);
+      const data = await gradesAPI.getSections(grade.id);
+      setSections(data || []);
+      setSection('');
+    } catch (err: any) {
+      setError(err.response?.data?.error || 'Failed to add section');
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -48,14 +83,10 @@ const GradeForm: React.FC<GradeFormProps> = ({ grade, onClose, onGradeCreated, o
     setError('');
 
     try {
-      // Combine display_name with section if section is provided
-      const finalDisplayName = section.trim() 
-        ? `${formData.display_name.trim()}-${section.trim()}`
-        : formData.display_name.trim();
-
       const submitData = {
         ...formData,
-        display_name: finalDisplayName
+        display_name: formData.display_name.trim(),
+        section: section.trim() || undefined
       };
 
       if (isEditing && grade) {
@@ -140,9 +171,21 @@ const GradeForm: React.FC<GradeFormProps> = ({ grade, onClose, onGradeCreated, o
           </div>
 
           <div>
-            <label htmlFor="section" className="block text-sm font-medium text-gray-700 mb-1">
-              Section
-            </label>
+            <div className="flex items-center justify-between mb-1">
+              <label htmlFor="section" className="block text-sm font-medium text-gray-700">
+                Sections
+              </label>
+              {isEditing && (
+                <button
+                  type="button"
+                  onClick={handleAddSection}
+                  disabled={loading || !section.trim()}
+                  className="text-xs font-medium text-blue-600 hover:text-blue-800 disabled:opacity-50"
+                >
+                  + Add Section
+                </button>
+              )}
+            </div>
             <input
               type="text"
               id="section"
@@ -150,13 +193,25 @@ const GradeForm: React.FC<GradeFormProps> = ({ grade, onClose, onGradeCreated, o
               value={section}
               onChange={(e) => setSection(e.target.value)}
               className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-              placeholder="e.g., A, B, C (optional)"
+              placeholder={isEditing ? 'e.g., A, B, C (add one at a time)' : 'e.g., A, B, C (optional)'}
             />
             <p className="text-xs text-gray-500 mt-1">
-              {section.trim() 
-                ? `Will create: ${formData.display_name.trim()}-${section.trim()}`
-                : 'Leave empty if no section needed'}
+              {isEditing
+                ? 'Use + Add Section to create sections for this grade. Existing sections are listed below.'
+                : 'Leave empty if no section/division is needed'}
             </p>
+            {isEditing && sections.length > 0 && (
+              <div className="mt-2 flex flex-wrap gap-2">
+                {sections.map((sec) => (
+                  <span
+                    key={sec.id}
+                    className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-blue-50 text-blue-700 border border-blue-200"
+                  >
+                    {sec.name}
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
 
           <div>

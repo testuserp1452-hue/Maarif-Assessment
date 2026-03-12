@@ -778,17 +778,22 @@ export const gradesAPI = {
     return response.data;
   },
 
+  getSections: async (gradeId: number) => {
+    const response = await api.get(`/grades/${gradeId}/sections`);
+    return response.data;
+  },
+
   getById: async (id: number): Promise<Grade> => {
     const response = await api.get(`/grades/${id}`);
     return response.data;
   },
 
-  create: async (gradeData: { name: string; display_name: string; grade_level?: number | null; description?: string; is_active?: boolean }) => {
+  create: async (gradeData: { name: string; display_name: string; grade_level?: number | null; description?: string; is_active?: boolean; section?: string }) => {
     const response = await api.post('/grades', gradeData);
     return response.data;
   },
 
-  update: async (id: number, gradeData: { name: string; display_name: string; grade_level?: number | null; description?: string; is_active?: boolean }) => {
+  update: async (id: number, gradeData: { name: string; display_name: string; grade_level?: number | null; description?: string; is_active?: boolean; section?: string }) => {
     const response = await api.put(`/grades/${id}`, gradeData);
     return response.data;
   },
@@ -1062,7 +1067,8 @@ export const studentsAPI = {
     firstName: string; 
     lastName: string; 
     schoolId: number; 
-    gradeId: number; 
+    gradeId: number;
+    gradeSectionId?: number;
   }) => {
     const response = await api.post('/admin/students', studentData);
     return response.data;
@@ -1072,7 +1078,8 @@ export const studentsAPI = {
     firstName: string; 
     lastName: string; 
     schoolId: number; 
-    gradeId: number; 
+    gradeId: number;
+    gradeSectionId?: number;
     password?: string; 
   }) => {
     const response = await api.put(`/admin/students/${id}`, studentData);

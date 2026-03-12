@@ -47,7 +47,7 @@ export const getGradeById = async (req, res) => {
 // Create new grade (admin only)
 export const createGrade = async (req, res) => {
   try {
-    const { name, display_name, grade_level, description, is_active = 1 } = req.body;
+    const { name, display_name, grade_level, description, is_active = 1, section } = req.body;
 
     // Check if grade already exists by name
     const existingGradesByName = await executeQuery(
@@ -78,6 +78,20 @@ export const createGrade = async (req, res) => {
       [result.insertId]
     );
 
+    // Optionally create a section record for this grade
+    if (section && String(section).trim() !== '') {
+      const sectionName = String(section).trim();
+      const sectionDisplayName = `${finalDisplayName}-${sectionName}`;
+      try {
+        await executeQuery(
+          'INSERT IGNORE INTO grade_sections (grade_id, name, display_name, description, is_active) VALUES (?, ?, ?, ?, 1)',
+          [result.insertId, sectionName, sectionDisplayName, description || null]
+        );
+      } catch (e) {
+        console.error('Error creating grade section:', e);
+      }
+    }
+
     res.status(201).json({
       message: 'Grade created successfully',
       grade: newGrades[0]
@@ -96,7 +110,7 @@ export const createGrade = async (req, res) => {
 export const updateGrade = async (req, res) => {
   try {
     const { id } = req.params;
-    const { name, display_name, grade_level, description, is_active } = req.body;
+    const { name, display_name, grade_level, description, is_active, section } = req.body;
 
     // Check if grade exists
     const existingGrades = await executeQuery(
@@ -133,6 +147,23 @@ export const updateGrade = async (req, res) => {
       'UPDATE grades SET name = ?, display_name = ?, grade_level = ?, description = ?, is_active = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
       [name, finalDisplayName, finalGradeLevel, description, is_active, id]
     );
+
+    // Optionally upsert a section record for this grade when section is provided
+    if (section !== undefined) {
+      const trimmed = String(section || '').trim();
+      if (trimmed) {
+        const sectionDisplayName = `${finalDisplayName}-${trimmed}`;
+        try {
+          await executeQuery(
+            'INSERT INTO grade_sections (grade_id, name, display_name, description, is_active) VALUES (?, ?, ?, ?, 1)\n             ON DUPLICATE KEY UPDATE display_name = VALUES(display_name), description = VALUES(description), is_active = VALUES(is_active)',
+            [id, trimmed, sectionDisplayName, description || null]
+          );
+        } catch (e) {
+          console.error('Error upserting grade section:', e);
+        }
+      }
+      // If trimmed is empty, we currently leave any existing sections as-is (no automatic delete).
+    }
 
     // Get updated grade
     const updatedGrades = await executeQuery(
@@ -325,6 +356,39 @@ export const getGradeStats = async (req, res) => {
     res.status(500).json({
       error: 'Failed to fetch grade statistics',
       code: 'FETCH_GRADE_STATS_ERROR'
+    });
+  }
+};
+
+// Get sections for a grade
+export const getGradeSections = async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    // Ensure grade exists (optional safety)
+    const gradeExists = await executeQuery(
+      'SELECT id FROM grades WHERE id = ?',
+      [id]
+    );
+
+    if (gradeExists.length === 0) {
+      return res.status(404).json({
+        error: 'Grade not found',
+        code: 'GRADE_NOT_FOUND'
+      });
+    }
+
+    const sections = await executeQuery(
+      'SELECT id, grade_id, name, display_name, description, is_active, created_at FROM grade_sections WHERE grade_id = ? ORDER BY name ASC',
+      [id]
+    );
+
+    res.json(sections);
+  } catch (error) {
+    console.error('Error fetching grade sections:', error);
+    res.status(500).json({
+      error: 'Failed to fetch grade sections',
+      code: 'FETCH_GRADE_SECTIONS_ERROR'
     });
   }
 };
