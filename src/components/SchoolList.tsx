@@ -3,7 +3,8 @@ import { School } from '../types';
 import { schoolsAPI } from '../services/api';
 import SchoolForm from './SchoolForm';
 import RegionForm from './RegionForm';
-import { Search, X, ChevronLeft, ChevronRight, Building, Edit, Trash2, Mail, Phone, MapPin } from 'lucide-react';
+import SchoolCSVImportModal from './SchoolCSVImportModal';
+import { Search, X, ChevronLeft, ChevronRight, Building, Edit, Trash2, Mail, Phone, MapPin, Upload } from 'lucide-react';
 
 interface SchoolListProps {
   onSchoolSelected?: (school: School) => void;
@@ -16,6 +17,7 @@ const SchoolList: React.FC<SchoolListProps> = ({ onSchoolSelected }) => {
   const [error, setError] = useState('');
   const [showSchoolForm, setShowSchoolForm] = useState(false);
   const [showRegionForm, setShowRegionForm] = useState(false);
+  const [showCSVImport, setShowCSVImport] = useState(false);
   const [editingSchool, setEditingSchool] = useState<School | null>(null);
   const [deletingSchool, setDeletingSchool] = useState<number | null>(null);
   const [selectedSchool, setSelectedSchool] = useState<School | null>(null);
@@ -240,16 +242,22 @@ const SchoolList: React.FC<SchoolListProps> = ({ onSchoolSelected }) => {
           <p className="text-sm text-gray-600 mt-1">Manage all schools in the system</p>
         </div>
         <div className="flex items-center gap-3">
-         
-        <button
-          onClick={handleAddSchool}
-          className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 flex items-center space-x-2 shadow-md"
-        >
-          <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
-          </svg>
-          <span>Add School</span>
-        </button>
+          <button
+            onClick={() => setShowCSVImport(true)}
+            className="px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 flex items-center space-x-2 shadow-md"
+          >
+            <Upload className="w-4 h-4" />
+            <span>Import CSV</span>
+          </button>
+          <button
+            onClick={handleAddSchool}
+            className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 flex items-center space-x-2 shadow-md"
+          >
+            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
+            </svg>
+            <span>Add School</span>
+          </button>
         </div>
       </div>
 
@@ -638,6 +646,17 @@ const SchoolList: React.FC<SchoolListProps> = ({ onSchoolSelected }) => {
             setShowRegionForm(false);
             // Trigger refresh in SchoolForm if it's open
             setRegionRefreshTrigger((prev: number) => prev + 1);
+          }}
+        />
+      )}
+
+      {showCSVImport && (
+        <SchoolCSVImportModal
+          isOpen={showCSVImport}
+          onClose={() => setShowCSVImport(false)}
+          onImportComplete={() => {
+            setShowCSVImport(false);
+            fetchSchools(currentPage);
           }}
         />
       )}

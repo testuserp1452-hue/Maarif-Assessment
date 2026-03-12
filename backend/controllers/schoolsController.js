@@ -427,3 +427,526 @@ export const getSchoolStats = async (req, res) => {
     });
   }
 };
+
+// Get all school admins for a school
+export const getSchoolAdmins = async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    // Check if school exists
+    const schoolExists = await executeQuery(
+      'SELECT id, name FROM schools WHERE id = ?',
+      [id]
+    );
+
+    if (schoolExists.length === 0) {
+      return res.status(404).json({
+        error: 'School not found',
+        code: 'SCHOOL_NOT_FOUND'
+      });
+    }
+
+    // Get all school admins (users with role 'school' for this school)
+    const admins = await executeQuery(`
+      SELECT 
+        u.id,
+        u.username,
+        u.first_name,
+        u.last_name,
+        u.school_id,
+        s.name as school_name
+      FROM users u
+      JOIN schools s ON u.school_id = s.id
+      WHERE u.role = 'school' AND u.school_id = ?
+      ORDER BY u.created_at DESC
+    `, [id]);
+
+    const formattedAdmins = admins.map(admin => ({
+      id: admin.id,
+      username: admin.username,
+      firstName: admin.first_name,
+      lastName: admin.last_name,
+      schoolId: admin.school_id,
+      schoolName: admin.school_name
+    }));
+
+    res.json({
+      admins: formattedAdmins
+    });
+  } catch (error) {
+    console.error('Error fetching school admins:', error);
+    res.status(500).json({
+      error: 'Failed to fetch school admins',
+      code: 'FETCH_SCHOOL_ADMINS_ERROR'
+    });
+  }
+};
+
+// Create a new school admin
+export const createSchoolAdmin = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { firstName, lastName, username, password } = req.body;
+
+    // Validate required fields
+    if (!username || !password) {
+      return res.status(400).json({
+        error: 'Username and password are required',
+        code: 'MISSING_REQUIRED_FIELDS'
+      });
+    }
+
+    // Check if school exists
+    const schoolExists = await executeQuery(
+      'SELECT id, name FROM schools WHERE id = ?',
+      [id]
+    );
+
+    if (schoolExists.length === 0) {
+      return res.status(404).json({
+        error: 'School not found',
+        code: 'SCHOOL_NOT_FOUND'
+      });
+    }
+
+    // Check if username already exists
+    const existingUser = await executeQuery(
+      'SELECT id FROM users WHERE username = ?',
+      [username]
+    );
+
+    if (existingUser.length > 0) {
+      return res.status(409).json({
+        error: 'Username already exists',
+        code: 'USERNAME_EXISTS'
+      });
+    }
+
+    // Hash password
+    const saltRounds = parseInt(process.env.BCRYPT_ROUNDS) || 12;
+    const hashedPassword = await bcrypt.hash(password, saltRounds);
+
+    // Create school admin user
+    const result = await executeQuery(
+      'INSERT INTO users (username, password, role, first_name, last_name, school_id) VALUES (?, ?, ?, ?, ?, ?)',
+      [username, hashedPassword, 'school', firstName || null, lastName || null, id]
+    );
+
+    // Get the created admin
+    const newAdmin = await executeQuery(`
+      SELECT 
+        u.id,
+        u.username,
+        u.first_name,
+        u.last_name,
+        u.school_id,
+        s.name as school_name
+      FROM users u
+      JOIN schools s ON u.school_id = s.id
+      WHERE u.id = ?
+    `, [result.insertId]);
+
+    const admin = newAdmin[0];
+    const formattedAdmin = {
+      id: admin.id,
+      username: admin.username,
+      firstName: admin.first_name,
+      lastName: admin.last_name,
+      schoolId: admin.school_id,
+      schoolName: admin.school_name
+    };
+
+    res.status(201).json({
+      message: 'School admin created successfully',
+      admin: formattedAdmin
+    });
+  } catch (error) {
+    console.error('Error creating school admin:', error);
+    res.status(500).json({
+      error: 'Failed to create school admin',
+      code: 'CREATE_SCHOOL_ADMIN_ERROR'
+    });
+  }
+};
+
+// Update a school admin
+export const updateSchoolAdmin = async (req, res) => {
+  try {
+    const { adminId } = req.params;
+    const { firstName, lastName, username, password } = req.body;
+
+    // Check if admin exists
+    const existingAdmin = await executeQuery(
+      'SELECT id, school_id FROM users WHERE id = ? AND role = "school"',
+      [adminId]
+    );
+
+    if (existingAdmin.length === 0) {
+      return res.status(404).json({
+        error: 'School admin not found',
+        code: 'SCHOOL_ADMIN_NOT_FOUND'
+      });
+    }
+
+    // Check if username is being changed and if it's already taken
+    if (username) {
+      const usernameCheck = await executeQuery(
+        'SELECT id FROM users WHERE username = ? AND id != ?',
+        [username, adminId]
+      );
+
+      if (usernameCheck.length > 0) {
+        return res.status(409).json({
+          error: 'Username already exists',
+          code: 'USERNAME_EXISTS'
+        });
+      }
+    }
+
+    // Build update query dynamically
+    const updates = [];
+    const values = [];
+
+    if (firstName !== undefined) {
+      updates.push('first_name = ?');
+      values.push(firstName || null);
+    }
+    if (lastName !== undefined) {
+      updates.push('last_name = ?');
+      values.push(lastName || null);
+    }
+    if (username) {
+      updates.push('username = ?');
+      values.push(username);
+    }
+    if (password) {
+      const saltRounds = parseInt(process.env.BCRYPT_ROUNDS) || 12;
+      const hashedPassword = await bcrypt.hash(password, saltRounds);
+      updates.push('password = ?');
+      values.push(hashedPassword);
+    }
+
+    if (updates.length === 0) {
+      return res.status(400).json({
+        error: 'No fields to update',
+        code: 'NO_UPDATE_FIELDS'
+      });
+    }
+
+    values.push(adminId);
+    await executeQuery(
+      `UPDATE users SET ${updates.join(', ')} WHERE id = ?`,
+      values
+    );
+
+    // Get updated admin
+    const updatedAdmin = await executeQuery(`
+      SELECT 
+        u.id,
+        u.username,
+        u.first_name,
+        u.last_name,
+        u.school_id,
+        s.name as school_name
+      FROM users u
+      JOIN schools s ON u.school_id = s.id
+      WHERE u.id = ?
+    `, [adminId]);
+
+    const admin = updatedAdmin[0];
+    const formattedAdmin = {
+      id: admin.id,
+      username: admin.username,
+      firstName: admin.first_name,
+      lastName: admin.last_name,
+      schoolId: admin.school_id,
+      schoolName: admin.school_name
+    };
+
+    res.json({
+      message: 'School admin updated successfully',
+      admin: formattedAdmin
+    });
+  } catch (error) {
+    console.error('Error updating school admin:', error);
+    res.status(500).json({
+      error: 'Failed to update school admin',
+      code: 'UPDATE_SCHOOL_ADMIN_ERROR'
+    });
+  }
+};
+
+// Delete a school admin
+export const deleteSchoolAdmin = async (req, res) => {
+  try {
+    const { adminId } = req.params;
+
+    // Check if admin exists
+    const existingAdmin = await executeQuery(
+      'SELECT id, school_id FROM users WHERE id = ? AND role = "school"',
+      [adminId]
+    );
+
+    if (existingAdmin.length === 0) {
+      return res.status(404).json({
+        error: 'School admin not found',
+        code: 'SCHOOL_ADMIN_NOT_FOUND'
+      });
+    }
+
+    // Delete the admin
+    await executeQuery(
+      'DELETE FROM users WHERE id = ? AND role = "school"',
+      [adminId]
+    );
+
+    res.json({
+      message: 'School admin deleted successfully'
+    });
+  } catch (error) {
+    console.error('Error deleting school admin:', error);
+    res.status(500).json({
+      error: 'Failed to delete school admin',
+      code: 'DELETE_SCHOOL_ADMIN_ERROR'
+    });
+  }
+};
+
+// Reset a school admin password (returns plaintext once)
+export const resetSchoolAdminPassword = async (req, res) => {
+  try {
+    const { adminId } = req.params;
+
+    // Check if admin exists
+    const existingAdmin = await executeQuery(
+      'SELECT id FROM users WHERE id = ? AND role = "school"',
+      [adminId]
+    );
+
+    if (existingAdmin.length === 0) {
+      return res.status(404).json({
+        error: 'School admin not found',
+        code: 'SCHOOL_ADMIN_NOT_FOUND'
+      });
+    }
+
+    // Generate new password
+    const newPassword = crypto.randomBytes(8).toString('hex');
+    const saltRounds = parseInt(process.env.BCRYPT_ROUNDS) || 12;
+    const hashedPassword = await bcrypt.hash(newPassword, saltRounds);
+
+    await executeQuery(
+      'UPDATE users SET password = ? WHERE id = ? AND role = "school"',
+      [hashedPassword, adminId]
+    );
+
+    return res.json({
+      message: 'Password reset successfully',
+      adminId: Number(adminId),
+      password: newPassword
+    });
+  } catch (error) {
+    console.error('Error resetting school admin password:', error);
+    res.status(500).json({
+      error: 'Failed to reset school admin password',
+      code: 'RESET_SCHOOL_ADMIN_PASSWORD_ERROR'
+    });
+  }
+};
+
+// Import schools from CSV
+export const importSchoolsFromCSV = async (req, res) => {
+  try {
+    const { schools } = req.body;
+
+    if (!Array.isArray(schools) || schools.length === 0) {
+      return res.status(400).json({
+        error: 'Invalid schools data. Expected an array of schools.',
+        code: 'INVALID_SCHOOLS_DATA'
+      });
+    }
+
+    const results = {
+      success: 0,
+      failed: 0,
+      errors: [],
+      credentials: [] // Store credentials for successful imports
+    };
+
+    // Get all school types and regions for lookup
+    const schoolTypes = await executeQuery('SELECT id, name FROM school_types');
+    const regions = await executeQuery('SELECT id, name FROM regions');
+    
+    const schoolTypeMap = {};
+    schoolTypes.forEach(st => {
+      schoolTypeMap[st.name.toLowerCase()] = st.id;
+    });
+    
+    const regionMap = {};
+    regions.forEach(r => {
+      regionMap[r.name.toLowerCase()] = r.id;
+    });
+
+    for (let i = 0; i < schools.length; i++) {
+      const schoolData = schools[i];
+      const rowNumber = i + 2; // +2 because row 1 is header, and arrays are 0-indexed
+
+      try {
+        // Validate required fields
+        if (!schoolData.name || !schoolData.name.trim()) {
+          results.failed++;
+          results.errors.push({
+            row: rowNumber,
+            error: 'School name is required'
+          });
+          continue;
+        }
+
+        const name = schoolData.name.trim();
+        const address = schoolData.address?.trim() || null;
+        const contactEmail = schoolData.contactEmail?.trim() || null;
+        const contactPhone = schoolData.contactPhone?.trim() || null;
+        
+        // Find school type ID
+        let schoolTypeId = null;
+        if (schoolData.schoolType) {
+          const schoolTypeName = schoolData.schoolType.trim().toLowerCase();
+          schoolTypeId = schoolTypeMap[schoolTypeName] || null;
+
+          // If school type doesn't exist, create it (so CSV can introduce new types)
+          if (!schoolTypeId && schoolTypeName) {
+            try {
+              const insertTypeResult = await executeQuery(
+                'INSERT INTO school_types (name) VALUES (?)',
+                [schoolData.schoolType.trim()]
+              );
+              schoolTypeId = insertTypeResult.insertId;
+              schoolTypeMap[schoolTypeName] = schoolTypeId;
+            } catch (typeErr) {
+              // If duplicate due to race, re-fetch and continue
+              if (typeErr?.code === 'ER_DUP_ENTRY') {
+                const existingType = await executeQuery(
+                  'SELECT id FROM school_types WHERE LOWER(name) = LOWER(?) LIMIT 1',
+                  [schoolData.schoolType.trim()]
+                );
+                if (existingType.length > 0) {
+                  schoolTypeId = existingType[0].id;
+                  schoolTypeMap[schoolTypeName] = schoolTypeId;
+                }
+              } else {
+                console.error(`Error creating school type "${schoolData.schoolType}" during import:`, typeErr);
+              }
+            }
+          }
+        }
+
+        // Find region ID
+        let regionId = null;
+        if (schoolData.region) {
+          const regionName = schoolData.region.trim().toLowerCase();
+          regionId = regionMap[regionName] || null;
+        }
+
+        // Generate username if not provided
+        let schoolUsername = schoolData.username?.trim();
+        if (!schoolUsername) {
+          const namePart = name.toLowerCase().replace(/[^a-z0-9]/g, '_').substring(0, 20);
+          schoolUsername = `school_${namePart}`;
+        }
+
+        // Generate password if not provided
+        let tempPassword = schoolData.password?.trim();
+        if (!tempPassword) {
+          tempPassword = crypto.randomBytes(8).toString('hex');
+        }
+
+        // Check if username already exists
+        const existingUsers = await executeQuery(
+          'SELECT id FROM users WHERE username = ?',
+          [schoolUsername]
+        );
+
+        if (existingUsers.length > 0) {
+          // Append timestamp to make it unique
+          schoolUsername = `${schoolUsername}_${Date.now()}`;
+        }
+
+        // Insert school
+        const result = await executeQuery(
+          'INSERT INTO schools (name, address, contact_email, contact_phone, school_type_id) VALUES (?, ?, ?, ?, ?)',
+          [name, address, contactEmail, contactPhone, schoolTypeId]
+        );
+
+        const schoolId = result.insertId;
+
+        // Hash password
+        const saltRounds = parseInt(process.env.BCRYPT_ROUNDS) || 12;
+        const hashedPassword = await bcrypt.hash(tempPassword, saltRounds);
+
+        // Create school user account
+        let adminUserId = null;
+        try {
+          const userResult = await executeQuery(
+            'INSERT INTO users (username, password, role, first_name, last_name, school_id) VALUES (?, ?, ?, ?, ?, ?)',
+            [schoolUsername, hashedPassword, 'school', name, 'Administrator', schoolId]
+          );
+          adminUserId = userResult.insertId;
+        } catch (userError) {
+          console.error(`Error creating school user account for ${name}:`, userError);
+          // Continue without failing
+        }
+
+        // Assign region to school if provided
+        if (regionId) {
+          try {
+            await executeQuery(
+              'INSERT INTO school_regions (school_id, region_id) VALUES (?, ?)',
+              [schoolId, regionId]
+            );
+          } catch (err) {
+            // Ignore duplicate key errors
+            if (err.code !== 'ER_DUP_ENTRY') {
+              console.error(`Error assigning region to school ${name}:`, err);
+            }
+          }
+        }
+
+        // Store password and admin ID for response
+        if (adminUserId) {
+          if (!results.credentials) {
+            results.credentials = [];
+          }
+          results.credentials.push({
+            adminId: adminUserId,
+            schoolId: schoolId,
+            username: schoolUsername,
+            password: tempPassword
+          });
+        }
+
+        results.success++;
+      } catch (error) {
+        results.failed++;
+        results.errors.push({
+          row: rowNumber,
+          error: error.message || 'Failed to import school'
+        });
+        console.error(`Error importing school at row ${rowNumber}:`, error);
+      }
+    }
+
+    res.json({
+      success: results.success,
+      failed: results.failed,
+      errors: results.errors,
+      // return credentials so frontend can store passwords for visibility in School Admin list
+      credentials: results.credentials || []
+    });
+  } catch (error) {
+    console.error('Error importing schools from CSV:', error);
+    res.status(500).json({
+      error: 'Failed to import schools from CSV',
+      code: 'IMPORT_SCHOOLS_ERROR'
+    });
+  }
+};

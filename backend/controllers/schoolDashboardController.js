@@ -1,4 +1,5 @@
 import { executeQuery } from '../config/database.js';
+import { generateFocusBandRecommendation } from '../utils/geminiService.js';
 
 // Get school dashboard overview (for school role users)
 export const getSchoolDashboard = async (req, res) => {
@@ -202,6 +203,152 @@ export const getSchoolReportsByGrade = async (req, res) => {
     res.status(500).json({
       error: 'Failed to fetch school reports',
       code: 'FETCH_SCHOOL_REPORTS_ERROR'
+    });
+  }
+};
+
+// Get school growth snapshot with AI recommendations
+export const getSchoolGrowthSnapshot = async (req, res) => {
+  try {
+    const user = req.user;
+    const schoolId = user.school_id;
+
+    if (!schoolId) {
+      return res.status(400).json({
+        error: 'School ID not found',
+        code: 'SCHOOL_ID_MISSING'
+      });
+    }
+
+    // Get current and previous term averages for growth calculation
+    const currentTerm = await executeQuery(`
+      SELECT 
+        AVG(a.rit_score) as current_avg,
+        COUNT(DISTINCT a.id) as current_count
+      FROM assessments a
+      JOIN users u ON a.student_id = u.id
+      WHERE u.school_id = ? 
+        AND a.rit_score IS NOT NULL
+        AND a.date_taken >= DATE_SUB(NOW(), INTERVAL 3 MONTH)
+    `, [schoolId]);
+
+    const previousTerm = await executeQuery(`
+      SELECT 
+        AVG(a.rit_score) as previous_avg,
+        COUNT(DISTINCT a.id) as previous_count
+      FROM assessments a
+      JOIN users u ON a.student_id = u.id
+      WHERE u.school_id = ? 
+        AND a.rit_score IS NOT NULL
+        AND a.date_taken >= DATE_SUB(NOW(), INTERVAL 6 MONTH)
+        AND a.date_taken < DATE_SUB(NOW(), INTERVAL 3 MONTH)
+    `, [schoolId]);
+
+    // Get students on track (above average or improving)
+    const onTrackStudents = await executeQuery(`
+      SELECT COUNT(DISTINCT u.id) as on_track_count
+      FROM users u
+      JOIN assessments a ON u.id = a.student_id
+      WHERE u.school_id = ? 
+        AND u.role = 'student'
+        AND a.rit_score IS NOT NULL
+        AND a.rit_score >= (
+          SELECT AVG(a2.rit_score) 
+          FROM assessments a2 
+          JOIN users u2 ON a2.student_id = u2.id 
+          WHERE u2.school_id = ? AND a2.rit_score IS NOT NULL
+        )
+    `, [schoolId, schoolId]);
+
+    // Get score band distribution
+    const scoreBands = await executeQuery(`
+      SELECT 
+        CASE 
+          WHEN a.rit_score < 160 THEN 'Very Low'
+          WHEN a.rit_score < 180 THEN 'Low'
+          WHEN a.rit_score < 220 THEN 'Medium'
+          WHEN a.rit_score < 260 THEN 'High'
+          ELSE 'Very High'
+        END as band,
+        COUNT(*) as count
+      FROM assessments a
+      JOIN users u ON a.student_id = u.id
+      WHERE u.school_id = ? AND a.rit_score IS NOT NULL
+      GROUP BY band
+    `, [schoolId]);
+
+    const totalAssessments = scoreBands.reduce((sum, b) => sum + (b.count || 0), 0);
+    const bandData = [
+      { label: 'Very Low', range: '< 160', value: 0, percent: 0 },
+      { label: 'Low', range: '160 - 179', value: 0, percent: 0 },
+      { label: 'Medium', range: '180 - 219', value: 0, percent: 0 },
+      { label: 'High', range: '220 - 259', value: 0, percent: 0 },
+      { label: 'Very High', range: '≥ 260', value: 0, percent: 0 }
+    ];
+
+    scoreBands.forEach(b => {
+      const band = bandData.find(bd => bd.label === b.band);
+      if (band) {
+        band.value = b.count || 0;
+        band.percent = totalAssessments > 0 ? Math.round((band.value / totalAssessments) * 100) : 0;
+      }
+    });
+
+    // Get school name
+    const school = await executeQuery('SELECT name FROM schools WHERE id = ?', [schoolId]);
+    const schoolName = school[0]?.name || 'School';
+
+    // Get total students
+    const totalStudents = await executeQuery(`
+      SELECT COUNT(*) as count FROM users WHERE school_id = ? AND role = 'student'
+    `, [schoolId]);
+
+    const totalStudentsCount = totalStudents[0]?.count || 0;
+    const currentAvg = currentTerm[0]?.current_avg || 0;
+    const previousAvg = previousTerm[0]?.previous_avg || 0;
+    const growthPoints = Math.round((currentAvg - previousAvg) || 0);
+    const onTrackCount = onTrackStudents[0]?.on_track_count || 0;
+
+    // Generate AI recommendation
+    let aiRecommendation;
+    try {
+      aiRecommendation = await generateFocusBandRecommendation({
+        scoreBands: bandData,
+        totalStudents: totalStudentsCount,
+        averageRIT: currentAvg,
+        schoolName
+      });
+    } catch (error) {
+      console.error('Error generating AI recommendation:', error);
+      // Fallback
+      const sorted = [...bandData].sort((a, b) => (b.value || 0) - (a.value || 0));
+      const topBand = sorted[0];
+      aiRecommendation = {
+        focusBand: topBand?.label || 'Medium',
+        recommendation: `Focus on the ${topBand?.label || 'Medium'} growth band which has the highest number of students (${topBand?.value || 0} students, ${topBand?.percent || 0}%).`,
+        priority: topBand?.value > totalStudentsCount * 0.3 ? 'High' : 'Medium'
+      };
+    }
+
+    res.json({
+      growthVsLastTerm: {
+        points: growthPoints,
+        currentAverage: Math.round(currentAvg),
+        previousAverage: previousAvg ? Math.round(previousAvg) : null
+      },
+      onTrackStudents: {
+        count: onTrackCount,
+        total: totalStudentsCount,
+        percentage: totalStudentsCount > 0 ? Math.round((onTrackCount / totalStudentsCount) * 100) : 0
+      },
+      focusBand: aiRecommendation
+    });
+
+  } catch (error) {
+    console.error('Error fetching school growth snapshot:', error);
+    res.status(500).json({
+      error: 'Failed to fetch school growth snapshot',
+      code: 'FETCH_GROWTH_SNAPSHOT_ERROR'
     });
   }
 };

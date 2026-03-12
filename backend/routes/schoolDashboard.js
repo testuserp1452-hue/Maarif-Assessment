@@ -3,7 +3,8 @@ import { authenticateToken, authorizeRole } from '../middleware/auth.js';
 import {
   getSchoolDashboard,
   getSchoolReportsByGrade,
-  getSchoolStudentComparisons
+  getSchoolStudentComparisons,
+  getSchoolGrowthSnapshot
 } from '../controllers/schoolDashboardController.js';
 
 const router = express.Router();
@@ -15,5 +16,6 @@ router.use(authorizeRole(['school']));
 router.get('/dashboard', getSchoolDashboard);
 router.get('/reports', getSchoolReportsByGrade);
 router.get('/comparisons', getSchoolStudentComparisons);
+router.get('/growth-snapshot', getSchoolGrowthSnapshot);
 
 export default router;
