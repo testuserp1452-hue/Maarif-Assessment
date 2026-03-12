@@ -237,6 +237,12 @@ export const adminAPI = {
     return response.data;
   },
 
+  getTeacherDistributionByGrade: async (schoolId?: number) => {
+    const params = schoolId ? { schoolId } : {};
+    const response = await api.get('/admin/teacher-distribution-by-grade', { params });
+    return response.data;
+  },
+
   getDistributionData: async () => {
     const response = await api.get('/admin/distribution-data');
     return response.data;
@@ -701,6 +707,17 @@ export const teachersAPI = {
     return response.data;
   },
 
+  update: async (teacherId: number, teacherData: {
+    firstName?: string;
+    lastName?: string;
+    username?: string;
+    password?: string;
+    gradeIds?: number[];
+  }) => {
+    const response = await api.put(`/teachers/${teacherId}`, teacherData);
+    return response.data;
+  },
+
   updateGrades: async (teacherId: number, gradeIds: number[]) => {
     const response = await api.put(`/teachers/${teacherId}/grades`, { gradeIds });
     return response.data;
@@ -763,6 +780,16 @@ export const teacherDashboardAPI = {
     if (filters?.gradeId) params.append('gradeId', filters.gradeId.toString());
     if (filters?.subjectId) params.append('subjectId', filters.subjectId.toString());
     const response = await api.get(`/teacher/comparisons?${params}`);
+    return response.data;
+  },
+
+  getStudents: async (gradeId: number) => {
+    const response = await api.get(`/teacher/students?gradeId=${gradeId}`);
+    return response.data;
+  },
+
+  getDetailedReport: async (assessmentId: number, studentId: number) => {
+    const response = await api.get(`/teacher/detailed-report/${assessmentId}/${studentId}`);
     return response.data;
   }
 };

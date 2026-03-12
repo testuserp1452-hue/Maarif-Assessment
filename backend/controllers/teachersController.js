@@ -215,6 +215,167 @@ export const createTeacher = async (req, res) => {
   }
 };
 
+// Update teacher information (firstName, lastName, username, password, grades)
+export const updateTeacher = async (req, res) => {
+  try {
+    const { teacherId } = req.params;
+    const { firstName, lastName, username, password, gradeIds } = req.body;
+    const user = req.user;
+
+    // Verify teacher exists
+    const teachers = await executeQuery(
+      'SELECT id, school_id, username FROM users WHERE id = ? AND role = "teacher"',
+      [teacherId]
+    );
+
+    if (teachers.length === 0) {
+      return res.status(404).json({
+        error: 'Teacher not found',
+        code: 'TEACHER_NOT_FOUND'
+      });
+    }
+
+    const teacher = teachers[0];
+
+    // If user is school role, verify they can manage this teacher
+    if (user.role === 'school' && user.school_id !== teacher.school_id) {
+      return res.status(403).json({
+        error: 'Access denied',
+        code: 'ACCESS_DENIED'
+      });
+    }
+
+    // Build update query dynamically based on provided fields
+    const updates = [];
+    const values = [];
+
+    if (firstName !== undefined) {
+      updates.push('first_name = ?');
+      values.push(firstName || null);
+    }
+
+    if (lastName !== undefined) {
+      updates.push('last_name = ?');
+      values.push(lastName || null);
+    }
+
+    if (username !== undefined && username !== teacher.username) {
+      // Check if new username already exists
+      const existingUsers = await executeQuery(
+        'SELECT id FROM users WHERE username = ? AND id != ?',
+        [username, teacherId]
+      );
+
+      if (existingUsers.length > 0) {
+        return res.status(409).json({
+          error: 'Username already exists',
+          code: 'USERNAME_EXISTS'
+        });
+      }
+
+      updates.push('username = ?');
+      values.push(username);
+    }
+
+    if (password !== undefined && password.trim() !== '') {
+      // Hash new password
+      const saltRounds = parseInt(process.env.BCRYPT_ROUNDS) || 12;
+      const hashedPassword = await bcrypt.hash(password, saltRounds);
+      updates.push('password = ?');
+      values.push(hashedPassword);
+    }
+
+    // Update user record if there are any changes
+    if (updates.length > 0) {
+      updates.push('updated_at = CURRENT_TIMESTAMP');
+      values.push(teacherId);
+
+      await executeQuery(
+        `UPDATE users SET ${updates.join(', ')} WHERE id = ?`,
+        values
+      );
+    }
+
+    // Update grade assignments if provided
+    if (gradeIds !== undefined) {
+      // Remove all existing grade assignments
+      await executeQuery(
+        'DELETE FROM teacher_grade_assignments WHERE teacher_id = ?',
+        [teacherId]
+      );
+
+      // Add new grade assignments
+      if (Array.isArray(gradeIds) && gradeIds.length > 0) {
+        for (const gradeId of gradeIds) {
+          // Verify grade exists
+          const grades = await executeQuery(
+            'SELECT id FROM grades WHERE id = ?',
+            [gradeId]
+          );
+
+          if (grades.length > 0) {
+            await executeQuery(
+              'INSERT INTO teacher_grade_assignments (teacher_id, grade_id, school_id) VALUES (?, ?, ?)',
+              [teacherId, gradeId, teacher.school_id]
+            );
+          }
+        }
+      }
+    }
+
+    // Get updated teacher with grades
+    const updatedTeachers = await executeQuery(`
+      SELECT 
+        u.id,
+        u.username,
+        u.first_name,
+        u.last_name,
+        u.role,
+        u.created_at,
+        s.name as school_name,
+        s.id as school_id,
+        GROUP_CONCAT(DISTINCT g.id ORDER BY g.id) as grade_ids,
+        GROUP_CONCAT(DISTINCT g.display_name ORDER BY g.id SEPARATOR ', ') as grade_names
+      FROM users u
+      LEFT JOIN schools s ON u.school_id = s.id
+      LEFT JOIN teacher_grade_assignments tga ON u.id = tga.teacher_id
+      LEFT JOIN grades g ON tga.grade_id = g.id
+      WHERE u.id = ?
+      GROUP BY u.id, u.username, u.first_name, u.last_name, u.role, u.created_at, s.name, s.id
+    `, [teacherId]);
+
+    const updatedTeacher = updatedTeachers[0];
+    const formattedTeacher = {
+      id: updatedTeacher.id,
+      username: updatedTeacher.username,
+      firstName: updatedTeacher.first_name,
+      lastName: updatedTeacher.last_name,
+      role: updatedTeacher.role,
+      school: {
+        id: updatedTeacher.school_id,
+        name: updatedTeacher.school_name
+      },
+      grades: updatedTeacher.grade_ids ? updatedTeacher.grade_ids.split(',').map((id, idx) => ({
+        id: parseInt(id),
+        name: updatedTeacher.grade_names.split(', ')[idx]
+      })) : [],
+      createdAt: updatedTeacher.created_at
+    };
+
+    res.json({
+      message: 'Teacher updated successfully',
+      teacher: formattedTeacher
+    });
+
+  } catch (error) {
+    console.error('Error updating teacher:', error);
+    res.status(500).json({
+      error: 'Failed to update teacher',
+      code: 'UPDATE_TEACHER_ERROR'
+    });
+  }
+};
+
 // Update teacher grade assignments
 export const updateTeacherGrades = async (req, res) => {
   try {
@@ -311,7 +472,15 @@ export const deleteTeacher = async (req, res) => {
       });
     }
 
-    // Delete teacher (cascade will handle grade assignments)
+    // Explicitly remove grade assignments for this teacher to ensure
+    // teacher distribution counts are updated correctly even if there
+    // is no ON DELETE CASCADE on the foreign key.
+    await executeQuery(
+      'DELETE FROM teacher_grade_assignments WHERE teacher_id = ?',
+      [teacherId]
+    );
+
+    // Delete teacher user record
     await executeQuery(
       'DELETE FROM users WHERE id = ?',
       [teacherId]

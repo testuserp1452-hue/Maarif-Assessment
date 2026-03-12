@@ -6,9 +6,11 @@ interface AdminStatsCardProps {
   stats: AdminStats;
   /** The currently selected subject name (used to decide whether to show Lexile stats). */
   subjectName?: string | null;
+  /** The currently selected subject id (used to filter competency distribution by subject). */
+  subjectId?: number | null;
 }
 
-const AdminStatsCard: React.FC<AdminStatsCardProps> = ({ stats, subjectName }) => {
+const AdminStatsCard: React.FC<AdminStatsCardProps> = ({ stats, subjectName, subjectId }) => {
   const COLORS = ['#3B82F6', '#10B981', '#F59E0B', '#EF4444'];
   const [questionDistView, setQuestionDistView] = useState<'difficulty' | 'dok'>('difficulty');
 
@@ -37,6 +39,27 @@ const AdminStatsCard: React.FC<AdminStatsCardProps> = ({ stats, subjectName }) =
       barFill: '#3B82F6'
     };
   }, [questionDistView, hasDok, stats.difficultyDistribution, stats.dokDistribution]);
+
+  const competencyChartData = useMemo(() => {
+    const all = (stats.competencyDistribution || []).filter(c =>
+      !subjectId || !c.subjectId || c.subjectId === subjectId
+    );
+    if (all.length === 0) return [];
+
+    const sorted = [...all].sort((a, b) => (b.question_count || 0) - (a.question_count || 0));
+    const top = sorted.slice(0, 12); // show top 12 competencies for readability
+    const total = sorted.reduce((sum, c) => sum + (c.question_count || 0), 0);
+
+    return top.map(c => {
+      const count = c.question_count || 0;
+      const pct = total > 0 ? (count / total) * 100 : 0;
+      return {
+        ...c,
+        displayName: c.code ? `${c.code} - ${c.name}` : c.name,
+        percentage: Number(pct.toFixed(1))
+      };
+    });
+  }, [stats.competencyDistribution, subjectId]);
 
   return (
     <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-6 mt-6">
@@ -95,31 +118,61 @@ const AdminStatsCard: React.FC<AdminStatsCardProps> = ({ stats, subjectName }) =
       </div>
 
       {/* Competency Distribution */}
-      {stats.competencyDistribution && stats.competencyDistribution.length > 0 && (
+      {competencyChartData && competencyChartData.length > 0 && (
         <div>
-          <h4 className="text-sm font-medium text-gray-700 mb-3">Questions by Competency</h4>
-          <ResponsiveContainer width="100%" height={Math.min(400, stats.competencyDistribution.length * 30)}>
+          <h4 className="text-sm font-medium text-gray-700 mb-1">Questions by Competency</h4>
+          <p className="text-[11px] text-gray-500 mb-3">
+            Top {competencyChartData.length} competencies by question count for the selected subject.
+          </p>
+          {/* Make graph height adapt to number of competency rows so labels/bars don't feel cramped */}
+          <ResponsiveContainer
+            width="100%"
+            height={Math.max(260, competencyChartData.length * 28 + 40)}
+          >
             <BarChart 
-              data={stats.competencyDistribution.map(c => ({
-                ...c,
-                displayName: c.code ? `${c.code} - ${c.name}` : c.name
-              }))} 
+              data={competencyChartData}
               layout="vertical" 
-              margin={{ left: 10, right: 20, top: 5, bottom: 5 }}
+              margin={{ left: 10, right: 40, top: 5, bottom: 5 }}
             >
               <CartesianGrid strokeDasharray="3 3" />
-              <XAxis type="number" />
+              <XAxis
+                type="number"
+                tick={{ fontSize: 10 }}
+              />
               <YAxis 
                 dataKey="displayName"
                 type="category" 
-                width={200}
+                width={230}
                 tick={{ fontSize: 10 }}
               />
               <Tooltip 
-                formatter={(value: number) => [value, 'Questions']}
+                formatter={(value: number, _name: any, props: any) => {
+                  const pct =
+                    props && props.payload && typeof props.payload.percentage === 'number'
+                      ? `${props.payload.percentage}%`
+                      : '';
+                  return [`${value} questions ${pct ? `(${pct})` : ''}`, 'Questions'];
+                }}
                 labelFormatter={(label) => `Competency: ${label}`}
               />
-              <Bar dataKey="question_count" fill="#10B981" radius={[0, 4, 4, 0]} />
+              <Bar
+                dataKey="question_count"
+                fill="#10B981"
+                radius={[0, 3, 3, 0]}
+                barSize={8}
+                label={{
+                  position: 'right',
+                  formatter: (value: number, _name: any, props: any) => {
+                    const pct =
+                      props && props.payload && typeof props.payload.percentage === 'number'
+                        ? props.payload.percentage
+                        : null;
+                    return pct != null ? `${value} (${pct}%)` : String(value);
+                  },
+                  fontSize: 10,
+                  fill: '#374151'
+                }}
+              />
             </BarChart>
           </ResponsiveContainer>
         </div>

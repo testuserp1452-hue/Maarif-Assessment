@@ -43,6 +43,7 @@ import {
   getCompletionRateBySchoolType,
   getMonthlyTrends,
   getStudentDistributionByGrade,
+  getTeacherDistributionByGrade,
   getStudentAssessmentResponses,
   getLexileProgressionAdmin,
   getStudentLatestLexileAssessment,
@@ -74,6 +75,7 @@ router.get('/assessment-completion-by-grade', getAssessmentCompletionByGrade);
 router.get('/completion-rate-by-school-type', getCompletionRateBySchoolType);
 router.get('/monthly-trends', getMonthlyTrends);
 router.get('/student-distribution-by-grade', getStudentDistributionByGrade);
+router.get('/teacher-distribution-by-grade', getTeacherDistributionByGrade);
 router.get('/subject-wise-assignment-report', getSubjectWiseAssignmentReport);
 
 // Students

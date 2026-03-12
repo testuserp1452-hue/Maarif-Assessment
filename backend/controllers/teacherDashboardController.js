@@ -328,3 +328,411 @@ export const getTeacherStudentComparisons = async (req, res) => {
     });
   }
 };
+
+// Get students for a specific grade
+export const getTeacherStudentsByGrade = async (req, res) => {
+  try {
+    const user = req.user;
+    const teacherId = user.id;
+    const { gradeId } = req.query;
+
+    if (user.role !== 'teacher') {
+      return res.status(403).json({
+        error: 'Access denied',
+        code: 'ACCESS_DENIED'
+      });
+    }
+
+    if (!gradeId) {
+      return res.status(400).json({
+        error: 'Grade ID is required',
+        code: 'MISSING_GRADE_ID'
+      });
+    }
+
+    // Verify teacher has access to this grade
+    const gradeAccess = await executeQuery(
+      'SELECT grade_id FROM teacher_grade_assignments WHERE teacher_id = ? AND grade_id = ?',
+      [teacherId, gradeId]
+    );
+
+    if (gradeAccess.length === 0) {
+      return res.status(403).json({
+        error: 'Access denied to this grade',
+        code: 'GRADE_ACCESS_DENIED'
+      });
+    }
+
+    // Get all students in this grade for the teacher's school
+    const students = await executeQuery(`
+      SELECT 
+        u.id,
+        u.first_name,
+        u.last_name,
+        u.username,
+        g.id as grade_id,
+        g.display_name as grade_name,
+        COUNT(DISTINCT a.id) as assessment_count,
+        AVG(a.rit_score) as average_rit_score,
+        MAX(a.rit_score) as max_rit_score,
+        MIN(a.rit_score) as min_rit_score
+      FROM users u
+      LEFT JOIN assessments a ON u.id = a.student_id AND a.rit_score IS NOT NULL
+      JOIN grades g ON u.grade_id = g.id
+      WHERE u.school_id = ? AND u.grade_id = ? AND u.role = 'student'
+      GROUP BY u.id, u.first_name, u.last_name, u.username, g.id, g.display_name
+      ORDER BY u.last_name, u.first_name
+    `, [user.school_id, gradeId]);
+
+    res.json({
+      students: students.map(s => ({
+        id: s.id,
+        firstName: s.first_name,
+        lastName: s.last_name,
+        username: s.username,
+        grade: {
+          id: s.grade_id,
+          name: s.grade_name
+        },
+        assessmentCount: s.assessment_count || 0,
+        averageRitScore: s.average_rit_score ? parseFloat(s.average_rit_score) : null,
+        maxRitScore: s.max_rit_score ? parseFloat(s.max_rit_score) : null,
+        minRitScore: s.min_rit_score ? parseFloat(s.min_rit_score) : null
+      }))
+    });
+
+  } catch (error) {
+    console.error('Error fetching students by grade:', error);
+    res.status(500).json({
+      error: 'Failed to fetch students',
+      code: 'FETCH_STUDENTS_ERROR'
+    });
+  }
+};
+
+// Get detailed assessment report for a student
+export const getTeacherDetailedAssessmentReport = async (req, res) => {
+  try {
+    const user = req.user;
+    const teacherId = user.id;
+    const { assessmentId, studentId } = req.params;
+
+    if (user.role !== 'teacher') {
+      return res.status(403).json({
+        error: 'Access denied',
+        code: 'ACCESS_DENIED'
+      });
+    }
+
+    // Verify teacher has access to this student's grade
+    const studentInfo = await executeQuery(`
+      SELECT u.grade_id, u.school_id
+      FROM users u
+      WHERE u.id = ? AND u.role = 'student'
+    `, [studentId]);
+
+    if (studentInfo.length === 0) {
+      return res.status(404).json({
+        error: 'Student not found',
+        code: 'STUDENT_NOT_FOUND'
+      });
+    }
+
+    const studentGradeId = studentInfo[0].grade_id;
+    const studentSchoolId = studentInfo[0].school_id;
+
+    // Verify teacher has access to this grade and school
+    const gradeAccess = await executeQuery(
+      'SELECT grade_id FROM teacher_grade_assignments WHERE teacher_id = ? AND grade_id = ?',
+      [teacherId, studentGradeId]
+    );
+
+    if (gradeAccess.length === 0 || user.school_id !== studentSchoolId) {
+      return res.status(403).json({
+        error: 'Access denied to this student',
+        code: 'ACCESS_DENIED'
+      });
+    }
+
+    // Get assessment details
+    const assessment = await executeQuery(`
+      SELECT 
+        a.id,
+        a.student_id,
+        a.subject_id,
+        a.grade_id,
+        a.assessment_period,
+        a.rit_score,
+        a.estimated_lexile,
+        a.estimated_lexile_low,
+        a.estimated_lexile_high,
+        a.correct_answers,
+        a.total_questions,
+        a.date_taken,
+        a.duration_minutes,
+        a.year,
+        a.assessment_mode,
+        s.name as subject_name,
+        u.first_name,
+        u.last_name,
+        u.username
+      FROM assessments a
+      JOIN subjects s ON a.subject_id = s.id
+      JOIN users u ON a.student_id = u.id
+      WHERE a.id = ? AND a.student_id = ? AND a.rit_score IS NOT NULL
+    `, [assessmentId, studentId]);
+
+    if (assessment.length === 0) {
+      return res.status(404).json({
+        error: 'Assessment not found',
+        code: 'ASSESSMENT_NOT_FOUND'
+      });
+    }
+
+    const assessmentData = assessment[0];
+
+    // Get detailed responses with all metadata
+    const responses = await executeQuery(`
+      SELECT 
+        ar.question_order,
+        ar.is_correct,
+        ar.question_difficulty,
+        q.question_text,
+        q.options,
+        ar.selected_option_index,
+        q.correct_option_index,
+        q.question_type,
+        q.question_metadata,
+        ar.ai_grading_result,
+        q.id as question_id,
+        q.dok_level,
+        q.lexile,
+        q.standard,
+        q.expected_time_sec,
+        c.name as competency_name,
+        c.code as competency_code,
+        c.id as competency_id
+      FROM assessment_responses ar
+      JOIN questions q ON ar.question_id = q.id
+      LEFT JOIN (
+        SELECT qc.question_id, qc.competency_id
+        FROM questions_competencies qc
+        INNER JOIN (SELECT question_id, MIN(id) as min_id FROM questions_competencies GROUP BY question_id) first 
+        ON qc.question_id = first.question_id AND qc.id = first.min_id
+      ) qc ON qc.question_id = q.id
+      LEFT JOIN competencies c ON c.id = COALESCE(q.primary_competency_id, qc.competency_id)
+      WHERE ar.assessment_id = ?
+      ORDER BY ar.question_order
+    `, [assessmentId]);
+
+    // Calculate time per question (average if duration available)
+    const totalDurationSeconds = assessmentData.duration_minutes ? assessmentData.duration_minutes * 60 : null;
+    const avgTimePerQuestion = totalDurationSeconds && responses.length > 0 
+      ? Math.round(totalDurationSeconds / responses.length) 
+      : null;
+
+    // Group by DOK level
+    const dokDistribution = responses.reduce((acc, r) => {
+      const dok = r.dok_level || 0;
+      if (!acc[dok]) {
+        acc[dok] = { total: 0, correct: 0, questions: [] };
+      }
+      acc[dok].total++;
+      if (r.is_correct) acc[dok].correct++;
+      acc[dok].questions.push({
+        questionOrder: r.question_order,
+        difficulty: r.question_difficulty,
+        isCorrect: r.is_correct
+      });
+      return acc;
+    }, {});
+
+    // Group by Lexile ranges (for English subjects)
+    const lexileDistribution = responses.reduce((acc, r) => {
+      if (!r.lexile) return acc;
+      let range = 'Not Set';
+      const lex = Number(r.lexile);
+      if (lex >= 0 && lex <= 200) range = '0-200';
+      else if (lex <= 400) range = '201-400';
+      else if (lex <= 600) range = '401-600';
+      else if (lex <= 800) range = '601-800';
+      else if (lex <= 1000) range = '801-1000';
+      else if (lex <= 1200) range = '1001-1200';
+      else if (lex <= 1400) range = '1201-1400';
+      else if (lex <= 1600) range = '1401-1600';
+      else if (lex <= 1800) range = '1601-1800';
+      else if (lex <= 2000) range = '1801-2000';
+
+      if (!acc[range]) {
+        acc[range] = { total: 0, correct: 0, questions: [] };
+      }
+      acc[range].total++;
+      if (r.is_correct) acc[range].correct++;
+      acc[range].questions.push({
+        questionOrder: r.question_order,
+        lexile: lex,
+        isCorrect: r.is_correct
+      });
+      return acc;
+    }, {});
+
+    // Group by Growth Metric ranges
+    const growthMetricDistribution = responses.reduce((acc, r) => {
+      const diff = r.question_difficulty || 0;
+      let range = 'Not Set';
+      if (diff >= 100 && diff <= 150) range = '100-150';
+      else if (diff <= 200) range = '151-200';
+      else if (diff <= 250) range = '201-250';
+      else if (diff <= 300) range = '251-300';
+      else if (diff <= 350) range = '301-350';
+
+      if (!acc[range]) {
+        acc[range] = { total: 0, correct: 0, questions: [] };
+      }
+      acc[range].total++;
+      if (r.is_correct) acc[range].correct++;
+      acc[range].questions.push({
+        questionOrder: r.question_order,
+        difficulty: diff,
+        isCorrect: r.is_correct
+      });
+      return acc;
+    }, {});
+
+    // Group by Competency
+    const competencyDistribution = responses.reduce((acc, r) => {
+      const compId = r.competency_id;
+      const compName = r.competency_name || 'No Competency';
+      const compCode = r.competency_code || '';
+      const key = compId ? `${compId}` : 'none';
+
+      if (!acc[key]) {
+        acc[key] = {
+          competencyId: compId,
+          competencyName: compName,
+          competencyCode: compCode,
+          total: 0,
+          correct: 0,
+          questions: []
+        };
+      }
+      acc[key].total++;
+      if (r.is_correct) acc[key].correct++;
+      acc[key].questions.push({
+        questionOrder: r.question_order,
+        difficulty: r.question_difficulty,
+        isCorrect: r.is_correct
+      });
+      return acc;
+    }, {});
+
+    // Format responses with time estimates
+    const formattedResponses = responses.map((r, index) => {
+      const expectedTime = r.expected_time_sec || 30;
+      const estimatedTime = avgTimePerQuestion || expectedTime;
+      
+      // Parse options JSON string if it exists
+      let options = [];
+      if (r.options) {
+        try {
+          options = typeof r.options === 'string' ? JSON.parse(r.options) : r.options;
+        } catch (e) {
+          console.error('Error parsing options:', e);
+          options = [];
+        }
+      }
+      
+      return {
+        questionOrder: r.question_order,
+        questionId: r.question_id,
+        questionText: r.question_text,
+        questionType: r.question_type,
+        options: options,
+        isCorrect: r.is_correct,
+        difficulty: r.question_difficulty,
+        dokLevel: r.dok_level,
+        lexile: r.lexile,
+        competency: {
+          id: r.competency_id,
+          name: r.competency_name,
+          code: r.competency_code
+        },
+        expectedTimeSeconds: expectedTime,
+        estimatedTimeSeconds: estimatedTime,
+        selectedAnswer: r.selected_option_index,
+        correctAnswer: r.correct_option_index
+      };
+    });
+
+    res.json({
+      assessment: {
+        id: assessmentData.id,
+        student: {
+          id: assessmentData.student_id,
+          firstName: assessmentData.first_name,
+          lastName: assessmentData.last_name,
+          username: assessmentData.username
+        },
+        subject: {
+          id: assessmentData.subject_id,
+          name: assessmentData.subject_name
+        },
+        gradeId: assessmentData.grade_id,
+        assessmentPeriod: assessmentData.assessment_period,
+        year: assessmentData.year,
+        dateTaken: assessmentData.date_taken,
+        durationMinutes: assessmentData.duration_minutes,
+        totalQuestions: assessmentData.total_questions,
+        correctAnswers: assessmentData.correct_answers,
+        growthMetricScore: assessmentData.rit_score,
+        lexile: assessmentData.estimated_lexile,
+        lexileLow: assessmentData.estimated_lexile_low,
+        lexileHigh: assessmentData.estimated_lexile_high,
+        assessmentMode: assessmentData.assessment_mode
+      },
+      responses: formattedResponses,
+      distributions: {
+        dok: Object.entries(dokDistribution).map(([level, data]) => ({
+          level: parseInt(level) || 0,
+          label: level === '0' ? 'Not Set' : `DOK ${level}`,
+          total: data.total,
+          correct: data.correct,
+          accuracy: data.total > 0 ? Math.round((data.correct / data.total) * 100) : 0
+        })),
+        lexile: Object.entries(lexileDistribution).map(([range, data]) => ({
+          range,
+          total: data.total,
+          correct: data.correct,
+          accuracy: data.total > 0 ? Math.round((data.correct / data.total) * 100) : 0
+        })),
+        growthMetric: Object.entries(growthMetricDistribution).map(([range, data]) => ({
+          range,
+          total: data.total,
+          correct: data.correct,
+          accuracy: data.total > 0 ? Math.round((data.correct / data.total) * 100) : 0
+        })),
+        competency: Object.values(competencyDistribution).map((data) => ({
+          competencyId: data.competencyId,
+          competencyName: data.competencyName,
+          competencyCode: data.competencyCode,
+          total: data.total,
+          correct: data.correct,
+          accuracy: data.total > 0 ? Math.round((data.correct / data.total) * 100) : 0
+        }))
+      },
+      timing: {
+        totalDurationMinutes: assessmentData.duration_minutes,
+        totalDurationSeconds: totalDurationSeconds,
+        averageTimePerQuestion: avgTimePerQuestion,
+        totalQuestions: responses.length
+      }
+    });
+
+  } catch (error) {
+    console.error('Error fetching detailed assessment report:', error);
+    res.status(500).json({
+      error: 'Failed to fetch detailed assessment report',
+      code: 'FETCH_DETAILED_REPORT_ERROR'
+    });
+  }
+};

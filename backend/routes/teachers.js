@@ -3,6 +3,7 @@ import { authenticateToken, authorizeRole } from '../middleware/auth.js';
 import {
   getTeachersBySchool,
   createTeacher,
+  updateTeacher,
   updateTeacherGrades,
   deleteTeacher,
   getTeacherGrades
@@ -19,11 +20,14 @@ router.get('/school/:schoolId', authorizeRole(['admin', 'school']), getTeachersB
 // Create teacher (admin or school can create)
 router.post('/', authorizeRole(['admin', 'school']), createTeacher);
 
-// Update teacher grade assignments (admin or school can update)
+// Get teacher's assigned grades (must come before /:teacherId route)
+router.get('/:teacherId/grades', authorizeRole(['admin', 'school', 'teacher']), getTeacherGrades);
+
+// Update teacher grade assignments (must come before /:teacherId route)
 router.put('/:teacherId/grades', authorizeRole(['admin', 'school']), updateTeacherGrades);
 
-// Get teacher's assigned grades
-router.get('/:teacherId/grades', authorizeRole(['admin', 'school', 'teacher']), getTeacherGrades);
+// Update teacher (admin or school can update)
+router.put('/:teacherId', authorizeRole(['admin', 'school']), updateTeacher);
 
 // Delete teacher (admin or school can delete)
 router.delete('/:teacherId', authorizeRole(['admin', 'school']), deleteTeacher);

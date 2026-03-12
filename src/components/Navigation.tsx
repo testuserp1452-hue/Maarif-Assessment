@@ -36,7 +36,7 @@ const Navigation: React.FC = () => {
                 alt="Maarif Logo" 
                 className="h-10 w-auto object-contain"
               />
-              <h1 className="text-xl font-bold text-gray-900">Maarif Assessment Portal</h1>
+              <h1 className="text-xl font-bold text-gray-900">Assessment Portal</h1>
             </div>
 
             {/* Reviewer Navigation Link */}
