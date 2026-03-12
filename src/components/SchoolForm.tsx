@@ -3,7 +3,7 @@ import { School, Region, SchoolType } from '../types';
 import { schoolsAPI, regionsAPI, schoolTypesAPI } from '../services/api';
 import RegionForm from './RegionForm';
 import SchoolTypeForm from './SchoolTypeForm';
-import { RefreshCw, Eye, EyeOff } from 'lucide-react';
+import { RefreshCw, Eye, EyeOff, CheckCircle, X } from 'lucide-react';
 
 interface SchoolFormProps {
   school?: School | null;
@@ -56,6 +56,7 @@ const SchoolForm: React.FC<SchoolFormProps> = ({ school, onClose, onSchoolCreate
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [credentials, setCredentials] = useState<{ username: string; password: string } | null>(null);
+  const [showSuccessMessage, setShowSuccessMessage] = useState(false);
   const [regions, setRegions] = useState<Region[]>([]);
   const [selectedRegionId, setSelectedRegionId] = useState<number | null>(null);
   const [showRegionForm, setShowRegionForm] = useState(false);
@@ -204,6 +205,8 @@ const SchoolForm: React.FC<SchoolFormProps> = ({ school, onClose, onSchoolCreate
     e.preventDefault();
     setLoading(true);
     setError('');
+    setShowSuccessMessage(false);
+    setCredentials(null);
 
     try {
       if (isEditing && school) {
@@ -228,18 +231,38 @@ const SchoolForm: React.FC<SchoolFormProps> = ({ school, onClose, onSchoolCreate
           regionIds: selectedRegionId ? [selectedRegionId] : []
         };
         const response = await schoolsAPI.create(createData);
-        // If credentials are returned, show them before closing
+        
+        // Show success message immediately - this should always appear
+        setShowSuccessMessage(true);
+        
+        // Call onSchoolCreated after a brief delay to ensure UI updates
+        setTimeout(() => {
+          onSchoolCreated();
+        }, 50);
+        
+        // Scroll to top of modal to show success message immediately
+        setTimeout(() => {
+          const modal = document.querySelector('.bg-white.rounded-lg.p-6');
+          if (modal) {
+            modal.scrollTo({ top: 0, behavior: 'smooth' });
+          }
+        }, 100);
+        
+        // If credentials are returned, show them as well (success message stays visible)
         if (response.credentials) {
           setCredentials(response.credentials);
-          onSchoolCreated();
-          // Don't close immediately - let user see credentials
+          // Keep success message visible along with credentials - don't auto-close
         } else {
-          onSchoolCreated();
-          onClose();
+          // Auto-close after showing success message for 3 seconds
+          setTimeout(() => {
+            setShowSuccessMessage(false);
+            onClose();
+          }, 3000);
         }
       }
     } catch (err: any) {
       setError(err.response?.data?.error || 'Failed to save school');
+      setShowSuccessMessage(false);
     } finally {
       setLoading(false);
     }
@@ -298,6 +321,26 @@ const SchoolForm: React.FC<SchoolFormProps> = ({ school, onClose, onSchoolCreate
             </svg>
           </button>
         </div>
+
+        {/* Success Message Popup */}
+        {showSuccessMessage && (
+          <div className="mb-4 p-4 bg-green-50 border-2 border-green-400 rounded-lg flex items-center justify-between shadow-lg relative z-10">
+            <div className="flex items-center gap-3">
+              <CheckCircle className="h-6 w-6 text-green-600 flex-shrink-0" />
+              <div>
+                <p className="text-green-800 font-bold text-lg">School Created Successfully!</p>
+                <p className="text-sm text-green-700">The school has been added to the system.</p>
+              </div>
+            </div>
+            <button
+              onClick={() => setShowSuccessMessage(false)}
+              className="text-green-600 hover:text-green-800 transition-colors"
+              title="Dismiss"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
+        )}
 
         <form onSubmit={handleSubmit} className="space-y-3">
           {/* First Row: School Name and School Type */}
