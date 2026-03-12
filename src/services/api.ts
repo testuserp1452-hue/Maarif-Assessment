@@ -611,6 +611,42 @@ export const schoolsAPI = {
     return response.data;
   },
 
+  getSchoolAdmins: async (schoolId: number) => {
+    const response = await api.get(`/schools/${schoolId}/admins`);
+    return response.data;
+  },
+
+  createSchoolAdmin: async (adminData: {
+    schoolId: number;
+    firstName?: string;
+    lastName?: string;
+    username: string;
+    password: string;
+  }) => {
+    const response = await api.post(`/schools/${adminData.schoolId}/admins`, adminData);
+    return response.data;
+  },
+
+  updateSchoolAdmin: async (adminId: number, adminData: {
+    firstName?: string;
+    lastName?: string;
+    username?: string;
+    password?: string;
+  }) => {
+    const response = await api.put(`/schools/admins/${adminId}`, adminData);
+    return response.data;
+  },
+
+  deleteSchoolAdmin: async (adminId: number) => {
+    const response = await api.delete(`/schools/admins/${adminId}`);
+    return response.data;
+  },
+
+  resetSchoolAdminPassword: async (adminId: number) => {
+    const response = await api.post(`/schools/admins/${adminId}/reset-password`);
+    return response.data as { message: string; adminId: number; password: string };
+  },
+
   create: async (schoolData: { name: string; address?: string; contact_email?: string; contact_phone?: string; school_type_id?: number | null; username?: string; password?: string; regionIds?: number[] }) => {
     const response = await api.post('/schools', schoolData);
     return response.data;
@@ -629,7 +665,21 @@ export const schoolsAPI = {
   getStats: async (id: number) => {
     const response = await api.get(`/schools/${id}/stats`);
     return response.data;
-  }
+  },
+
+  importFromCSV: async (schoolsData: Array<{
+    name: string;
+    schoolType?: string;
+    address?: string;
+    contactEmail?: string;
+    contactPhone?: string;
+    region?: string;
+    username?: string;
+    password?: string;
+  }>) => {
+    const response = await api.post('/schools/import', { schools: schoolsData });
+    return response.data;
+  },
 };
 
 export const schoolTypesAPI = {
@@ -755,6 +805,11 @@ export const schoolDashboardAPI = {
     if (filters?.gradeId) params.append('gradeId', filters.gradeId.toString());
     if (filters?.subjectId) params.append('subjectId', filters.subjectId.toString());
     const response = await api.get(`/school/comparisons?${params}`);
+    return response.data;
+  },
+
+  getGrowthSnapshot: async () => {
+    const response = await api.get('/school/growth-snapshot');
     return response.data;
   }
 };

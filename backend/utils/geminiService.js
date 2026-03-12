@@ -873,6 +873,123 @@ function parseAIResponse(text) {
 }
 
 /**
+ * Generate Focus Band recommendation for school growth snapshot
+ * @param {Object} params - School data parameters
+ * @param {Array} params.scoreBands - Array of score band data with label, value, percent, range
+ * @param {number} params.totalStudents - Total number of students
+ * @param {number} params.averageRIT - Average RIT score
+ * @param {string} params.schoolName - School name
+ * @returns {Promise<{focusBand: string, recommendation: string, priority: string}>}
+ */
+export async function generateFocusBandRecommendation({ scoreBands, totalStudents, averageRIT, schoolName }) {
+  const apiKey = process.env.GEMINI_API_KEY;
+  
+  if (!apiKey || !apiKey.trim()) {
+    // Fallback if AI is not configured
+    const sorted = [...scoreBands].sort((a, b) => (b.value || 0) - (a.value || 0));
+    const topBand = sorted[0];
+    return {
+      focusBand: topBand?.label || 'Medium',
+      recommendation: `Focus on the ${topBand?.label || 'Medium'} growth band which has the highest number of students (${topBand?.value || 0} students, ${topBand?.percent || 0}%).`,
+      priority: topBand?.value > totalStudents * 0.3 ? 'High' : 'Medium'
+    };
+  }
+
+  try {
+    const genAI = new GoogleGenerativeAI(apiKey);
+    
+    const prompt = `You are an expert educational analyst. Analyze the following school performance data and provide a Focus Band recommendation.
+
+**School Name:** ${schoolName || 'School'}
+**Total Students:** ${totalStudents || 0}
+**Average Growth Metric (RIT) Score:** ${averageRIT ? Math.round(averageRIT) : 'N/A'}
+
+**Score Band Distribution:**
+${JSON.stringify(scoreBands.map(b => ({
+  band: b.label,
+  range: b.range,
+  students: b.value,
+  percentage: b.percent
+})), null, 2)}
+
+**Your Task:**
+Analyze this data and provide a JSON response with:
+1. **focusBand**: The growth band that should be the primary focus (Very Low, Low, Medium, High, or Very High)
+2. **recommendation**: A concise, actionable recommendation (2-3 sentences) explaining why this band should be the focus and what interventions might help
+3. **priority**: The priority level (High, Medium, or Low) based on the distribution and impact
+
+Consider:
+- Which band has the most students needing attention?
+- Which band represents the biggest opportunity for improvement?
+- What would have the most impact on overall school performance?
+
+Return ONLY valid JSON in this format:
+{
+  "focusBand": "Very Low",
+  "recommendation": "Your recommendation here (2-3 sentences)",
+  "priority": "High"
+}`;
+
+    let model;
+    let result;
+    let response;
+    let text;
+    
+    try {
+      model = genAI.getGenerativeModel({ model: 'gemini-2.5-flash-lite' });
+      result = await model.generateContent(prompt);
+      response = await result.response;
+      text = response.text();
+    } catch (flashLiteError) {
+      if (flashLiteError.message?.includes('not found') || flashLiteError.message?.includes('404')) {
+        try {
+          model = genAI.getGenerativeModel({ model: 'gemini-1.5-pro' });
+          result = await model.generateContent(prompt);
+          response = await result.response;
+          text = response.text();
+        } catch (proError) {
+          if (proError.message?.includes('not found') || proError.message?.includes('404')) {
+            model = genAI.getGenerativeModel({ model: 'gemini-1.5-flash' });
+            result = await model.generateContent(prompt);
+            response = await result.response;
+            text = response.text();
+          } else {
+            throw proError;
+          }
+        }
+      } else {
+        throw flashLiteError;
+      }
+    }
+
+    let jsonText = (text || '').trim();
+    jsonText = jsonText.replace(/```json\n?/g, '').replace(/```\n?/g, '');
+    const jsonMatch = jsonText.match(/\{[\s\S]*\}/);
+    if (jsonMatch) {
+      jsonText = jsonMatch[0];
+    }
+
+    const parsed = JSON.parse(jsonText);
+    
+    return {
+      focusBand: parsed.focusBand || 'Medium',
+      recommendation: parsed.recommendation || 'Focus on improving overall student performance.',
+      priority: parsed.priority || 'Medium'
+    };
+  } catch (error) {
+    console.error('Error generating Focus Band recommendation:', error);
+    // Fallback
+    const sorted = [...scoreBands].sort((a, b) => (b.value || 0) - (a.value || 0));
+    const topBand = sorted[0];
+    return {
+      focusBand: topBand?.label || 'Medium',
+      recommendation: `Focus on the ${topBand?.label || 'Medium'} growth band which has the highest number of students (${topBand?.value || 0} students, ${topBand?.percent || 0}%).`,
+      priority: topBand?.value > totalStudents * 0.3 ? 'High' : 'Medium'
+    };
+  }
+}
+
+/**
  * Generate comprehensive performance analysis for an assessment
  * @param {Object} params - Analysis parameters
  * @param {Array} params.responses - Array of question responses with details
