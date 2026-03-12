@@ -109,7 +109,7 @@ const SubjectWiseAssignmentReport: React.FC = () => {
 
   const handleExport = () => {
     // Create CSV content
-    const headers = ['Subject', 'Student', 'School', 'Grade', 'Period', 'Year', 'Mode', 'Questions', 'Correct', 'Accuracy %', 'RIT Score', 'Duration (min)', 'Date Taken'];
+    const headers = ['Subject', 'Student', 'School', 'Grade', 'Period', 'Year', 'Mode', 'Questions', 'Correct', 'Accuracy %', 'Growth Metric Score', 'Duration (min)', 'Date Taken'];
     const rows = reportData.flatMap(subject =>
       subject.assessments.map(assessment => [
         subject.subjectName,
@@ -312,14 +312,14 @@ const SubjectWiseAssignmentReport: React.FC = () => {
                     <th className="text-center py-3 px-4 text-sm font-semibold text-gray-700">Mode</th>
                     <th className="text-center py-3 px-4 text-sm font-semibold text-gray-700">Score</th>
                     <th className="text-center py-3 px-4 text-sm font-semibold text-gray-700">Accuracy</th>
-                    <th className="text-center py-3 px-4 text-sm font-semibold text-gray-700">RIT</th>
+                    <th className="text-center py-3 px-4 text-sm font-semibold text-gray-700">Growth Metric Score</th>
                     <th className="text-center py-3 px-4 text-sm font-semibold text-gray-700">Date</th>
                   </tr>
                 </thead>
                 <tbody>
                   {subjectGroup.assessments.map((assessment) => {
                     const studentName = `${assessment.first_name || ''} ${assessment.last_name || ''}`.trim() || assessment.username;
-                    const accuracy = parseFloat(assessment.accuracy_percentage) || 0;
+                    const accuracy = assessment.accuracy_percentage || 0;
 
                     return (
                       <tr key={assessment.assessment_id} className="border-b border-gray-100 hover:bg-gray-50">

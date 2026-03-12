@@ -146,7 +146,7 @@ const TeacherDashboard: React.FC = () => {
           <div className="bg-white rounded-lg shadow p-6">
             <div className="flex items-center justify-between">
               <div>
-                <p className="text-sm font-medium text-gray-600">Average RIT Score</p>
+                <p className="text-sm font-medium text-gray-600">Average Growth Metric Score</p>
                 <p className="text-2xl font-bold text-gray-900 mt-1">
                   {stats.average_rit_score ? Math.round(stats.average_rit_score) : 'N/A'}
                 </p>
@@ -178,7 +178,7 @@ const TeacherDashboard: React.FC = () => {
                   <p className="text-sm text-gray-600">{gradeStat.assessment_count} assessments</p>
                   {gradeStat.average_rit && (
                     <p className="text-sm font-medium text-gray-900 mt-2">
-                      Avg RIT: {Math.round(gradeStat.average_rit)}
+                      Avg Growth Metric Score: {Math.round(gradeStat.average_rit)}
                     </p>
                   )}
                 </div>
@@ -213,7 +213,7 @@ const TeacherDashboard: React.FC = () => {
                     <tr className="border-b">
                       <th className="text-left py-3 px-4 font-semibold text-gray-700">Student</th>
                       <th className="text-left py-3 px-4 font-semibold text-gray-700">Subject</th>
-                      <th className="text-center py-3 px-4 font-semibold text-gray-700">RIT Score</th>
+                      <th className="text-center py-3 px-4 font-semibold text-gray-700">Growth Metric Score</th>
                       <th className="text-center py-3 px-4 font-semibold text-gray-700">Correct</th>
                       <th className="text-center py-3 px-4 font-semibold text-gray-700">Total</th>
                       <th className="text-center py-3 px-4 font-semibold text-gray-700">Date</th>
