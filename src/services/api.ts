@@ -838,8 +838,9 @@ export const teacherDashboardAPI = {
     return response.data;
   },
 
-  getStudents: async (gradeId: number) => {
-    const response = await api.get(`/teacher/students?gradeId=${gradeId}`);
+  getStudents: async (gradeId?: number | null) => {
+    const url = gradeId != null ? `/teacher/students?gradeId=${gradeId}` : '/teacher/students';
+    const response = await api.get(url);
     return response.data;
   },
 

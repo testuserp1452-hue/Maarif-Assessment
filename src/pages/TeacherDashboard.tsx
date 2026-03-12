@@ -1,13 +1,14 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { teacherDashboardAPI, subjectsAPI } from '../services/api';
 import { Subject } from '../types';
 import Navigation from '../components/Navigation';
 import TeacherSidebar from '../components/TeacherSidebar';
+import { getScoreInterpretation } from '../utils/scoreInterpretation';
 import { 
   User, BookOpen, TrendingUp, FileText, GraduationCap,
-  BarChart3, CheckCircle, XCircle, Loader2,
+  CheckCircle, XCircle, Loader2,
   Users, Target, X, Search, ChevronLeft, ChevronRight,
   Brain, BarChart as BarChartIcon, Timer, Eye
 } from 'lucide-react';
@@ -44,6 +45,14 @@ interface ComparisonData {
 }
 
 const COLORS = ['#3B82F6', '#10B981', '#F59E0B', '#EF4444', '#8B5CF6', '#EC4899', '#06B6D4'];
+const BAND_LABELS = ['Beginning', 'Developing', 'Approaching', 'Proficient', 'Advanced'] as const;
+const BAND_COLORS: Record<(typeof BAND_LABELS)[number], string> = {
+  Beginning: '#f06292',
+  Developing: '#ffb74d',
+  Approaching: '#4fc3f7',
+  Proficient: '#81c784',
+  Advanced: '#ab47bc',
+};
 
 const TeacherDashboard: React.FC = () => {
   const { user } = useAuth();
@@ -93,20 +102,19 @@ const TeacherDashboard: React.FC = () => {
   }, [user, navigate]);
 
   useEffect(() => {
-    if (selectedGrade) {
+    const grades = dashboardData?.assigned_grades || [];
+    if (grades.length > 0) {
       loadStudents();
       loadReports();
       loadComparisons();
     }
-  }, [selectedGrade, selectedSubject]);
+  }, [selectedGrade, selectedSubject, dashboardData]);
 
   const loadDashboard = async () => {
     try {
       const data = await teacherDashboardAPI.getDashboard();
       setDashboardData(data);
-      if (data.assigned_grades && data.assigned_grades.length > 0) {
-        setSelectedGrade(data.assigned_grades[0].id);
-      }
+      // Default to "All Grades" (null) so user is not forced to select a grade
     } catch (error) {
       console.error('Error loading dashboard:', error);
     } finally {
@@ -124,10 +132,9 @@ const TeacherDashboard: React.FC = () => {
   };
 
   const loadStudents = async () => {
-    if (!selectedGrade) return;
     setLoadingStudents(true);
     try {
-      const response = await teacherDashboardAPI.getStudents(selectedGrade);
+      const response = await teacherDashboardAPI.getStudents(selectedGrade ?? undefined);
       // Map the response to use Growth Metric Score naming
       const mappedStudents = (response.students || []).map((s: any) => ({
         ...s,
@@ -145,11 +152,10 @@ const TeacherDashboard: React.FC = () => {
   };
 
   const loadReports = async () => {
-    if (!selectedGrade) return;
     setLoadingReports(true);
     try {
       const response = await teacherDashboardAPI.getReports({
-        gradeId: selectedGrade,
+        gradeId: selectedGrade ?? undefined,
         subjectId: selectedSubject || undefined,
         period: selectedPeriod || undefined,
         year: selectedYear || undefined
@@ -164,10 +170,9 @@ const TeacherDashboard: React.FC = () => {
   };
 
   const loadComparisons = async () => {
-    if (!selectedGrade) return;
     try {
       const response = await teacherDashboardAPI.getComparisons({
-        gradeId: selectedGrade,
+        gradeId: selectedGrade ?? undefined,
         subjectId: selectedSubject || undefined
       });
       // Map comparison data to use Growth Metric naming
@@ -192,12 +197,115 @@ const TeacherDashboard: React.FC = () => {
 
   // Load reports for selected students
   useEffect(() => {
-    if (selectedStudents.length > 0 && selectedGrade) {
+    if (selectedStudents.length > 0) {
       loadStudentReports();
     } else {
       setStudentReports({});
     }
   }, [selectedStudents, selectedGrade, selectedSubject]);
+
+  // ---------------------------------------------------------------------------
+  // Dashboard computations (used for design-integrated "My Dashboard" blocks)
+  // ---------------------------------------------------------------------------
+  const dashboardTakeaway = useMemo(() => {
+    if (!students.length) return '';
+    const scoreRows = students
+      .map((s) => (s.averageGrowthMetricScore != null ? { id: s.id, score: Number(s.averageGrowthMetricScore) } : null))
+      .filter(Boolean) as Array<{ id: number; score: number }>;
+    const beginningCount = scoreRows.filter((r) => getScoreInterpretation(r.score).label === 'Beginning').length;
+    const profPlusCount = scoreRows.filter((r) => getScoreInterpretation(r.score).isProficientOrAbove).length;
+    const pct = scoreRows.length ? Math.round((profPlusCount / scoreRows.length) * 100) : 0;
+    return `This week's snapshot: ${beginningCount} student${beginningCount === 1 ? '' : 's'} in Beginning band · ${pct}% Proficient+ across your current filters.`;
+  }, [students]);
+
+  const avgYoYGrowth = useMemo(() => {
+    // Compute average per-student BOY→EOY growth for latest available year, from reports.
+    if (!reports?.length) return null;
+    const byStudent = new Map<number, Array<{ year: number; period: string; score: number }>>();
+    for (const r of reports) {
+      const sid = r?.student?.id;
+      const year = Number(r?.year);
+      const period = String(r?.assessmentPeriod || r?.assessment_period || '').toUpperCase();
+      const score = r?.ritScore != null ? Number(r.ritScore) : r?.rit_score != null ? Number(r.rit_score) : null;
+      if (!sid || !year || !period || score == null || Number.isNaN(score)) continue;
+      if (period !== 'BOY' && period !== 'EOY') continue;
+      const list = byStudent.get(sid) ?? [];
+      list.push({ year, period, score });
+      byStudent.set(sid, list);
+    }
+    const growths: number[] = [];
+    for (const list of byStudent.values()) {
+      const years = [...new Set(list.map((x) => x.year))];
+      const latestYear = years.length ? Math.max(...years) : null;
+      if (!latestYear) continue;
+      const boy = list.filter((x) => x.year === latestYear && x.period === 'BOY').sort((a, b) => b.score - a.score)[0]?.score;
+      const eoy = list.filter((x) => x.year === latestYear && x.period === 'EOY').sort((a, b) => b.score - a.score)[0]?.score;
+      if (boy == null || eoy == null) continue;
+      growths.push(eoy - boy);
+    }
+    if (!growths.length) return null;
+    const avg = growths.reduce((a, v) => a + v, 0) / growths.length;
+    return Math.round(avg);
+  }, [reports]);
+
+  const bandKpis = useMemo(() => {
+    const scoreRows = students
+      .map((s) => (s.averageGrowthMetricScore != null ? { student: s, score: Number(s.averageGrowthMetricScore) } : null))
+      .filter(Boolean) as Array<{ student: Student; score: number }>;
+    let beginning = 0;
+    let advanced = 0;
+    let proficientPlus = 0;
+    for (const r of scoreRows) {
+      const interp = getScoreInterpretation(r.score);
+      if (interp.label === 'Beginning') beginning++;
+      if (interp.label === 'Advanced') advanced++;
+      if (interp.isProficientOrAbove) proficientPlus++;
+    }
+    const profPlusPct = scoreRows.length ? Math.round((proficientPlus / scoreRows.length) * 100) : 0;
+    return { beginning, advanced, profPlusPct, withScores: scoreRows.length };
+  }, [students]);
+
+  const growthOverTime = useMemo(() => {
+    // Aggregate average RIT by period/year, for current filters.
+    if (!reports?.length) return [];
+    const map = new Map<string, { key: string; year: number; period: string; n: number; sum: number }>();
+    for (const r of reports) {
+      const year = Number(r?.year);
+      const period = String(r?.assessmentPeriod || r?.assessment_period || '').toUpperCase();
+      const score = r?.ritScore != null ? Number(r.ritScore) : r?.rit_score != null ? Number(r.rit_score) : null;
+      if (!year || !period || score == null || Number.isNaN(score)) continue;
+      const key = `${year}-${period}`;
+      const rec = map.get(key) ?? { key, year, period, n: 0, sum: 0 };
+      rec.n += 1;
+      rec.sum += score;
+      map.set(key, rec);
+    }
+    const orderPeriod = (p: string) => (p === 'BOY' ? 1 : p === 'EOY' ? 2 : 99);
+    return [...map.values()]
+      .sort((a, b) => (a.year - b.year) || (orderPeriod(a.period) - orderPeriod(b.period)))
+      .map((r) => ({
+        name: `${r.period} ${r.year}`,
+        avg: Math.round(r.sum / Math.max(1, r.n)),
+      }));
+  }, [reports]);
+
+  const bandDistributionByGrade = useMemo(() => {
+    // Stacked bar: each grade (or "All") with band counts from student average score.
+    if (!students.length) return [];
+    const byGrade = new Map<string, Record<string, number>>();
+    for (const s of students) {
+      const g = s.grade?.name || 'Unknown';
+      const score = s.averageGrowthMetricScore != null ? Number(s.averageGrowthMetricScore) : null;
+      if (score == null || Number.isNaN(score)) continue;
+      const band = getScoreInterpretation(score).label;
+      const row = byGrade.get(g) ?? { Beginning: 0, Developing: 0, Approaching: 0, Proficient: 0, Advanced: 0 };
+      row[band] = (row[band] || 0) + 1;
+      byGrade.set(g, row);
+    }
+    return [...byGrade.entries()]
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([gradeName, counts]) => ({ gradeName, ...counts }));
+  }, [students]);
 
   const loadStudentReports = async () => {
     const reportsMap: Record<number, any[]> = {};
@@ -205,7 +313,7 @@ const TeacherDashboard: React.FC = () => {
     for (const studentId of selectedStudents) {
       try {
         const response = await teacherDashboardAPI.getReports({
-          gradeId: selectedGrade!,
+          gradeId: selectedGrade ?? undefined,
           subjectId: selectedSubject || undefined
         });
         // Filter reports for this specific student
@@ -373,7 +481,7 @@ const TeacherDashboard: React.FC = () => {
   const gradeStats = dashboardData?.grade_statistics || [];
 
   return (
-    <div className="min-h-screen bg-gray-50">
+    <div className="min-h-screen bg-gray-50 text-gray-900">
       {/* Fixed Navigation */}
       <div className="fixed top-0 left-0 right-0 z-50">
         <Navigation />
@@ -391,46 +499,124 @@ const TeacherDashboard: React.FC = () => {
         {/* Main Content Area */}
         <main className={`flex-1 transition-all duration-300 ${sidebarOpen ? 'ml-64' : 'ml-20'} overflow-y-auto h-[calc(100vh-4rem)]`}>
           <div className="p-6">
-        {/* Header */}
-        <div className="mb-8">
-          <h1 className="text-3xl font-bold text-gray-900 flex items-center gap-3">
-            <User className="h-8 w-8 text-blue-600" />
-            Teacher Analytical Dashboard
-          </h1>
-          <p className="mt-2 text-gray-600">
-            {user?.firstName} {user?.lastName} - Comprehensive analytics for your assigned grades
-          </p>
+        {/* Header with Assigned Grades on the right */}
+        <div className="mb-8 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+          <div>
+            <h1 className="text-3xl font-bold text-gray-900 flex items-center gap-3">
+              <User className="h-8 w-8 text-blue-600" />
+              Teacher Analytical Dashboard
+            </h1>
+            <p className="mt-2 text-gray-600">
+              {user?.firstName} {user?.lastName} - Comprehensive analytics for your assigned grades
+            </p>
+          </div>
+          {assignedGrades.length > 0 && (
+            <div className="flex items-center gap-3 shrink-0">
+              <label htmlFor="assigned-grades-select" className="text-sm font-semibold text-gray-700 whitespace-nowrap">
+                Your Assigned Grades
+              </label>
+              <select
+                id="assigned-grades-select"
+                value={selectedGrade ?? ''}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setSelectedGrade(val ? parseInt(val, 10) : null);
+                  setSelectedStudents([]);
+                  setActiveView('overview');
+                }}
+                className="px-4 py-2.5 border border-gray-300 rounded-lg text-sm font-medium text-gray-900 bg-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500 min-w-[140px]"
+              >
+                <option value="">All Grades</option>
+                {assignedGrades.map((grade: any) => (
+                  <option key={grade.id} value={grade.id}>
+                    {grade.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
         </div>
 
-        {/* Assigned Grades */}
-        {assignedGrades.length > 0 && (
-          <div className="bg-white rounded-lg shadow p-6 mb-8">
-            <h2 className="text-xl font-bold text-gray-900 mb-4">Your Assigned Grades</h2>
-            <div className="flex flex-wrap gap-3">
-              {assignedGrades.map((grade: any) => (
-                <button
-                  key={grade.id}
-                  onClick={() => {
-                    setSelectedGrade(grade.id);
-                    setSelectedStudents([]);
-                    setActiveView('overview');
-                  }}
-                  className={`px-4 py-2 rounded-md font-medium transition-colors ${
-                    selectedGrade === grade.id
-                      ? 'bg-blue-600 text-white'
-                      : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
-                  }`}
-                >
-                  {grade.name}
-                </button>
-              ))}
+        {/* Snapshot banner */}
+        <div className="bg-white border border-gray-200 rounded-xl p-4 mb-6 shadow-sm">
+          <div className="flex items-start gap-3">
+            <div className="w-8 h-8 rounded-lg bg-blue-50 border border-blue-100 flex items-center justify-center text-blue-600 font-semibold">
+              ◈
+            </div>
+            <div className="text-sm text-gray-900">
+              <span className="font-semibold">This week’s snapshot:</span>{' '}
+              <span className="text-gray-600">{dashboardTakeaway || 'Insights will appear as students complete assessments.'}</span>
             </div>
           </div>
-        )}
+        </div>
+
+        {/* KPI row */}
+        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3 mb-6">
+          <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-sm">
+            <div className="text-2xl font-semibold text-gray-900">{students.length}</div>
+            <div className="text-xs text-gray-500 mt-1">Total Students</div>
+          </div>
+          <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-sm">
+            <div className="text-2xl font-semibold text-blue-600">{stats.average_rit_score ? Math.round(stats.average_rit_score) : '—'}</div>
+            <div className="text-xs text-gray-500 mt-1">Average Score</div>
+          </div>
+          <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-sm">
+            <div className="text-2xl font-semibold text-green-600">{avgYoYGrowth != null ? `${avgYoYGrowth >= 0 ? '+' : ''}${avgYoYGrowth}` : '—'}</div>
+            <div className="text-xs text-gray-500 mt-1">Avg BOY→EOY Growth</div>
+          </div>
+          <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-sm">
+            <div className="text-2xl font-semibold text-rose-500">{bandKpis.beginning}</div>
+            <div className="text-xs text-gray-500 mt-1">Beginning Band</div>
+          </div>
+          <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-sm">
+            <div className="text-2xl font-semibold text-purple-600">{bandKpis.advanced}</div>
+            <div className="text-xs text-gray-500 mt-1">Advanced Students</div>
+          </div>
+          <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-sm">
+            <div className="text-2xl font-semibold text-amber-600">{bandKpis.withScores ? `${bandKpis.profPlusPct}%` : '—'}</div>
+            <div className="text-xs text-gray-500 mt-1">Proficient+</div>
+          </div>
+        </div>
+
+        {/* Row: Growth over time + Band distribution */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-8">
+          <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-sm">
+            <div className="text-sm font-semibold text-gray-900 mb-1">Class Growth Over Time</div>
+            <div className="text-xs text-gray-500 mb-3">Average Growth Metric score across assessment periods</div>
+            <div className="h-56">
+              <ResponsiveContainer width="100%" height="100%">
+                <LineChart data={growthOverTime}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
+                  <XAxis dataKey="name" tick={{ fill: '#6b7280', fontSize: 11 }} />
+                  <YAxis tick={{ fill: '#6b7280', fontSize: 11 }} />
+                  <Tooltip contentStyle={{ backgroundColor: 'white', border: '1px solid #e5e7eb', color: '#111827' }} />
+                  <Line type="monotone" dataKey="avg" stroke="#2563eb" strokeWidth={2} dot={false} />
+                </LineChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+          <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-sm">
+            <div className="text-sm font-semibold text-gray-900 mb-3">Band Distribution by Grade</div>
+            <div className="h-56">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={bandDistributionByGrade}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
+                  <XAxis dataKey="gradeName" tick={{ fill: '#6b7280', fontSize: 11 }} />
+                  <YAxis tick={{ fill: '#6b7280', fontSize: 11 }} />
+                  <Tooltip contentStyle={{ backgroundColor: 'white', border: '1px solid #e5e7eb', color: '#111827' }} />
+                  <Legend wrapperStyle={{ color: '#374151', fontSize: 11 }} />
+                  {BAND_LABELS.map((b) => (
+                    <Bar key={b} dataKey={b} stackId="bands" fill={BAND_COLORS[b]} />
+                  ))}
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+        </div>
 
         {/* Statistics Cards */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
-          <div className="bg-white rounded-lg shadow p-6">
+          <div className="bg-white rounded-lg shadow p-6 border border-gray-200">
             <div className="flex items-center justify-between">
               <div>
                 <p className="text-sm font-medium text-gray-600">Total Students</p>
@@ -445,7 +631,7 @@ const TeacherDashboard: React.FC = () => {
             </div>
           </div>
 
-          <div className="bg-white rounded-lg shadow p-6">
+          <div className="bg-white rounded-lg shadow p-6 border border-gray-200">
             <div className="flex items-center justify-between">
               <div>
                 <p className="text-sm font-medium text-gray-600">Total Assessments</p>
@@ -455,7 +641,7 @@ const TeacherDashboard: React.FC = () => {
             </div>
           </div>
 
-          <div className="bg-white rounded-lg shadow p-6">
+          <div className="bg-white rounded-lg shadow p-6 border border-gray-200">
             <div className="flex items-center justify-between">
               <div>
                 <p className="text-sm font-medium text-gray-600">Average Growth Metric Score</p>
@@ -467,7 +653,7 @@ const TeacherDashboard: React.FC = () => {
             </div>
           </div>
 
-          <div className="bg-white rounded-lg shadow p-6">
+          <div className="bg-white rounded-lg shadow p-6 border border-gray-200">
             <div className="flex items-center justify-between">
               <div>
                 <p className="text-sm font-medium text-gray-600">Subjects</p>
@@ -515,13 +701,6 @@ const TeacherDashboard: React.FC = () => {
         {/* Overview View */}
         {activeView === 'overview' && (
           <>
-            {!selectedGrade ? (
-              <div className="bg-white rounded-lg shadow p-12 text-center">
-                <BarChart3 className="h-16 w-16 text-gray-300 mx-auto mb-4" />
-                <h3 className="text-xl font-semibold text-gray-900 mb-2">Select a Grade</h3>
-                <p className="text-gray-600">Please select a grade from above to view analytics and student performance.</p>
-              </div>
-            ) : (
           <div className="space-y-6">
             {/* Subject Filter */}
             <div className="bg-white rounded-lg shadow p-6">
@@ -736,20 +915,12 @@ const TeacherDashboard: React.FC = () => {
               )}
             </div>
           </div>
-            )}
           </>
         )}
 
         {/* Comparison View */}
         {activeView === 'comparison' && (
           <>
-            {!selectedGrade ? (
-              <div className="bg-white rounded-lg shadow p-12 text-center">
-                <TrendingUp className="h-16 w-16 text-gray-300 mx-auto mb-4" />
-                <h3 className="text-xl font-semibold text-gray-900 mb-2">Select a Grade</h3>
-                <p className="text-gray-600">Please select a grade from above to compare student performance.</p>
-              </div>
-            ) : (
           <div className="space-y-6">
             {selectedStudents.length === 0 ? (
               <div className="bg-white rounded-lg shadow p-12 text-center">
@@ -916,20 +1087,12 @@ const TeacherDashboard: React.FC = () => {
               </>
             )}
           </div>
-            )}
           </>
         )}
 
         {/* Reports View */}
         {activeView === 'reports' && (
           <>
-            {!selectedGrade ? (
-              <div className="bg-white rounded-lg shadow p-12 text-center">
-                <FileText className="h-16 w-16 text-gray-300 mx-auto mb-4" />
-                <h3 className="text-xl font-semibold text-gray-900 mb-2">Select a Grade</h3>
-                <p className="text-gray-600">Please select a grade from above to view detailed assessment reports.</p>
-              </div>
-            ) : (
               <div className="bg-white rounded-lg shadow p-6">
                 <div className="mb-6">
               <div className="flex items-center justify-between mb-4">
@@ -1184,20 +1347,12 @@ const TeacherDashboard: React.FC = () => {
               </>
             )}
               </div>
-            )}
           </>
         )}
 
         {/* Detailed Reports View */}
         {activeView === 'detailed-reports' && (
           <>
-            {!selectedGrade ? (
-              <div className="bg-white rounded-lg shadow p-12 text-center">
-                <Target className="h-16 w-16 text-gray-300 mx-auto mb-4" />
-                <h3 className="text-xl font-semibold text-gray-900 mb-2">Select a Grade</h3>
-                <p className="text-gray-600">Please select a grade from above to view detailed analytics reports.</p>
-              </div>
-            ) : (
               <div className="space-y-6">
                 {/* Assessment Selection */}
                 <div className="bg-white rounded-lg shadow p-6">
@@ -1447,9 +1602,10 @@ const TeacherDashboard: React.FC = () => {
                                       </div>
 
                                       <div className="mb-4">
-                                        <p className="text-gray-900 font-medium mb-3 whitespace-pre-wrap">
-                                          {response.questionText || 'Question text not available'}
-                                        </p>
+                                        <div
+                                          className="text-gray-900 font-medium mb-3 leading-relaxed break-words"
+                                          dangerouslySetInnerHTML={{ __html: response.questionText || 'Question text not available' }}
+                                        />
                                       </div>
 
                                       <div className="space-y-2">
@@ -1738,6 +1894,7 @@ const TeacherDashboard: React.FC = () => {
                                           <th className="text-center py-2 px-4 font-semibold text-gray-700">Total</th>
                                           <th className="text-center py-2 px-4 font-semibold text-gray-700">Correct</th>
                                           <th className="text-center py-2 px-4 font-semibold text-gray-700">Accuracy</th>
+                                          <th className="text-left py-2 px-4 font-semibold text-gray-700">Interpretation</th>
                                         </tr>
                                       </thead>
                                       <tbody className="divide-y divide-gray-200">
@@ -1752,6 +1909,7 @@ const TeacherDashboard: React.FC = () => {
                                             <td className="py-2 px-4 text-center">{item.total}</td>
                                             <td className="py-2 px-4 text-center text-green-600">{item.correct}</td>
                                             <td className="py-2 px-4 text-center">{item.accuracy}%</td>
+                                            <td className="py-2 px-4 text-gray-600">{item.interpretation || '—'}</td>
                                           </tr>
                                         ))}
                                       </tbody>
@@ -1813,9 +1971,10 @@ const TeacherDashboard: React.FC = () => {
                                       <tr key={idx} className="hover:bg-gray-50">
                                         <td className="py-2 px-4 font-medium">{response.questionOrder}</td>
                                         <td className="py-2 px-4">
-                                          <div className="max-w-md truncate" title={response.questionText}>
-                                            {response.questionText}
-                                          </div>
+                                          <div
+                                            className="max-w-md text-gray-900 leading-relaxed break-words"
+                                            dangerouslySetInnerHTML={{ __html: response.questionText || '' }}
+                                          />
                                         </td>
                                         <td className="py-2 px-4 text-center">
                                           {response.expectedTimeSeconds}s
@@ -1863,7 +2022,6 @@ const TeacherDashboard: React.FC = () => {
                   </div>
                 ) : null}
               </div>
-            )}
           </>
         )}
 
