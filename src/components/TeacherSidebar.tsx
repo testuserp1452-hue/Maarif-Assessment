@@ -1,14 +1,13 @@
-import React, { useState } from 'react';
-import { 
-  BarChart3,
-  Users,
-  FileText,
+import React from 'react';
+import {
+  LayoutDashboard,
+  ClipboardList,
   TrendingUp,
+  FileQuestion,
   Menu,
   ArrowLeft,
-  User,
-  Target,
-  BookOpen
+  GraduationCap,
+  ChevronRight
 } from 'lucide-react';
 
 interface TeacherSidebarProps {
@@ -18,6 +17,13 @@ interface TeacherSidebarProps {
   setSidebarOpen: (open: boolean) => void;
 }
 
+const navItems: { id: 'overview' | 'comparison' | 'reports' | 'detailed-reports'; label: string; shortLabel: string; icon: React.ElementType; description: string }[] = [
+  { id: 'overview', label: 'Dashboard', shortLabel: 'Dashboard', icon: LayoutDashboard, description: 'Overview of your assigned grades & students' },
+  { id: 'reports', label: 'Assessments', shortLabel: 'Assessments', icon: ClipboardList, description: 'View all assessment submissions' },
+  { id: 'comparison', label: 'Comparative Reports', shortLabel: 'Compare', icon: TrendingUp, description: 'Compare student performance across subjects' },
+  { id: 'detailed-reports', label: 'Submissions & Answers', shortLabel: 'Answers', icon: FileQuestion, description: 'Question-by-question review of each submission' }
+];
+
 const TeacherSidebar: React.FC<TeacherSidebarProps> = ({
   activeView,
   onViewChange,
@@ -25,85 +31,109 @@ const TeacherSidebar: React.FC<TeacherSidebarProps> = ({
   setSidebarOpen
 }) => {
   return (
-    <aside className={`${sidebarOpen ? 'w-64' : 'w-20'} bg-white border-r border-gray-200 fixed left-0 top-16 h-[calc(100vh-4rem)] transition-all duration-300 z-40 shadow-sm overflow-y-auto`}>
-      <div className="p-4">
-        {/* Sidebar Toggle Button */}
-        <button
-          onClick={() => setSidebarOpen(!sidebarOpen)}
-          className="w-full flex items-center justify-end p-2 mb-4 text-gray-600 rounded-lg hover:bg-gray-50 transition-colors"
-        >
-          {sidebarOpen ? <ArrowLeft className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
-        </button>
-
-        {/* Navigation Items */}
-        <nav className="space-y-2">
+    <aside
+      className={`${
+        sidebarOpen ? 'w-64' : 'w-20'
+      } bg-white border-r border-gray-200 fixed left-0 top-16 h-[calc(100vh-4rem)] transition-all duration-300 z-40 shadow-sm overflow-y-auto flex flex-col`}
+    >
+      {/* Header: Teacher Panel branding */}
+      <div className="p-4 border-b border-gray-100 shrink-0">
+        <div className="flex items-center justify-between">
+          {sidebarOpen ? (
+            <div className="flex items-center gap-2">
+              <div className="flex items-center justify-center w-9 h-9 rounded-lg bg-indigo-100 text-indigo-600">
+                <GraduationCap className="h-5 w-5" />
+              </div>
+              <div>
+                <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Teacher Panel</p>
+                <p className="text-sm text-gray-700 font-medium">Your assigned grades</p>
+              </div>
+            </div>
+          ) : (
+            <div className="flex justify-center w-full">
+              <div className="flex items-center justify-center w-9 h-9 rounded-lg bg-indigo-100 text-indigo-600">
+                <GraduationCap className="h-5 w-5" />
+              </div>
+            </div>
+          )}
           <button
-            onClick={() => onViewChange('overview')}
-            className={`w-full flex items-center space-x-3 px-4 py-3 rounded-lg transition-colors group ${
-              activeView === 'overview'
-                ? 'bg-blue-50 text-blue-700 border-l-4 border-blue-600 font-semibold'
-                : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'
-            }`}
+            onClick={() => setSidebarOpen(!sidebarOpen)}
+            className="p-1.5 rounded-lg text-gray-500 hover:bg-gray-100 hover:text-gray-700 transition-colors"
+            aria-label={sidebarOpen ? 'Collapse sidebar' : 'Expand sidebar'}
           >
-            <BarChart3 className="h-5 w-5 flex-shrink-0" />
-            {sidebarOpen && <span className="font-medium">Overview</span>}
+            {sidebarOpen ? <ArrowLeft className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
           </button>
-          
-          <button
-            onClick={() => onViewChange('comparison')}
-            className={`w-full flex items-center space-x-3 px-4 py-3 rounded-lg transition-colors group ${
-              activeView === 'comparison'
-                ? 'bg-blue-50 text-blue-700 border-l-4 border-blue-600 font-semibold'
-                : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'
-            }`}
-          >
-            <TrendingUp className="h-5 w-5 flex-shrink-0" />
-            {sidebarOpen && <span className="font-medium">Student Comparison</span>}
-          </button>
-          
-          <button
-            onClick={() => onViewChange('reports')}
-            className={`w-full flex items-center space-x-3 px-4 py-3 rounded-lg transition-colors group ${
-              activeView === 'reports'
-                ? 'bg-blue-50 text-blue-700 border-l-4 border-blue-600 font-semibold'
-                : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'
-            }`}
-          >
-            <FileText className="h-5 w-5 flex-shrink-0" />
-            {sidebarOpen && <span className="font-medium">Assessment Reports</span>}
-          </button>
-
-          <button
-            onClick={() => onViewChange('detailed-reports')}
-            className={`w-full flex items-center space-x-3 px-4 py-3 rounded-lg transition-colors group ${
-              activeView === 'detailed-reports'
-                ? 'bg-blue-50 text-blue-700 border-l-4 border-blue-600 font-semibold'
-                : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'
-            }`}
-          >
-            <Target className="h-5 w-5 flex-shrink-0" />
-            {sidebarOpen && <span className="font-medium">Detailed Analytics</span>}
-          </button>
-
-          <div className="border-t border-gray-200 my-4"></div>
-
-          <div className={`px-4 py-2 ${sidebarOpen ? '' : 'text-center'}`}>
-            {sidebarOpen ? (
-              <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Quick Stats</p>
-            ) : (
-              <Target className="h-5 w-5 mx-auto text-gray-400" />
-            )}
-          </div>
-
-          <div className={`px-4 py-2 ${sidebarOpen ? '' : 'text-center'}`}>
-            {sidebarOpen ? (
-              <p className="text-xs text-gray-600">Select a grade to view analytics and compare student performance</p>
-            ) : (
-              <BookOpen className="h-5 w-5 mx-auto text-gray-400" />
-            )}
-          </div>
-        </nav>
+        </div>
       </div>
+
+      {/* Navigation */}
+      <nav className="flex-1 p-3 space-y-1">
+        {sidebarOpen ? (
+          <>
+            <p className="px-3 mb-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">
+              Reports & analytics
+            </p>
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              const isActive = activeView === item.id;
+              return (
+                <button
+                  key={item.id}
+                  onClick={() => onViewChange(item.id)}
+                  className={`w-full text-left rounded-lg transition-all group ${
+                    isActive
+                      ? 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200'
+                      : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'
+                  }`}
+                >
+                  <div className="flex items-center gap-3 px-3 py-3">
+                    <div
+                      className={`flex items-center justify-center w-9 h-9 rounded-lg shrink-0 ${
+                        isActive ? 'bg-indigo-100 text-indigo-600' : 'bg-gray-100 text-gray-600 group-hover:bg-gray-200'
+                      }`}
+                    >
+                      <Icon className="h-4 w-4" />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <p className={`font-medium ${isActive ? 'text-indigo-800' : 'text-gray-900'}`}>
+                        {item.label}
+                      </p>
+                      <p className="text-xs text-gray-500 truncate">{item.description}</p>
+                    </div>
+                    <ChevronRight
+                      className={`h-4 w-4 shrink-0 ${isActive ? 'text-indigo-500' : 'text-gray-400'}`}
+                    />
+                  </div>
+                </button>
+              );
+            })}
+          </>
+        ) : (
+          <div className="space-y-1">
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              const isActive = activeView === item.id;
+              return (
+                <button
+                  key={item.id}
+                  onClick={() => onViewChange(item.id)}
+                  title={item.label}
+                  className={`w-full flex flex-col items-center justify-center py-3 rounded-lg transition-colors ${
+                    isActive
+                      ? 'bg-indigo-50 text-indigo-600'
+                      : 'text-gray-500 hover:bg-gray-50 hover:text-gray-700'
+                  }`}
+                >
+                  <Icon className="h-5 w-5" />
+                  <span className="text-[10px] font-medium mt-1 truncate w-full text-center">
+                    {item.shortLabel}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </nav>
     </aside>
   );
 };
