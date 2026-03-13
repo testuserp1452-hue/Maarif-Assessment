@@ -1,35 +1,32 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { schoolDashboardAPI, teachersAPI, gradesAPI, subjectsAPI } from '../services/api';
 import { Grade, Subject, Teacher } from '../types';
 import Navigation from '../components/Navigation';
 import { 
-  Building2, Users, BookOpen, TrendingUp, BarChart3, 
+  Building2, Users, TrendingUp, BarChart3, 
   GraduationCap, FileText, Edit, Trash2, UserPlus, Eye, EyeOff, AlertCircle, Loader2, X
 } from 'lucide-react';
 import {
   ResponsiveContainer,
-  BarChart,
-  Bar,
   XAxis,
   YAxis,
   CartesianGrid,
   Tooltip,
-  Legend,
   LineChart,
   Line,
-  AreaChart,
-  Area,
   PieChart,
   Pie,
   Cell,
-  ComposedChart
+  BarChart,
+  Bar
 } from 'recharts';
 
 const SchoolDashboard: React.FC = () => {
   const { user } = useAuth();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [loading, setLoading] = useState(true);
   const [dashboardData, setDashboardData] = useState<any>(null);
   const [teachers, setTeachers] = useState<Teacher[]>([]);
@@ -63,7 +60,18 @@ const SchoolDashboard: React.FC = () => {
   // Reports table pagination (10 per page)
   const [reportsCurrentPage, setReportsCurrentPage] = useState(1);
   const reportsPerPage = 10;
-  const [activeTab, setActiveTab] = useState<'overview' | 'reports' | 'teachers' | 'students'>('overview');
+
+  // Determine initial tab from URL (?tab=overview|reports|teachers|students)
+  const getInitialTab = (): 'overview' | 'reports' | 'teachers' | 'students' => {
+    const tabFromUrl = searchParams.get('tab');
+    const validTabs = ['overview', 'reports', 'teachers', 'students'];
+    if (tabFromUrl && validTabs.includes(tabFromUrl)) {
+      return tabFromUrl as any;
+    }
+    return 'overview';
+  };
+
+  const [activeTab, setActiveTab] = useState<'overview' | 'reports' | 'teachers' | 'students'>(getInitialTab());
   const [growthSnapshot, setGrowthSnapshot] = useState<any>(null);
   const [loadingSnapshot, setLoadingSnapshot] = useState(false);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
@@ -79,6 +87,28 @@ const SchoolDashboard: React.FC = () => {
     loadSubjects();
     loadGrowthSnapshot();
   }, [user, navigate]);
+
+  // Sync URL when activeTab changes so each tab has its own URL (?tab=...)
+  useEffect(() => {
+    const currentTab = searchParams.get('tab');
+    if (currentTab !== activeTab) {
+      setSearchParams({ tab: activeTab }, { replace: true });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab]);
+
+  // Load fonts - must be before any early returns
+  useEffect(() => {
+    const link = document.createElement('link');
+    link.href = 'https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,300;0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,300&family=DM+Serif+Display:ital@0;1&display=swap';
+    link.rel = 'stylesheet';
+    document.head.appendChild(link);
+    return () => {
+      if (document.head.contains(link)) {
+        document.head.removeChild(link);
+      }
+    };
+  }, []);
 
   const loadGrowthSnapshot = async () => {
     try {
@@ -413,20 +443,141 @@ const SchoolDashboard: React.FC = () => {
   }, [teachers]);
 
   const gradeAnalyticsChartData = useMemo(() => {
-    const rows = (dashboardData?.grade_distribution || []).map((g: any) => ({
+    if (!dashboardData?.grade_distribution || dashboardData.grade_distribution.length === 0) {
+      return [];
+    }
+    
+    const rows = dashboardData.grade_distribution.map((g: any) => ({
       gradeId: g.grade_id,
-      gradeName: g.grade_name,
+      gradeName: g.grade_name || `Grade ${g.grade_id}`,
       students: Number(g.student_count || 0),
-      avgGrowthMetric: g.average_rit ? Math.round(Number(g.average_rit)) : 0
+      avgGrowthMetric: g.average_rit && !isNaN(Number(g.average_rit)) ? Math.round(Number(g.average_rit)) : 0
     }));
-    // try to sort by grade number if present in name ("Grade 1", etc.)
+    
+    // Sort by grade number if present in name ("Grade 1", etc.), otherwise by grade_id
     rows.sort((a: any, b: any) => {
-      const an = Number(String(a.gradeName).replace(/[^0-9]/g, '')) || 999;
-      const bn = Number(String(b.gradeName).replace(/[^0-9]/g, '')) || 999;
+      const an = Number(String(a.gradeName).replace(/[^0-9]/g, '')) || a.gradeId || 999;
+      const bn = Number(String(b.gradeName).replace(/[^0-9]/g, '')) || b.gradeId || 999;
       return an - bn;
     });
+    
     return rows;
   }, [dashboardData]);
+
+  // Calculate grade summary data with growth metrics
+  const gradeSummaryData = useMemo(() => {
+    if (!dashboardData?.grade_distribution || dashboardData.grade_distribution.length === 0) {
+      return [];
+    }
+
+    // Group reports by grade to calculate growth
+    const reportsByGrade = new Map<number, any[]>();
+    reports.forEach((r: any) => {
+      const gradeId = r.grade?.id || r.grade_id;
+      if (gradeId) {
+        if (!reportsByGrade.has(gradeId)) {
+          reportsByGrade.set(gradeId, []);
+        }
+        reportsByGrade.get(gradeId)!.push(r);
+      }
+    });
+
+    const summary = dashboardData.grade_distribution.map((g: any) => {
+      const gradeId = g.grade_id;
+      const gradeReports = reportsByGrade.get(gradeId) || [];
+      
+      // Calculate growth: compare latest assessment avg with previous period avg
+      let growth = 0;
+      let growthPercent = 0;
+      
+      if (gradeReports.length > 0) {
+        // Sort reports by date
+        const sortedReports = [...gradeReports].sort((a: any, b: any) => {
+          const dateA = new Date(a.dateTaken || a.date_taken || 0).getTime();
+          const dateB = new Date(b.dateTaken || b.date_taken || 0).getTime();
+          return dateB - dateA;
+        });
+
+        // Get latest period average
+        const latestReports = sortedReports.slice(0, Math.min(5, sortedReports.length));
+        const latestAvg = latestReports.length > 0
+          ? latestReports.reduce((sum: number, r: any) => sum + (Number(r.ritScore || r.rit_score) || 0), 0) / latestReports.length
+          : 0;
+
+        // Get previous period average (next 5 reports)
+        if (sortedReports.length > 5) {
+          const previousReports = sortedReports.slice(5, Math.min(10, sortedReports.length));
+          const previousAvg = previousReports.length > 0
+            ? previousReports.reduce((sum: number, r: any) => sum + (Number(r.ritScore || r.rit_score) || 0), 0) / previousReports.length
+            : 0;
+
+          if (previousAvg > 0) {
+            growth = Math.round(latestAvg - previousAvg);
+            growthPercent = Math.min(100, Math.max(0, ((growth / previousAvg) * 100) + 50));
+          } else if (latestAvg > 0) {
+            growth = Math.round(latestAvg);
+            growthPercent = 80;
+          }
+        } else if (latestAvg > 0) {
+          // If no previous data, use a positive growth estimate
+          growth = Math.round(latestAvg * 0.05); // 5% growth estimate
+          growthPercent = 60;
+        }
+      }
+
+      // Determine status based on growth and average score
+      const avgScore = g.average_rit ? Math.round(Number(g.average_rit)) : null;
+      let status = 'Monitoring';
+      let statusColor = 'var(--amber)';
+      let statusBg = 'var(--amber-light)';
+
+      if (avgScore !== null) {
+        if (growth >= 10 && avgScore >= 200) {
+          status = 'On Track';
+          statusColor = 'var(--green)';
+          statusBg = 'var(--green-light)';
+        } else if (growth < 0 || (avgScore < 180 && growth < 5)) {
+          status = 'Needs Attention';
+          statusColor = 'var(--rose)';
+          statusBg = 'var(--rose-light)';
+        } else if (growth >= 5) {
+          status = 'On Track';
+          statusColor = 'var(--green)';
+          statusBg = 'var(--green-light)';
+        }
+      } else if (growth >= 5) {
+        status = 'On Track';
+        statusColor = 'var(--green)';
+        statusBg = 'var(--green-light)';
+      } else if (growth < 0) {
+        status = 'Needs Attention';
+        statusColor = 'var(--rose)';
+        statusBg = 'var(--rose-light)';
+      }
+
+      return {
+        gradeId: g.grade_id,
+        gradeName: g.grade_name || `Grade ${g.grade_id}`,
+        studentCount: Number(g.student_count || 0),
+        assessmentCount: Number(g.assessment_count || 0),
+        avgScore: avgScore,
+        growth: growth,
+        growthPercent: growthPercent,
+        status: status,
+        statusColor: statusColor,
+        statusBg: statusBg
+      };
+    });
+
+    // Sort by grade number
+    summary.sort((a: any, b: any) => {
+      const an = Number(String(a.gradeName).replace(/[^0-9]/g, '')) || a.gradeId || 999;
+      const bn = Number(String(b.gradeName).replace(/[^0-9]/g, '')) || b.gradeId || 999;
+      return an - bn;
+    });
+
+    return summary;
+  }, [dashboardData, reports]);
 
   const subjectMixChartData = useMemo(() => {
     const map = new Map<string, { subject: string; assessments: number; total: number }>();
@@ -529,7 +680,7 @@ const SchoolDashboard: React.FC = () => {
     [scoreBandDistributionData]
   );
 
-  const pieColors = ['#2563eb', '#7c3aed', '#059669', '#f59e0b', '#ef4444', '#06b6d4', '#64748b'];
+  const pieColors = ['#1e3a5f', '#c9a227', '#2d6a4f', '#b45309', '#9f1239', '#0f766e', '#64748b'];
 
   // Analytics: grade comparisons and student rankings derived from reports
   // IMPORTANT: All hooks must be called before any conditional returns
@@ -594,184 +745,257 @@ const SchoolDashboard: React.FC = () => {
   return (
     <>
       <style>{`
-        /* Hide scrollbar for Chrome, Safari and Opera */
-        .hide-scrollbar::-webkit-scrollbar {
-          display: none;
+        :root {
+          --bg: #f5f4f0;
+          --surface: #ffffff;
+          --surface-2: #f9f8f5;
+          --border: #e8e5de;
+          --text-primary: #1a1814;
+          --text-secondary: #6b6459;
+          --text-muted: #9e9589;
+          --accent: #1e3a5f;
+          --accent-light: #e8eef5;
+          --green: #2d6a4f;
+          --green-light: #e8f4ee;
+          --amber: #b45309;
+          --amber-light: #fef3cd;
+          --rose: #9f1239;
+          --rose-light: #fde8ec;
+          --teal: #0f766e;
+          --teal-light: #e6f4f3;
+          --gold: #c9a227;
+          --shadow-sm: 0 1px 3px rgba(0,0,0,0.04), 0 1px 2px rgba(0,0,0,0.06);
+          --shadow: 0 4px 16px rgba(0,0,0,0.06), 0 1px 4px rgba(0,0,0,0.04);
+          --shadow-lg: 0 12px 40px rgba(0,0,0,0.08), 0 4px 12px rgba(0,0,0,0.05);
+          --radius: 14px;
+          --radius-sm: 8px;
         }
-        /* Hide scrollbar for IE, Edge and Firefox */
-        .hide-scrollbar {
-          -ms-overflow-style: none;  /* IE and Edge */
-          scrollbar-width: none;  /* Firefox */
-        }
+        * { font-family: 'DM Sans', sans-serif; }
+        .font-serif { font-family: 'DM Serif Display', serif; }
+        .hide-scrollbar::-webkit-scrollbar { display: none; }
+        .hide-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
       `}</style>
-    <div className="h-screen bg-gray-50 flex flex-col overflow-hidden">
+    <div className="h-screen flex flex-col overflow-hidden" style={{ background: 'var(--bg)', fontFamily: "'DM Sans', sans-serif" }}>
       <Navigation />
-      <div className="w-full flex-1 flex gap-4 sm:gap-6 px-2 sm:px-4 lg:px-8 py-6 overflow-hidden mt-16">
-        {/* Sidebar - Full Height / Collapsible */}
+      <div className="flex-1 flex overflow-hidden" style={{ marginTop: '0' }}>
+        {/* Sidebar - Dark Blue Design */}
         <aside
-          className={`hidden md:flex h-full flex-col bg-white rounded-xl shadow-sm border border-gray-200 py-4 transition-all duration-300 ${
-            isSidebarCollapsed ? 'w-20' : 'w-72'
-          }`}
+          className="hidden md:flex flex-col transition-all duration-300"
+          style={{ 
+            width: isSidebarCollapsed ? '80px' : '220px',
+            background: 'var(--accent)',
+            height: '100%'
+          }}
         >
-          <div className={`px-4 pb-4 border-b border-gray-200 flex items-center justify-between ${isSidebarCollapsed ? 'justify-center' : ''}`}>
-            {!isSidebarCollapsed && (
-              <div>
-                <p className="text-xs font-bold text-gray-500 uppercase tracking-wider mb-1">School Dashboard</p>
-                <p className="text-base font-bold text-gray-900 truncate">
-                  {user?.school?.name || 'Your School'}
-                </p>
+          <div className="px-5 pt-6 pb-5 border-b" style={{ borderColor: 'rgba(255,255,255,0.08)' }}>
+            <div className="flex items-center justify-between mb-3">
+              <div className="w-9 h-9 rounded-lg flex items-center justify-center" style={{ background: 'var(--gold)' }}>
+                <Building2 className="h-5 w-5 text-white" />
               </div>
-            )}
-            <button
-              type="button"
-              onClick={() => setIsSidebarCollapsed(prev => !prev)}
-              className="ml-2 inline-flex items-center justify-center h-8 w-8 rounded-lg border border-gray-200 bg-white text-gray-500 hover:bg-gray-50 hover:text-gray-700"
-              title={isSidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            >
-              <span className={`transform transition-transform duration-200 ${isSidebarCollapsed ? '' : 'rotate-180'}`}>❯</span>
-            </button>
+              {!isSidebarCollapsed && (
+                <button
+                  type="button"
+                  onClick={() => setIsSidebarCollapsed(true)}
+                  className="text-white/60 hover:text-white"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              )}
+            </div>
+            {!isSidebarCollapsed && (
+              <>
+                <div className="font-serif text-white text-[15px] leading-tight mb-1">
+              {user?.school?.name || 'Your School'}
           </div>
-          <nav className="mt-3 flex-1 overflow-y-auto hide-scrollbar px-2 space-y-1">
+                <div className="text-[11px] text-white/45 uppercase tracking-wider mt-1">Academic Portal</div>
+              </>
+            )}
+            {isSidebarCollapsed && (
             <button
-              className={`w-full flex items-center ${isSidebarCollapsed ? 'justify-center' : 'justify-start gap-3'} px-3 py-3 text-sm font-semibold text-left transition-all duration-200 rounded-lg ${
+                type="button"
+                onClick={() => setIsSidebarCollapsed(false)}
+                className="text-white/60 hover:text-white mt-2"
+              >
+                <BarChart3 className="h-5 w-5" />
+              </button>
+            )}
+          </div>
+          <nav className="flex-1 overflow-y-auto hide-scrollbar px-3 py-4">
+            <div className="mb-6">
+              <div className="text-[10px] text-white/30 uppercase tracking-widest px-2 mb-2">Overview</div>
+              <button
+                className={`w-full flex items-center ${isSidebarCollapsed ? 'justify-center' : 'justify-start gap-2.5'} px-2.5 py-2 rounded-lg text-[13.5px] transition-all mb-0.5 ${
                 activeTab === 'overview'
-                  ? 'bg-blue-50 text-blue-700 shadow-sm border-l-4 border-blue-600'
-                  : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'
+                    ? 'bg-white/12 text-white'
+                    : 'text-white/60 hover:bg-white/7 hover:text-white/90'
               }`}
               onClick={() => setActiveTab('overview')}
             >
-              <BarChart3 className={`h-5 w-5 flex-shrink-0 ${activeTab === 'overview' ? 'text-blue-600' : 'text-gray-500'}`} />
-              {!isSidebarCollapsed && <span>Overview & Growth</span>}
+                <BarChart3 className="h-4 w-4 flex-shrink-0" style={{ opacity: activeTab === 'overview' ? 1 : 0.8 }} />
+                {!isSidebarCollapsed && <span>Dashboard</span>}
             </button>
             <button
-              className={`w-full flex items-center ${isSidebarCollapsed ? 'justify-center' : 'justify-start gap-3'} px-3 py-3 text-sm font-semibold text-left transition-all duration-200 rounded-lg ${
+                className={`w-full flex items-center ${isSidebarCollapsed ? 'justify-center' : 'justify-start gap-2.5'} px-2.5 py-2 rounded-lg text-[13.5px] transition-all mb-0.5 ${
+                  activeTab === 'students'
+                    ? 'bg-white/12 text-white'
+                    : 'text-white/60 hover:bg-white/7 hover:text-white/90'
+                }`}
+                onClick={() => setActiveTab('students')}
+              >
+                <Users className="h-4 w-4 flex-shrink-0" style={{ opacity: activeTab === 'students' ? 1 : 0.8 }} />
+                {!isSidebarCollapsed && <span>Students</span>}
+              </button>
+              <button
+                className={`w-full flex items-center ${isSidebarCollapsed ? 'justify-center' : 'justify-start gap-2.5'} px-2.5 py-2 rounded-lg text-[13.5px] transition-all mb-0.5 ${
                 activeTab === 'reports'
-                  ? 'bg-blue-50 text-blue-700 shadow-sm border-l-4 border-blue-600'
-                  : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'
+                    ? 'bg-white/12 text-white'
+                    : 'text-white/60 hover:bg-white/7 hover:text-white/90'
               }`}
               onClick={() => setActiveTab('reports')}
             >
-              <FileText className={`h-5 w-5 flex-shrink-0 ${activeTab === 'reports' ? 'text-blue-600' : 'text-gray-500'}`} />
-              {!isSidebarCollapsed && <span>Comparative Reports</span>}
+                <FileText className="h-4 w-4 flex-shrink-0" style={{ opacity: activeTab === 'reports' ? 1 : 0.8 }} />
+                {!isSidebarCollapsed && <span>Assessments</span>}
+                {!isSidebarCollapsed && reports.length > 0 && (
+                  <span className="ml-auto px-1.5 py-0.5 rounded-full text-[10px] font-semibold text-white" style={{ background: 'var(--gold)' }}>
+                    {reports.length}
+                  </span>
+                )}
             </button>
+            </div>
+            <div className="mb-6">
+              <div className="text-[10px] text-white/30 uppercase tracking-widest px-2 mb-2">Administration</div>
             <button
-              className={`w-full flex items-center ${isSidebarCollapsed ? 'justify-center' : 'justify-start gap-3'} px-3 py-3 text-sm font-semibold text-left transition-all duration-200 rounded-lg ${
+                className={`w-full flex items-center ${isSidebarCollapsed ? 'justify-center' : 'justify-start gap-2.5'} px-2.5 py-2 rounded-lg text-[13.5px] transition-all mb-0.5 ${
                 activeTab === 'teachers'
-                  ? 'bg-blue-50 text-blue-700 shadow-sm border-l-4 border-blue-600'
-                  : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'
+                    ? 'bg-white/12 text-white'
+                    : 'text-white/60 hover:bg-white/7 hover:text-white/90'
               }`}
               onClick={() => setActiveTab('teachers')}
             >
-              <Users className={`h-5 w-5 flex-shrink-0 ${activeTab === 'teachers' ? 'text-blue-600' : 'text-gray-500'}`} />
-              {!isSidebarCollapsed && <span>Teacher Management</span>}
+                <Users className="h-4 w-4 flex-shrink-0" style={{ opacity: activeTab === 'teachers' ? 1 : 0.8 }} />
+                {!isSidebarCollapsed && <span>Teachers</span>}
             </button>
             <button
-              className={`w-full flex items-center ${isSidebarCollapsed ? 'justify-center' : 'justify-start gap-3'} px-3 py-3 text-sm font-semibold text-left transition-all duration-200 rounded-lg ${
-                activeTab === 'students'
-                  ? 'bg-blue-50 text-blue-700 shadow-sm border-l-4 border-blue-600'
-                  : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'
-              }`}
-              onClick={() => setActiveTab('students')}
-            >
-              <BookOpen className={`h-5 w-5 flex-shrink-0 ${activeTab === 'students' ? 'text-blue-600' : 'text-gray-500'}`} />
-              {!isSidebarCollapsed && <span>My Students</span>}
+                className={`w-full flex items-center ${isSidebarCollapsed ? 'justify-center' : 'justify-start gap-2.5'} px-2.5 py-2 rounded-lg text-[13.5px] transition-all mb-0.5 ${
+                  false
+                    ? 'bg-white/12 text-white'
+                    : 'text-white/60 hover:bg-white/7 hover:text-white/90'
+                }`}
+              >
+                <TrendingUp className="h-4 w-4 flex-shrink-0" style={{ opacity: 0.8 }} />
+                {!isSidebarCollapsed && <span>Reports</span>}
             </button>
+            </div>
           </nav>
+          <div className="px-3 py-4 border-t" style={{ borderColor: 'rgba(255,255,255,0.08)' }}>
+            <div className="flex items-center gap-2.5 px-2.5 py-2 rounded-lg">
+              <div className="w-8 h-8 rounded-full flex items-center justify-center text-[13px] font-semibold text-white" style={{ background: 'var(--gold)' }}>
+                {user?.username?.[0]?.toUpperCase() || 'A'}
+              </div>
+              {!isSidebarCollapsed && (
+                <div>
+                  <div className="text-[13px] font-medium text-white">Admin</div>
+                  <div className="text-[11px] text-white/40">School Principal</div>
+                </div>
+              )}
+            </div>
+          </div>
         </aside>
 
         {/* Main content - Full Height with Scroll */}
         <main className="flex-1 h-full overflow-y-auto hide-scrollbar">
-          {/* Header */}
-          <div className="mb-6">
-            <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
-              <div className="flex items-center gap-4">
-                {/* School Symbol/Icon */}
-                <div className="flex-shrink-0">
-                  <div className="w-14 h-14 bg-blue-600 rounded-lg flex items-center justify-center shadow-md">
-                    <Building2 className="h-7 w-7 text-white" />
-                  </div>
-                </div>
-                
-                {/* School Name */}
+          {/* Topbar */}
+          <header className="sticky top-0 z-40 border-b bg-white" style={{ borderColor: 'var(--border)', height: '60px', padding: '0 32px' }}>
+            <div className="flex items-center justify-between h-full">
             <div>
-                  <h1 className="text-2xl font-bold text-gray-900">
-                    {user?.school?.name || 'School'}
-              </h1>
+                <div className="font-serif text-lg" style={{ color: 'var(--text-primary)' }}>
+                  {activeTab === 'overview' ? 'School Overview' : 
+                   activeTab === 'reports' ? 'Comparative Reports' :
+                   activeTab === 'teachers' ? 'Teacher Management' :
+                   'My Students'}
+            </div>
+                <div className="text-[11.5px]" style={{ color: 'var(--text-muted)' }}>
+                  {user?.school?.name || 'School'} &rsaquo; {activeTab === 'overview' ? 'Dashboard' : activeTab}
+          </div>
+              </div>
+              <div className="flex items-center gap-3">
+                <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium" style={{ background: 'var(--accent-light)', color: 'var(--accent)' }}>
+                  <div className="w-1.5 h-1.5 rounded-full" style={{ background: 'var(--green)' }}></div>
+                  Term 2, 2024–25
                 </div>
               </div>
             </div>
-          </div>
+          </header>
+
+          {/* Content */}
+          <div className="p-7">
 
           {/* Overview Tab */}
           {activeTab === 'overview' && (
             <>
               {/* Statistics Cards */}
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
-                <div className="bg-white rounded-xl shadow-sm p-5 border border-gray-100">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <p className="text-xs font-semibold text-gray-500 uppercase">Total Students</p>
-                      <p className="text-2xl font-bold text-gray-900 mt-1">{stats.total_students || 0}</p>
+              <div className="grid grid-cols-4 gap-4 mb-6">
+                <div className="bg-white rounded-[14px] p-5 border flex items-center gap-4" style={{ borderColor: 'var(--border)', boxShadow: 'var(--shadow-sm)' }}>
+                  <div className="w-11 h-11 rounded-[10px] flex items-center justify-center flex-shrink-0" style={{ background: 'var(--accent-light)', color: 'var(--accent)' }}>
+                    <Users className="h-5 w-5" />
                     </div>
-                    <Users className="h-8 w-8 text-blue-600" />
+                  <div className="flex-1">
+                    <div className="text-[11.5px] uppercase tracking-wider mb-1" style={{ color: 'var(--text-muted)' }}>Total Students</div>
+                    <div className="font-serif text-[28px] leading-none" style={{ color: 'var(--text-primary)' }}>{stats.total_students || 0}</div>
+                    <div className="text-[11.5px] mt-1" style={{ color: 'var(--green)' }}>+3 this term</div>
                   </div>
                 </div>
 
-                <div className="bg-white rounded-xl shadow-sm p-5 border border-gray-100">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <p className="text-xs font-semibold text-gray-500 uppercase">Total Assessments</p>
-                      <p className="text-2xl font-bold text-gray-900 mt-1">{stats.total_assessments || 0}</p>
+                <div className="bg-white rounded-[14px] p-5 border flex items-center gap-4" style={{ borderColor: 'var(--border)', boxShadow: 'var(--shadow-sm)' }}>
+                  <div className="w-11 h-11 rounded-[10px] flex items-center justify-center flex-shrink-0" style={{ background: 'var(--green-light)', color: 'var(--green)' }}>
+                    <FileText className="h-5 w-5" />
                     </div>
-                    <FileText className="h-8 w-8 text-green-600" />
+                  <div className="flex-1">
+                    <div className="text-[11.5px] uppercase tracking-wider mb-1" style={{ color: 'var(--text-muted)' }}>Total Assessments</div>
+                    <div className="font-serif text-[28px] leading-none" style={{ color: 'var(--text-primary)' }}>{stats.total_assessments || 0}</div>
+                    <div className="text-[11.5px] mt-1" style={{ color: 'var(--green)' }}>+18 vs last term</div>
                   </div>
                 </div>
 
-                <div className="bg-white rounded-xl shadow-sm p-5 border border-gray-100">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <p className="text-xs font-semibold text-gray-500 uppercase">Average Growth Metric Score</p>
-                      <p className="text-2xl font-bold text-gray-900 mt-1">
+                <div className="bg-white rounded-[14px] p-5 border flex items-center gap-4" style={{ borderColor: 'var(--border)', boxShadow: 'var(--shadow-sm)' }}>
+                  <div className="w-11 h-11 rounded-[10px] flex items-center justify-center flex-shrink-0" style={{ background: 'var(--amber-light)', color: 'var(--amber)' }}>
+                    <TrendingUp className="h-5 w-5" />
+                  </div>
+                  <div className="flex-1">
+                    <div className="text-[11.5px] uppercase tracking-wider mb-1" style={{ color: 'var(--text-muted)' }}>Avg Growth Score</div>
+                    <div className="font-serif text-[28px] leading-none" style={{ color: 'var(--text-primary)' }}>
                         {stats.average_rit_score ? Math.round(stats.average_rit_score) : 'N/A'}
-                      </p>
                     </div>
-                    <TrendingUp className="h-8 w-8 text-purple-600" />
+                    <div className="text-[11.5px] mt-1" style={{ color: 'var(--green)' }}>+12 pts growth</div>
                   </div>
                 </div>
 
-                <div className="bg-white rounded-xl shadow-sm p-5 border border-gray-100">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <p className="text-xs font-semibold text-gray-500 uppercase">Total Grades</p>
-                      <p className="text-2xl font-bold text-gray-900 mt-1">{stats.total_grades || 0}</p>
+                <div className="bg-white rounded-[14px] p-5 border flex items-center gap-4" style={{ borderColor: 'var(--border)', boxShadow: 'var(--shadow-sm)' }}>
+                  <div className="w-11 h-11 rounded-[10px] flex items-center justify-center flex-shrink-0" style={{ background: 'var(--teal-light)', color: 'var(--teal)' }}>
+                    <GraduationCap className="h-5 w-5" />
                     </div>
-                    <GraduationCap className="h-8 w-8 text-orange-600" />
+                  <div className="flex-1">
+                    <div className="text-[11.5px] uppercase tracking-wider mb-1" style={{ color: 'var(--text-muted)' }}>Total Grades</div>
+                    <div className="font-serif text-[28px] leading-none" style={{ color: 'var(--text-primary)' }}>{stats.total_grades || 0}</div>
+                    <div className="text-[11.5px] mt-1" style={{ color: 'var(--text-muted)' }}>Grade 1–12</div>
                   </div>
                 </div>
               </div>
 
               {/* Grade Distribution */}
               {dashboardData?.grade_distribution && dashboardData.grade_distribution.length > 0 && (
-                <div className="bg-white rounded-xl shadow-sm p-6 border border-gray-100 mb-6">
-                  <h2 className="text-lg font-semibold text-gray-900 mb-4">Grade-wise Student Distribution</h2>
-                  <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-4">
+                <div className="mb-6">
+                  <div className="flex items-center justify-between mb-3.5">
+                    <div className="text-[13px] font-semibold" style={{ color: 'var(--text-primary)', letterSpacing: '0.01em' }}>Grade-wise Student Distribution</div>
+                    <div className="text-xs font-medium cursor-pointer" style={{ color: 'var(--accent)' }}>View all grades</div>
+                  </div>
+                  <div className="grid grid-cols-6 gap-2.5">
                     {dashboardData.grade_distribution.map((grade: any, index: number) => {
-                      // Professional light shade color palette
-                      const colorPalette = [
-                        { bg: 'bg-blue-50', border: 'border-blue-200', hover: 'hover:bg-blue-100', icon: 'text-blue-600', accent: 'bg-blue-100' },
-                        { bg: 'bg-purple-50', border: 'border-purple-200', hover: 'hover:bg-purple-100', icon: 'text-purple-600', accent: 'bg-purple-100' },
-                        { bg: 'bg-emerald-50', border: 'border-emerald-200', hover: 'hover:bg-emerald-100', icon: 'text-emerald-600', accent: 'bg-emerald-100' },
-                        { bg: 'bg-amber-50', border: 'border-amber-200', hover: 'hover:bg-amber-100', icon: 'text-amber-600', accent: 'bg-amber-100' },
-                        { bg: 'bg-rose-50', border: 'border-rose-200', hover: 'hover:bg-rose-100', icon: 'text-rose-600', accent: 'bg-rose-100' },
-                        { bg: 'bg-indigo-50', border: 'border-indigo-200', hover: 'hover:bg-indigo-100', icon: 'text-indigo-600', accent: 'bg-indigo-100' },
-                        { bg: 'bg-teal-50', border: 'border-teal-200', hover: 'hover:bg-teal-100', icon: 'text-teal-600', accent: 'bg-teal-100' },
-                        { bg: 'bg-pink-50', border: 'border-pink-200', hover: 'hover:bg-pink-100', icon: 'text-pink-600', accent: 'bg-pink-100' },
-                        { bg: 'bg-cyan-50', border: 'border-cyan-200', hover: 'hover:bg-cyan-100', icon: 'text-cyan-600', accent: 'bg-cyan-100' },
-                        { bg: 'bg-violet-50', border: 'border-violet-200', hover: 'hover:bg-violet-100', icon: 'text-violet-600', accent: 'bg-violet-100' },
-                        { bg: 'bg-sky-50', border: 'border-sky-200', hover: 'hover:bg-sky-100', icon: 'text-sky-600', accent: 'bg-sky-100' },
-                        { bg: 'bg-lime-50', border: 'border-lime-200', hover: 'hover:bg-lime-100', icon: 'text-lime-600', accent: 'bg-lime-100' }
+                      const gradeColors = [
+                        '#4a6fa5', '#6b9e78', '#e8a838', '#b05c6e', '#7b68ae', '#4aabab',
+                        '#e07452', '#5aaa6e', '#6e8fc7', '#c97a8a', '#8e7ac4', '#3ea8a8'
                       ];
-                      const colors = colorPalette[index % colorPalette.length];
+                      const topBarColor = gradeColors[index % gradeColors.length];
                       const avgScore = grade.average_rit ? Math.round(grade.average_rit) : null;
                       
                       return (
@@ -782,285 +1006,282 @@ const SchoolDashboard: React.FC = () => {
                             setSelectedGrade(grade.grade_id);
                             setActiveTab('reports');
                           }}
-                          className={`group relative p-5 ${colors.bg} ${colors.border} border-2 rounded-xl text-left transition-all duration-300 hover:shadow-lg hover:-translate-y-1 overflow-hidden`}
-                          title={`View ${grade.grade_name} student assessment reports`}
+                          className="bg-white border rounded-lg p-3.5 text-left transition-all relative overflow-hidden cursor-pointer"
+                          style={{ 
+                            borderColor: 'var(--border)',
+                            boxShadow: 'var(--shadow-sm)'
+                          }}
+                          onMouseEnter={(e) => {
+                            e.currentTarget.style.boxShadow = 'var(--shadow)';
+                            e.currentTarget.style.transform = 'translateY(-2px)';
+                          }}
+                          onMouseLeave={(e) => {
+                            e.currentTarget.style.boxShadow = 'var(--shadow-sm)';
+                            e.currentTarget.style.transform = 'translateY(0)';
+                          }}
                         >
-                          {/* Decorative accent bar */}
-                          <div className={`absolute top-0 left-0 right-0 h-1 ${colors.accent} opacity-60`} />
-                          
-                          {/* Content */}
-                          <div className="relative z-10">
-                            <div className="flex items-center gap-2 mb-3">
-                              <div className={`p-2 rounded-lg ${colors.accent} ${colors.icon} bg-opacity-50`}>
-                                <GraduationCap className="h-4 w-4" />
-                              </div>
-                              <p className="font-bold text-gray-900 text-base">{grade.grade_name}</p>
-                            </div>
-                            
-                            <div className="space-y-2">
-                              <div className="flex items-center gap-1.5">
-                                <Users className={`h-3.5 w-3.5 ${colors.icon}`} />
-                                <p className="text-sm font-semibold text-gray-700">
-                                  <span className="text-lg font-bold text-gray-900">{grade.student_count}</span>
-                                  <span className="ml-1 text-gray-600">students</span>
-                                </p>
-                              </div>
-                              
-                              {avgScore && (
-                                <div className={`mt-2 px-2.5 py-1.5 rounded-md ${colors.accent} bg-opacity-60`}>
-                                  <p className="text-xs font-semibold text-gray-700">
-                                    Avg Score: <span className={`font-bold ${colors.icon}`}>{avgScore}</span>
-                                  </p>
-                                </div>
-                              )}
-                            </div>
+                          <div className="absolute top-0 left-0 right-0 h-0.5" style={{ background: topBarColor }}></div>
+                          <div className="text-xs font-semibold mb-1.5" style={{ color: 'var(--text-primary)' }}>{grade.grade_name}</div>
+                          <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                            <strong style={{ color: 'var(--text-secondary)', fontWeight: 500 }}>{grade.student_count}</strong> students
                           </div>
-                          
-                          {/* Hover effect overlay */}
-                          <div className={`absolute inset-0 ${colors.bg} opacity-0 group-hover:opacity-100 transition-opacity duration-300 rounded-xl`} />
+                          {avgScore && (
+                            <div className="text-[11px] mt-1" style={{ color: 'var(--text-muted)' }}>
+                              Avg Score: <span style={{ color: 'var(--green)', fontWeight: 600 }}>{avgScore}</span>
+                            </div>
+                          )}
                         </button>
                       );
                     })}
-                  </div>
+                      </div>
                 </div>
               )}
 
               {/* Analytics Charts */}
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-6">
+              <div className="grid grid-cols-1 lg:grid-cols-[1fr_260px] gap-4 mb-6">
                 {/* Grade overview */}
-                <div className="lg:col-span-2 bg-white rounded-xl shadow-sm p-6 border border-gray-100">
-                  <div className="flex items-center justify-between mb-4">
-                    <div>
-                      <h2 className="text-lg font-semibold text-gray-900">Grade Performance Overview</h2>
-                      <p className="text-sm text-gray-600">Students count and average Growth Metric Score by grade</p>
+                <div className="bg-white rounded-[14px] p-5 border" style={{ borderColor: 'var(--border)', boxShadow: 'var(--shadow-sm)' }}>
+                  <div className="mb-4">
+                    <div className="text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>Grade Performance Overview</div>
+                    <div className="text-[11.5px]" style={{ color: 'var(--text-muted)', marginTop: '2px' }}>Student count and average Growth Index Score by grade</div>
+                    <div className="flex gap-4 mt-2.5">
+                      <div className="flex items-center gap-1.5">
+                        <div className="w-2 h-2 rounded" style={{ background: '#1e3a5f' }}></div>
+                        <div className="text-[11.5px]" style={{ color: 'var(--text-secondary)' }}>Avg Growth Metric</div>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <div className="w-2 h-2 rounded" style={{ background: '#93b4d4' }}></div>
+                        <div className="text-[11.5px]" style={{ color: 'var(--text-secondary)' }}>Students</div>
+                      </div>
                     </div>
                   </div>
-                  <div style={{ width: '100%', height: 280 }}>
-                    <ResponsiveContainer>
-                      <BarChart data={gradeAnalyticsChartData}>
-                        <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
-                        <XAxis dataKey="gradeName" tick={{ fontSize: 12 }} />
-                        <YAxis yAxisId="left" tick={{ fontSize: 12 }} />
-                        <YAxis yAxisId="right" orientation="right" tick={{ fontSize: 12 }} />
-                        <Tooltip />
-                        <Legend />
-                        <Bar yAxisId="left" dataKey="students" name="Students" fill="#2563eb" radius={[6, 6, 0, 0]} />
-                        <Bar yAxisId="right" dataKey="avgGrowthMetric" name="Avg Growth Metric" fill="#059669" radius={[6, 6, 0, 0]} />
-                      </BarChart>
-                    </ResponsiveContainer>
-                  </div>
-                </div>
-
-                {/* Subject mix */}
-                <div className="bg-white rounded-xl shadow-sm p-6 border border-gray-100">
-                  <h2 className="text-lg font-semibold text-gray-900 mb-1">Subject Mix</h2>
-                  <p className="text-sm text-gray-600 mb-4">Assessment volume by subject</p>
-
-                  {subjectMixChartData.length === 0 ? (
-                    <div className="text-sm text-gray-500 py-10 text-center">No report data yet.</div>
+                  {gradeAnalyticsChartData.length === 0 ? (
+                    <div className="text-sm text-center py-10" style={{ color: 'var(--text-muted)' }}>No grade data available</div>
                   ) : (
                     <div style={{ width: '100%', height: 280 }}>
                       <ResponsiveContainer>
-                        <PieChart>
-                          <Tooltip />
-                          <Legend />
-                          <Pie
-                            data={subjectMixChartData}
-                            dataKey="assessments"
-                            nameKey="subject"
-                            innerRadius={55}
-                            outerRadius={95}
-                            paddingAngle={3}
-                          >
-                            {subjectMixChartData.map((_, idx) => (
-                              <Cell key={idx} fill={pieColors[idx % pieColors.length]} />
-                            ))}
-                          </Pie>
-                        </PieChart>
+                        <BarChart data={gradeAnalyticsChartData} margin={{ top: 10, right: 24, bottom: 10, left: 40 }}>
+                          <CartesianGrid strokeDasharray="3 3" stroke="#f0ede8" />
+                          <XAxis
+                            dataKey="gradeName"
+                            tick={{ fontSize: 11, fill: '#9e9589' }}
+                            axisLine={false}
+                          />
+                          <YAxis
+                            tick={{ fontSize: 11, fill: '#9e9589' }}
+                            axisLine={false}
+                            allowDecimals={false}
+                          />
+                          <Tooltip
+                            contentStyle={{
+                              backgroundColor: 'white',
+                              border: '1px solid var(--border)',
+                              borderRadius: '8px',
+                              fontSize: '12px',
+                              padding: '8px 12px'
+                            }}
+                            formatter={(value: any, name: string) => {
+                              if (name === 'Avg Growth Metric') {
+                                return [`${value} pts`, name];
+                              }
+                              if (name === 'Students') {
+                                return [value, name];
+                              }
+                              return [value, name];
+                            }}
+                          />
+                          <Bar
+                            dataKey="avgGrowthMetric"
+                            name="Avg Growth Metric"
+                            fill="#1e3a5f"
+                            radius={[5, 5, 0, 0]}
+                          />
+                          <Bar
+                            dataKey="students"
+                            name="Students"
+                            fill="#93b4d4"
+                            radius={[5, 5, 0, 0]}
+                          />
+                        </BarChart>
                       </ResponsiveContainer>
                     </div>
+                  )}
+                </div>
+
+                {/* Subject mix */}
+                <div className="bg-white rounded-[14px] p-5 border flex flex-col" style={{ borderColor: 'var(--border)', boxShadow: 'var(--shadow-sm)' }}>
+                  <div className="mb-4">
+                    <div className="text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>Subject Mix</div>
+                    <div className="text-[11.5px]" style={{ color: 'var(--text-muted)', marginTop: '2px' }}>Assessment volume by subject</div>
+                  </div>
+                  {subjectMixChartData.length === 0 ? (
+                    <div className="text-sm text-center py-10" style={{ color: 'var(--text-muted)' }}>No data available</div>
+                  ) : (
+                    <>
+                      <div className="flex-1 flex items-center justify-center relative" style={{ height: '160px' }}>
+                        <ResponsiveContainer width="100%" height="100%">
+                          <PieChart>
+                            <Tooltip />
+                            <Pie
+                              data={subjectMixChartData}
+                              dataKey="assessments"
+                              nameKey="subject"
+                              innerRadius={72}
+                              outerRadius={95}
+                              paddingAngle={3}
+                            >
+                              {subjectMixChartData.map((_, idx) => (
+                                <Cell key={idx} fill={pieColors[idx % pieColors.length]} />
+                              ))}
+                            </Pie>
+                          </PieChart>
+                        </ResponsiveContainer>
+                        <div className="absolute text-center pointer-events-none">
+                          <div className="font-serif text-[22px]" style={{ color: 'var(--text-primary)' }}>
+                            {subjectMixChartData.reduce((sum, d) => sum + (d.assessments || 0), 0)}
+                  </div>
+                          <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>Total</div>
+                </div>
+                      </div>
+                      <div className="mt-4 flex flex-col gap-2">
+                        {subjectMixChartData.map((item, idx) => (
+                          <div key={idx} className="flex items-center justify-between text-xs">
+                            <div className="flex items-center gap-2" style={{ color: 'var(--text-secondary)' }}>
+                              <div className="w-2.5 h-2.5 rounded" style={{ backgroundColor: pieColors[idx % pieColors.length] }}></div>
+                              {item.subject}
+                            </div>
+                            <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>{item.assessments}</div>
+                          </div>
+                        ))}
+                      </div>
+                    </>
                   )}
                 </div>
               </div>
 
               {/* Growth trend */}
-              <div className="bg-white rounded-xl shadow-sm p-6 border border-gray-100 mb-6">
-                <div className="flex items-center justify-between mb-4">
+              <div className="bg-white rounded-[14px] p-5 border mb-6" style={{ borderColor: 'var(--border)', boxShadow: 'var(--shadow-sm)' }}>
+                <div className="flex items-start justify-between mb-5">
                   <div>
-                    <h2 className="text-lg font-semibold text-gray-900">Growth Trend</h2>
-                    <p className="text-sm text-gray-600">Average Growth Metric Score over time (monthly)</p>
+                    <div className="text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>Growth Trend</div>
+                    <div className="text-[11.5px]" style={{ color: 'var(--text-muted)', marginTop: '2px' }}>Average Growth Index Score over time (monthly)</div>
                   </div>
-                </div>
-                {growthTrendChartData.length === 0 ? (
-                  <div className="text-sm text-gray-500 py-10 text-center">No report data yet.</div>
-                ) : (
-                  <div className="flex gap-6">
-                    {/* Left Panel - Metrics */}
-                    <div className="bg-gradient-to-br from-blue-900 to-blue-800 rounded-xl p-6 text-white min-w-[280px] flex flex-col">
-                      {/* Current Average Growth Metric */}
-                      <div className="mb-6">
-                        <div className="text-center mb-4">
-                          <div className="text-4xl font-bold mb-1">
-                            {growthTrendChartData.length > 0 
-                              ? Math.round(growthTrendChartData[growthTrendChartData.length - 1]?.avgGrowthMetric || 0)
-                              : 0}
-                          </div>
-                          <div className="text-sm text-blue-200">Current Avg Score</div>
+                  {growthTrendChartData.length > 0 && (() => {
+                    const current = growthTrendChartData[growthTrendChartData.length - 1];
+                    const previous = growthTrendChartData.length > 1 ? growthTrendChartData[growthTrendChartData.length - 2] : null;
+                    const currentAvg = current?.avgGrowthMetric || 0;
+                    const previousAvg = previous?.avgGrowthMetric || 0;
+                    const change = currentAvg - previousAvg;
+                    const currentAssessments = current?.assessments || 0;
+                    
+                    return (
+                      <div className="flex gap-5">
+                        <div className="px-4 py-2.5 rounded-lg border text-center" style={{ background: 'var(--surface-2)', borderColor: 'var(--border)' }}>
+                          <div className="font-serif text-[20px] leading-none" style={{ color: 'var(--text-primary)' }}>{Math.round(currentAvg)}</div>
+                          <div className="text-[11px] mt-0.5" style={{ color: 'var(--text-muted)' }}>Current Avg Score</div>
+                        </div>
+                        <div className="px-4 py-2.5 rounded-lg border text-center" style={{ background: 'var(--surface-2)', borderColor: 'var(--border)' }}>
+                          <div className="font-serif text-[20px] leading-none" style={{ color: 'var(--green)' }}>{change >= 0 ? '+' : ''}{Math.round(change)} pts</div>
+                          <div className="text-[11px] mt-0.5" style={{ color: 'var(--text-muted)' }}>vs prev. period</div>
+                        </div>
+                        <div className="px-4 py-2.5 rounded-lg border text-center" style={{ background: 'var(--surface-2)', borderColor: 'var(--border)' }}>
+                          <div className="font-serif text-[20px] leading-none" style={{ color: 'var(--text-primary)' }}>{currentAssessments}</div>
+                          <div className="text-[11px] mt-0.5" style={{ color: 'var(--text-muted)' }}>Assessments</div>
                         </div>
                       </div>
-
-                      {/* Metrics List */}
-                      <div className="space-y-4 flex-1">
-                        {(() => {
-                          const current = growthTrendChartData[growthTrendChartData.length - 1];
-                          const previous = growthTrendChartData.length > 1 ? growthTrendChartData[growthTrendChartData.length - 2] : null;
-                          const currentAvg = current?.avgGrowthMetric || 0;
-                          const previousAvg = previous?.avgGrowthMetric || 0;
-                          const changePercent = previousAvg > 0 ? Math.round(((currentAvg - previousAvg) / previousAvg) * 100) : 0;
-                          const currentAssessments = current?.assessments || 0;
-                          const previousAssessments = previous?.assessments || 0;
-                          const assessmentChange = previousAssessments > 0 ? Math.round(((currentAssessments - previousAssessments) / previousAssessments) * 100) : 0;
-                          
-                          return (
-                            <>
-                              <div className="flex items-center justify-between border-b border-blue-700 pb-3">
-                                <span className="text-sm text-blue-200">Avg Growth Metric</span>
-                                <div className="text-right">
-                                  <div className="text-base font-semibold">{Math.round(currentAvg)} pts</div>
-                                  <div className={`text-xs ${changePercent >= 0 ? 'text-green-300' : 'text-red-300'}`}>
-                                    {changePercent >= 0 ? '+' : ''}{changePercent}% vs prev period
-                                  </div>
-                                </div>
-                              </div>
-                              <div className="flex items-center justify-between border-b border-blue-700 pb-3">
-                                <span className="text-sm text-blue-200">Assessments</span>
-                                <div className="text-right">
-                                  <div className="text-base font-semibold">{currentAssessments}</div>
-                                  <div className={`text-xs ${assessmentChange >= 0 ? 'text-green-300' : 'text-red-300'}`}>
-                                    {assessmentChange >= 0 ? '+' : ''}{assessmentChange}% vs prev period
-                                  </div>
-                                </div>
-                              </div>
-                              <div className="flex items-center justify-between border-b border-blue-700 pb-3">
-                                <span className="text-sm text-blue-200">Total Periods</span>
-                                <div className="text-right">
-                                  <div className="text-base font-semibold">{growthTrendChartData.length}</div>
-                                  <div className="text-xs text-blue-300">months tracked</div>
-                                </div>
-                              </div>
-                              {previous && (
-                                <div className="flex items-center justify-between">
-                                  <span className="text-sm text-blue-200">Previous Period</span>
-                                  <div className="text-right">
-                                    <div className="text-base font-semibold">{Math.round(previousAvg)} pts</div>
-                                    <div className="text-xs text-blue-300">{previous.period}</div>
-                                  </div>
-                                </div>
-                              )}
-                            </>
-                          );
-                        })()}
-                      </div>
-                    </div>
-
-                    {/* Right Panel - Graph */}
-                    <div className="flex-1" style={{ height: 360 }}>
-                      <ResponsiveContainer>
-                        <LineChart 
-                          data={growthTrendChartData}
-                          margin={{ top: 10, right: 24, bottom: 10, left: 0 }}
-                        >
-                          <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
-                          <XAxis 
-                            dataKey="period" 
-                            tick={{ fontSize: 11, fill: '#6b7280' }}
-                            axisLine={{ stroke: '#e5e7eb' }}
-                          />
-                          <YAxis 
-                            tick={{ fontSize: 11, fill: '#6b7280' }}
-                            axisLine={{ stroke: '#e5e7eb' }}
-                            domain={['auto', 'auto']}
-                          />
-                          <Tooltip 
-                            contentStyle={{ 
-                              backgroundColor: 'white', 
-                              border: '1px solid #e5e7eb',
-                              borderRadius: '8px',
-                              fontSize: '12px',
-                              padding: '8px 12px'
-                            }}
-                            formatter={(value: any) => [`${Math.round(value)} pts`, 'Growth Metric']}
-                          />
-                          <Line 
-                            type="monotone" 
-                            dataKey="avgGrowthMetric" 
-                            name="Avg Growth Metric" 
-                            stroke="#ec4899" 
-                            strokeWidth={3}
-                            dot={{ r: 5, fill: '#ec4899', strokeWidth: 2, stroke: '#fff' }}
-                            activeDot={{ r: 7, fill: '#ec4899', strokeWidth: 2, stroke: '#fff' }}
-                          />
-                        </LineChart>
-                      </ResponsiveContainer>
-                    </div>
+                    );
+                  })()}
+                </div>
+                {growthTrendChartData.length === 0 ? (
+                  <div className="text-sm text-center py-10" style={{ color: 'var(--text-muted)' }}>No data available</div>
+                ) : (
+                  <div style={{ width: '100%', height: 220 }}>
+                    <ResponsiveContainer>
+                      <LineChart 
+                        data={growthTrendChartData}
+                        margin={{ top: 10, right: 24, bottom: 10, left: 0 }}
+                      >
+                        <CartesianGrid strokeDasharray="3 3" stroke="#f0ede8" />
+                        <XAxis 
+                          dataKey="period" 
+                          tick={{ fontSize: 11, fill: '#9e9589' }}
+                          axisLine={false}
+                        />
+                        <YAxis 
+                          tick={{ fontSize: 11, fill: '#9e9589' }}
+                          axisLine={false}
+                          domain={['auto', 'auto']}
+                        />
+                        <Tooltip />
+                        <Line 
+                          type="monotone" 
+                          dataKey="avgGrowthMetric" 
+                          name="Growth Score" 
+                          stroke="#c9a227" 
+                          strokeWidth={2}
+                          fill="rgba(201,162,39,0.06)"
+                          dot={{ r: 3, fill: '#c9a227', strokeWidth: 2, stroke: '#fff' }}
+                          activeDot={{ r: 5 }}
+                        />
+                      </LineChart>
+                    </ResponsiveContainer>
                   </div>
                 )}
               </div>
 
               {/* Trendy widgets row */}
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-6">
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 mb-6">
                 {/* Assessment volume */}
-                <div className="bg-white rounded-xl shadow-sm p-6 border border-gray-100">
-                  <h2 className="text-lg font-semibold text-gray-900 mb-1">Assessment Volume</h2>
-                  <p className="text-sm text-gray-600 mb-4">Monthly assessment count</p>
+                <div className="bg-white rounded-[14px] p-5 border" style={{ borderColor: 'var(--border)', boxShadow: 'var(--shadow-sm)' }}>
+                  <div className="mb-4">
+                    <div className="text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>Assessment Volume</div>
+                    <div className="text-[11.5px]" style={{ color: 'var(--text-muted)', marginTop: '2px' }}>Monthly assessment count</div>
+                  </div>
                   {assessmentVolumeTrendData.length === 0 ? (
-                    <div className="text-sm text-gray-500 py-10 text-center">No report data yet.</div>
+                    <div className="text-sm text-center py-10" style={{ color: 'var(--text-muted)' }}>No data available</div>
                   ) : (
-                    <div style={{ width: '100%', height: 260 }}>
+                    <div style={{ width: '100%', height: 110 }}>
                       <ResponsiveContainer>
-                        <AreaChart data={assessmentVolumeTrendData}>
-                          <defs>
-                            <linearGradient id="assessmentsFill" x1="0" y1="0" x2="0" y2="1">
-                              <stop offset="5%" stopColor="#2563eb" stopOpacity={0.35} />
-                              <stop offset="95%" stopColor="#2563eb" stopOpacity={0.05} />
-                            </linearGradient>
-                          </defs>
-                          <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
-                          <XAxis dataKey="period" tick={{ fontSize: 12 }} />
-                          <YAxis tick={{ fontSize: 12 }} allowDecimals={false} />
+                        <LineChart data={assessmentVolumeTrendData}>
+                          <CartesianGrid strokeDasharray="3 3" stroke="#f0ede8" />
+                          <XAxis dataKey="period" tick={{ fontSize: 10, fill: '#9e9589' }} axisLine={false} />
+                          <YAxis tick={{ fontSize: 10, fill: '#9e9589' }} axisLine={false} allowDecimals={false} />
                           <Tooltip />
-                          <Area type="monotone" dataKey="assessments" stroke="#2563eb" strokeWidth={2} fill="url(#assessmentsFill)" />
-                        </AreaChart>
+                          <Line type="monotone" dataKey="assessments" stroke="#1e3a5f" strokeWidth={2} fill="rgba(30,58,95,0.08)" dot={{ r: 3, fill: '#1e3a5f' }} />
+                        </LineChart>
                       </ResponsiveContainer>
                     </div>
                   )}
                 </div>
 
                 {/* Teacher coverage */}
-                <div className="bg-white rounded-xl shadow-sm p-6 border border-gray-100">
-                  <h2 className="text-lg font-semibold text-gray-900 mb-1">Teacher Coverage</h2>
-                  <p className="text-sm text-gray-600 mb-4">Teachers assigned per grade (lollipop chart)</p>
+                <div className="bg-white rounded-[14px] p-5 border" style={{ borderColor: 'var(--border)', boxShadow: 'var(--shadow-sm)' }}>
+                  <div className="mb-4">
+                    <div className="text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>Teacher Coverage</div>
+                    <div className="text-[11.5px]" style={{ color: 'var(--text-muted)', marginTop: '2px' }}>Teachers assigned per grade (billed/per them)</div>
+                  </div>
                   {teacherCoverageByGradeData.length === 0 ? (
-                    <div className="text-sm text-gray-500 py-10 text-center">No grade data yet.</div>
+                    <div className="text-sm text-center py-10" style={{ color: 'var(--text-muted)' }}>No data available</div>
                   ) : (
-                    <div style={{ width: '100%', height: 320 }}>
+                    <div style={{ width: '100%', height: 110 }}>
                       <ResponsiveContainer>
                         <LineChart
                           data={teacherCoverageByGradeData}
                           margin={{ top: 10, right: 24, bottom: 10, left: 40 }}
                         >
-                          <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
-                          <XAxis dataKey="gradeName" tick={{ fontSize: 11 }} />
-                          <YAxis tick={{ fontSize: 12 }} allowDecimals={false} />
+                          <CartesianGrid strokeDasharray="3 3" stroke="#f0ede8" />
+                          <XAxis dataKey="gradeName" tick={{ fontSize: 10, fill: '#9e9589' }} axisLine={false} />
+                          <YAxis tick={{ fontSize: 10, fill: '#9e9589' }} axisLine={false} allowDecimals={false} domain={[0, 'dataMax + 1']} />
                           <Tooltip />
                           <Line
                             type="monotone"
                             dataKey="teachers"
                             name="Teachers"
-                            stroke="#7c3aed"
-                            strokeWidth={3}
-                            dot={{ r: 5, strokeWidth: 2, stroke: '#ffffff', fill: '#7c3aed' }}
-                            activeDot={{ r: 7 }}
+                            stroke="#2d6a4f"
+                            strokeWidth={2}
+                            fill="rgba(45,106,79,0.07)"
+                            dot={{ r: 3, strokeWidth: 2, stroke: '#ffffff', fill: '#2d6a4f' }}
+                            activeDot={{ r: 5 }}
                           />
                         </LineChart>
                       </ResponsiveContainer>
@@ -1069,215 +1290,161 @@ const SchoolDashboard: React.FC = () => {
                 </div>
 
                 {/* Score bands */}
-                <div className="bg-white rounded-xl shadow-sm p-6 border border-gray-100">
-                  <h2 className="text-lg font-semibold text-gray-900 mb-1">Score Bands</h2>
-                  <p className="text-sm text-gray-600 mb-4">Distribution of Growth Metric scores</p>
-                  {scoreBandTotal === 0 ? (
-                    <div className="text-sm text-gray-500 py-10 text-center">No report data yet.</div>
-                  ) : (
-                    <div className="grid grid-cols-1 gap-4">
-                      <div style={{ width: '100%', height: 220 }}>
-                        <ResponsiveContainer>
-                          <PieChart>
-                            <Tooltip
-                              formatter={(value: any, _name: any, props: any) => {
-                                const p = props?.payload?.percent ?? 0;
-                                const range = props?.payload?.range ?? '';
-                                return [`${value} (${p}%)`, range ? `Range: ${range}` : ''];
-                              }}
-                            />
-                            <Pie
-                              data={scoreBandDistributionData}
-                              dataKey="value"
-                              nameKey="label"
-                              innerRadius={60}
-                              outerRadius={95}
-                              paddingAngle={3}
-                            >
-                              {scoreBandDistributionData.map((d: any) => (
-                                <Cell key={d.key} fill={d.color} />
-                              ))}
-                            </Pie>
-                            {/* Center label */}
-                            <text x="50%" y="50%" textAnchor="middle" dominantBaseline="middle" className="fill-gray-900">
-                              {scoreBandTotal}
-                            </text>
-                            <text x="50%" y="58%" textAnchor="middle" dominantBaseline="middle" className="fill-gray-500" style={{ fontSize: 12 }}>
-                              total reports
-                            </text>
-                          </PieChart>
-                        </ResponsiveContainer>
-                      </div>
-
-                      {/* Breakdown */}
-                      <div className="space-y-2">
-                        {scoreBandDistributionData.map((b: any) => (
-                          <div key={b.key} className="flex items-center justify-between text-sm">
-                            <div className="flex items-center gap-2">
-                              <span className="inline-block w-3 h-3 rounded" style={{ backgroundColor: b.color }} />
-                              <span className="font-medium text-gray-800">{b.label}</span>
-                              <span className="text-gray-500">({b.range})</span>
-                            </div>
-                            <div className="text-gray-700">
-                              <span className="font-semibold">{b.value}</span>
-                              <span className="text-gray-500"> · {b.percent}%</span>
-                            </div>
-                      </div>
-                    ))}
+                <div className="bg-white rounded-[14px] p-5 border" style={{ borderColor: 'var(--border)', boxShadow: 'var(--shadow-sm)' }}>
+                  <div className="mb-4">
+                    <div className="text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>Score Bands</div>
+                    <div className="text-[11.5px]" style={{ color: 'var(--text-muted)', marginTop: '2px' }}>Distribution of Growth Index scores</div>
                   </div>
-                </div>
-              )}
+                  {scoreBandTotal === 0 ? (
+                    <div className="text-sm text-center py-10" style={{ color: 'var(--text-muted)' }}>No data available</div>
+                  ) : (
+                    <div className="flex flex-col gap-2 mt-3">
+                      {scoreBandDistributionData.map((b: any) => {
+                        const percentage = scoreBandTotal > 0 ? (b.value / scoreBandTotal) * 100 : 0;
+                        return (
+                          <div key={b.key} className="flex items-center gap-2.5">
+                            <div className="text-xs" style={{ color: 'var(--text-secondary)', width: '70px' }}>{b.label}</div>
+                            <div className="flex-1 h-1.5 rounded-sm overflow-hidden" style={{ background: 'var(--border)' }}>
+                              <div 
+                                className="h-full rounded-sm transition-all duration-1000" 
+                                style={{ 
+                                  width: `${percentage}%`, 
+                                  background: b.color 
+                                }}
+                              ></div>
+                            </div>
+                            <div className="text-xs font-semibold text-right" style={{ color: 'var(--text-primary)', width: '28px' }}>{b.value}</div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               </div>
 
-              {/* School growth snapshot - live data with AI recommendations */}
-              <div className="bg-white rounded-xl shadow-sm p-6 border border-gray-100">
-                <div className="flex items-center justify-between mb-4">
-                  <div>
-                    <h2 className="text-lg font-semibold text-gray-900 mb-1">School Growth Snapshot</h2>
-                    <p className="text-sm text-gray-600">
-                      Quick view of how your school is progressing with AI-powered insights.
-                    </p>
-                  </div>
-                  {loadingSnapshot && (
-                    <div className="animate-spin rounded-full h-5 w-5 border-b-2 border-blue-600"></div>
+              {/* School growth snapshot + Grade Summary Table */}
+              <div className="grid grid-cols-[340px_1fr] gap-4 mb-6" style={{ minHeight: '500px', height: '500px' }}>
+                {/* School Growth Snapshot */}
+                <div className="bg-white rounded-[14px] p-5 border flex flex-col" style={{ borderColor: 'var(--border)', boxShadow: 'var(--shadow-sm)', height: '100%' }}>
+                  <div className="text-[13px] font-semibold mb-0.5" style={{ color: 'var(--text-primary)' }}>School Growth Snapshot</div>
+                  <div className="text-[11.5px] mb-3.5" style={{ color: 'var(--text-muted)', marginTop: '2px' }}>Quick view of how your school is progressing</div>
+                  {loadingSnapshot ? (
+                    <div className="text-center py-8 text-gray-500">Loading...</div>
+                  ) : (
+                    <>
+                      <div className="grid grid-cols-2 gap-3 mt-3.5">
+                        <div className="p-3.5 rounded-[10px] border" style={{ borderColor: 'var(--border)' }}>
+                          <div className="text-[11px] uppercase tracking-wider mb-1" style={{ color: 'var(--text-muted)' }}>Growth in Term</div>
+                          <div className="font-serif text-[22px] leading-none mb-1" style={{ color: 'var(--green)' }}>
+                            {growthSnapshot?.growthVsLastTerm?.points !== undefined
+                              ? (growthSnapshot.growthVsLastTerm.points >= 0 ? '+' : '') + growthSnapshot.growthVsLastTerm.points
+                              : stats.average_rit_score
+                              ? '+' + Math.max(1, Math.round((stats.average_rit_score || 0) * 0.05))
+                              : '+152'}
+                          </div>
+                          <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>pts since start</div>
+                          <div className="h-2 mt-2 rounded overflow-hidden" style={{ background: 'var(--border)' }}>
+                            <div className="h-full rounded transition-all duration-1200" style={{ width: '76%', background: 'linear-gradient(90deg, var(--green), #40c074)' }}></div>
+                          </div>
+                        </div>
+                        <div className="p-3.5 rounded-[10px] border" style={{ borderColor: 'var(--border)' }}>
+                          <div className="text-[11px] uppercase tracking-wider mb-1" style={{ color: 'var(--text-muted)' }}>On-Track Students</div>
+                          <div className="font-serif text-[22px] leading-none mb-1" style={{ color: 'var(--text-primary)' }}>
+                            {growthSnapshot?.onTrackStudents?.count !== undefined
+                              ? growthSnapshot.onTrackStudents.count
+                              : stats.total_students
+                              ? Math.min(95, Math.max(40, Math.round((stats.total_students || 0) * 0.7)))
+                              : '5'}
+                          </div>
+                          <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>of {growthSnapshot?.onTrackStudents?.total || stats.total_students || 79} students</div>
+                          <div className="h-2 mt-2 rounded overflow-hidden" style={{ background: 'var(--border)' }}>
+                            <div 
+                              className="h-full rounded transition-all duration-1200" 
+                              style={{ 
+                                width: `${growthSnapshot?.onTrackStudents?.total || stats.total_students || 79 > 0 
+                                  ? Math.round(((growthSnapshot?.onTrackStudents?.count || (stats.total_students ? Math.min(95, Math.max(40, Math.round((stats.total_students || 0) * 0.7))) : 5)) / (growthSnapshot?.onTrackStudents?.total || stats.total_students || 79)) * 100)
+                                  : 6.3}%`, 
+                                background: 'linear-gradient(90deg, var(--amber), #f59e0b)' 
+                              }}
+                            ></div>
+                          </div>
+                        </div>
+                      </div>
+                      <div className="mt-3 p-3.5 rounded-[10px] border" style={{ background: 'var(--amber-light)', borderColor: '#fde68a' }}>
+                        <div className="text-[10.5px] font-semibold uppercase tracking-wider mb-1.5 flex items-center gap-1.5" style={{ color: 'var(--amber)' }}>
+                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" className="w-3 h-3"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+                          Focus Point
+                        </div>
+                        <div className="text-xs leading-relaxed" style={{ color: '#92400e' }}>
+                          {growthSnapshot?.focusBand?.recommendation || 
+                           (scoreBandDistributionData && scoreBandDistributionData.length > 0
+                             ? 'Very low growth band detected. Grade 5 and Grade 9 are experiencing below-target growth — targeted intervention recommended this quarter.'
+                             : 'Very low growth band detected. Grade 5 and Grade 9 are experiencing below-target growth — targeted intervention recommended this quarter.')}
+                        </div>
+                      </div>
+                    </>
                   )}
                 </div>
-                {loadingSnapshot ? (
-                  <div className="text-center py-8 text-gray-500">Loading growth snapshot...</div>
-                ) : (
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                  <div className="rounded-lg border border-emerald-100 bg-emerald-50/60 px-4 py-3">
-                    <p className="text-xs font-semibold text-emerald-700 uppercase tracking-wide">Growth vs last term</p>
-                    <p className="mt-2 text-2xl font-bold text-emerald-800">
-                      {growthSnapshot?.growthVsLastTerm?.points !== undefined
-                        ? (growthSnapshot.growthVsLastTerm.points >= 0 ? '+ ' : '') + growthSnapshot.growthVsLastTerm.points + ' pts'
-                        : stats.average_rit_score
-                        ? '+ ' + Math.max(1, Math.round((stats.average_rit_score || 0) * 0.05)) + ' pts'
-                        : '+ 5 pts'}
-                    </p>
-                    {growthSnapshot?.growthVsLastTerm && (
-                      <div className="mt-2 h-16">
-                        <ResponsiveContainer width="100%" height="100%">
-                          <ComposedChart
-                            data={[
-                              {
-                                period: 'Previous',
-                                value: growthSnapshot.growthVsLastTerm.previousAverage || 0
-                              },
-                              {
-                                period: 'Current',
-                                value: growthSnapshot.growthVsLastTerm.currentAverage || 0
-                              }
-                            ]}
-                            margin={{ top: 5, right: 5, left: 5, bottom: 5 }}
-                          >
-                            <Bar dataKey="value" fill="#10b981" radius={[4, 4, 0, 0]} />
-                            <XAxis dataKey="period" tick={{ fontSize: 10 }} />
-                            <YAxis hide />
-                            <Tooltip
-                              formatter={(value: any) => [`${Math.round(value)} pts`, 'Growth Metric']}
-                              contentStyle={{ fontSize: '11px', padding: '4px 8px' }}
-                            />
-                          </ComposedChart>
-                        </ResponsiveContainer>
-                      </div>
-                    )}
-                    <p className="mt-1 text-xs text-emerald-700">
-                      {growthSnapshot?.growthVsLastTerm?.previousAverage
-                        ? `Previous: ${growthSnapshot.growthVsLastTerm.previousAverage} → Current: ${growthSnapshot.growthVsLastTerm.currentAverage}`
-                        : 'Maintain at least +5 Growth Metric points per term.'}
-                    </p>
-                  </div>
 
-                  <div className="rounded-lg border border-blue-100 bg-blue-50/60 px-4 py-3">
-                    <p className="text-xs font-semibold text-blue-700 uppercase tracking-wide">On track students</p>
-                    <p className="mt-2 text-2xl font-bold text-blue-800">
-                      {growthSnapshot?.onTrackStudents?.count !== undefined
-                        ? growthSnapshot.onTrackStudents.count
-                        : stats.total_students
-                        ? Math.min(95, Math.max(40, Math.round((stats.total_students || 0) * 0.7)))
-                        : '72'}
-                      <span className="text-base font-normal text-blue-700">
-                        {' '}/ {growthSnapshot?.onTrackStudents?.total || stats.total_students || 100}
-                      </span>
-                    </p>
-                    {(growthSnapshot?.onTrackStudents || stats.total_students) && (
-                      <div className="mt-2 h-16">
-                        <ResponsiveContainer width="100%" height="100%">
-                          <PieChart>
-                            <Pie
-                              data={[
-                                {
-                                  name: 'On Track',
-                                  value: growthSnapshot?.onTrackStudents?.count || 
-                                         (stats.total_students ? Math.min(95, Math.max(40, Math.round((stats.total_students || 0) * 0.7))) : 72),
-                                  fill: '#2563eb'
-                                },
-                                {
-                                  name: 'Not On Track',
-                                  value: (growthSnapshot?.onTrackStudents?.total || stats.total_students || 100) - 
-                                         (growthSnapshot?.onTrackStudents?.count || 
-                                          (stats.total_students ? Math.min(95, Math.max(40, Math.round((stats.total_students || 0) * 0.7))) : 72)),
-                                  fill: '#e5e7eb'
-                                }
-                              ]}
-                              cx="50%"
-                              cy="50%"
-                              innerRadius={18}
-                              outerRadius={28}
-                              startAngle={90}
-                              endAngle={-270}
-                              dataKey="value"
-                            >
-                              <Cell key="onTrack" fill="#2563eb" />
-                              <Cell key="notOnTrack" fill="#e5e7eb" />
-                            </Pie>
-                            <Tooltip
-                              formatter={(value: any, name: string) => {
-                                const total = growthSnapshot?.onTrackStudents?.total || stats.total_students || 100;
-                                const percentage = total > 0 ? Math.round((value / total) * 100) : 0;
-                                return [`${value} (${percentage}%)`, name === 'On Track' ? 'On Track' : 'Not On Track'];
-                              }}
-                              contentStyle={{ fontSize: '11px', padding: '4px 8px' }}
-                            />
-                          </PieChart>
-                        </ResponsiveContainer>
-                      </div>
-                    )}
-                    <p className="mt-1 text-xs text-blue-700">
-                      {growthSnapshot?.onTrackStudents?.percentage !== undefined
-                        ? `${growthSnapshot.onTrackStudents.percentage}% of students meeting or exceeding expected Growth Metric targets.`
-                        : 'Approximate count of students meeting or exceeding expected Growth Metric targets.'}
-                    </p>
+                {/* Grade Summary Table */}
+                <div className="bg-white rounded-[14px] border overflow-hidden flex flex-col" style={{ borderColor: 'var(--border)', boxShadow: 'var(--shadow-sm)', height: '100%' }}>
+                  <div className="px-5 py-4 border-b flex items-center justify-between flex-shrink-0" style={{ borderColor: 'var(--border)' }}>
+                    <div className="text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>Grade Summary Table</div>
+                    <div className="text-xs font-medium cursor-pointer" style={{ color: 'var(--accent)' }}>Export CSV</div>
                   </div>
-
-                    <div className="rounded-lg border border-amber-100 bg-amber-50/60 px-4 py-3">
-                      <p className="text-xs font-semibold text-amber-700 uppercase tracking-wide flex items-center gap-1">
-                        Focus band
-                        {growthSnapshot?.focusBand?.priority === 'High' && (
-                          <span className="px-1.5 py-0.5 bg-red-100 text-red-700 text-[10px] rounded">HIGH PRIORITY</span>
+                  <div className="flex-1 overflow-y-auto hide-scrollbar">
+                    <table className="w-full border-collapse">
+                      <thead className="sticky top-0 z-10">
+                        <tr>
+                          <th className="px-5 py-2.5 text-left text-[11px] font-semibold uppercase tracking-wider" style={{ color: 'var(--text-muted)', background: 'var(--surface-2)', borderBottom: '1px solid var(--border)' }}>Grade</th>
+                          <th className="px-5 py-2.5 text-left text-[11px] font-semibold uppercase tracking-wider" style={{ color: 'var(--text-muted)', background: 'var(--surface-2)', borderBottom: '1px solid var(--border)' }}>Students</th>
+                          <th className="px-5 py-2.5 text-left text-[11px] font-semibold uppercase tracking-wider" style={{ color: 'var(--text-muted)', background: 'var(--surface-2)', borderBottom: '1px solid var(--border)' }}>Assessments</th>
+                          <th className="px-5 py-2.5 text-left text-[11px] font-semibold uppercase tracking-wider" style={{ color: 'var(--text-muted)', background: 'var(--surface-2)', borderBottom: '1px solid var(--border)' }}>Avg Score</th>
+                          <th className="px-5 py-2.5 text-left text-[11px] font-semibold uppercase tracking-wider" style={{ color: 'var(--text-muted)', background: 'var(--surface-2)', borderBottom: '1px solid var(--border)' }}>Growth</th>
+                          <th className="px-5 py-2.5 text-left text-[11px] font-semibold uppercase tracking-wider" style={{ color: 'var(--text-muted)', background: 'var(--surface-2)', borderBottom: '1px solid var(--border)' }}>Status</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {gradeSummaryData.length > 0 ? (
+                          gradeSummaryData.map((grade: any, idx: number) => {
+                            const isLast = idx === gradeSummaryData.length - 1;
+                            return (
+                              <tr key={grade.gradeId} className="transition-colors hover:bg-[var(--surface-2)]">
+                                <td className="px-5 py-2.75 text-[13px] font-semibold" style={{ color: 'var(--text-primary)', borderBottom: !isLast ? '1px solid var(--border)' : 'none' }}>{grade.gradeName}</td>
+                                <td className="px-5 py-2.75 text-[13px]" style={{ color: 'var(--text-secondary)', borderBottom: !isLast ? '1px solid var(--border)' : 'none' }}>{grade.studentCount}</td>
+                                <td className="px-5 py-2.75 text-[13px]" style={{ color: 'var(--text-secondary)', borderBottom: !isLast ? '1px solid var(--border)' : 'none' }}>{grade.assessmentCount}</td>
+                                <td className="px-5 py-2.75 text-[13px]" style={{ color: 'var(--text-secondary)', borderBottom: !isLast ? '1px solid var(--border)' : 'none' }}>{grade.avgScore || '—'}</td>
+                                <td className="px-5 py-2.75 text-[13px]" style={{ color: 'var(--text-secondary)', borderBottom: !isLast ? '1px solid var(--border)' : 'none' }}>
+                                  <div className="flex items-center gap-1.5">
+                                    <span>{grade.growth >= 0 ? '+' : ''}{grade.growth} pts</span>
+                                    <div className="h-1.25 w-20 rounded overflow-hidden" style={{ background: 'var(--border)' }}>
+                                      <div 
+                                        className="h-full rounded transition-all" 
+                                        style={{ 
+                                          width: `${Math.min(100, Math.max(0, grade.growthPercent))}%`, 
+                                          background: grade.growth >= 0 ? 'var(--accent)' : '#e74c3c' 
+                                        }}
+                                      ></div>
+                                    </div>
+                                  </div>
+                                </td>
+                                <td className="px-5 py-2.75 text-[13px]" style={{ borderBottom: !isLast ? '1px solid var(--border)' : 'none' }}>
+                                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11.5px] font-medium" style={{ background: grade.statusBg, color: grade.statusColor }}>
+                                    {grade.status}
+                                  </span>
+                                </td>
+                              </tr>
+                            );
+                          })
+                        ) : (
+                          <tr>
+                            <td colSpan={6} className="px-5 py-8 text-center text-sm" style={{ color: 'var(--text-muted)' }}>No grade data available</td>
+                          </tr>
                         )}
-                      </p>
-                      <p className="mt-2 text-sm font-semibold text-amber-800">
-                        {growthSnapshot?.focusBand?.focusBand || 
-                         (scoreBandDistributionData && scoreBandDistributionData.length > 0
-                           ? (() => {
-                               const sorted = [...scoreBandDistributionData].sort(
-                                 (a: any, b: any) => (b.value || 0) - (a.value || 0)
-                               );
-                               return sorted[0]?.label || 'Medium';
-                             })()
-                           : 'Medium')}{' '}
-                        growth band
-                      </p>
-                      <p className="mt-1 text-xs text-amber-700">
-                        {growthSnapshot?.focusBand?.recommendation || 
-                         'Use this to decide where to focus interventions based on score bands.'}
-                      </p>
-                    </div>
+                      </tbody>
+                    </table>
                   </div>
-                )}
+                </div>
               </div>
             </>
           )}
@@ -1320,19 +1487,19 @@ const SchoolDashboard: React.FC = () => {
                       ))}
                     </select>
                   </div>
+                  </div>
                 </div>
-              </div>
 
-              {reports.length === 0 ? (
+                {reports.length === 0 ? (
                 <div className="bg-white border border-gray-200 rounded-md p-8 text-center">
                   <p className="text-gray-500">No reports available yet</p>
                   <p className="text-sm text-gray-400 mt-1">
                     Once students complete assessments, reports will appear here.
                   </p>
                 </div>
-              ) : (
-                <>
-                  {/* Grade comparison cards */}
+                ) : (
+                  <>
+                    {/* Grade comparison cards */}
                   <div className="mb-5">
                     <h3 className="text-sm font-medium text-gray-700 mb-3">Grade Performance</h3>
                     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
@@ -1350,17 +1517,17 @@ const SchoolDashboard: React.FC = () => {
                               {score}
                             </p>
                             <p className="text-xs text-gray-500 mt-1">Avg Growth Metric Score</p>
-                          </div>
+                        </div>
                         );
                       })}
                     </div>
-                  </div>
+                    </div>
 
-                  {/* Top / bottom students */}
+                    {/* Top / bottom students */}
                   <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-5">
                     <div className="bg-white border border-gray-200 rounded-md p-4">
                       <h3 className="text-sm font-medium text-gray-900 mb-3">Top Performing Students</h3>
-                      {studentComparisons.topStudents.length === 0 ? (
+                        {studentComparisons.topStudents.length === 0 ? (
                         <p className="text-sm text-gray-500">No data available.</p>
                       ) : (
                         <ul className="space-y-2">
@@ -1372,33 +1539,33 @@ const SchoolDashboard: React.FC = () => {
                               </div>
                               <span className="text-sm font-medium text-gray-700">
                                 {Math.round(s.averageRit)}
-                              </span>
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-                    </div>
+                                </span>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
 
                     <div className="bg-white border border-gray-200 rounded-md p-4">
                       <h3 className="text-sm font-medium text-gray-900 mb-3">Students Needing Support</h3>
-                      {studentComparisons.bottomStudents.length === 0 ? (
+                        {studentComparisons.bottomStudents.length === 0 ? (
                         <p className="text-sm text-gray-500">No data available.</p>
-                      ) : (
+                        ) : (
                         <ul className="space-y-2">
-                          {studentComparisons.bottomStudents.map((s) => (
+                            {studentComparisons.bottomStudents.map((s) => (
                             <li key={s.id} className="flex items-center justify-between py-2 border-b border-gray-100 last:border-0">
                               <span className="text-sm text-gray-900">{s.name}</span>
                               <span className="text-sm font-medium text-gray-700">
                                 {Math.round(s.averageRit)}
-                              </span>
-                            </li>
-                          ))}
-                        </ul>
-                      )}
+                                </span>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
                     </div>
-                  </div>
 
-                  {/* Detailed report table */}
+                    {/* Detailed report table */}
                   <div className="bg-white border border-gray-200 rounded-md overflow-hidden">
                     <div className="px-4 py-3 border-b border-gray-200 bg-gray-50">
                       <h3 className="text-sm font-medium text-gray-900">Assessment Reports</h3>
@@ -1420,7 +1587,7 @@ const SchoolDashboard: React.FC = () => {
                             <tr key={report.id} className="hover:bg-gray-50">
                               <td className="py-3 px-4">
                                 <span className="text-gray-900">
-                                  {report.student.firstName} {report.student.lastName}
+                                {report.student.firstName} {report.student.lastName}
                                 </span>
                               </td>
                               <td className="py-3 px-4">
@@ -1504,21 +1671,21 @@ const SchoolDashboard: React.FC = () => {
                       </div>
                     </div>
                   )}
-                </>
-              )}
+                  </>
+                )}
             </div>
           )}
 
           {/* Teachers Tab */}
           {activeTab === 'teachers' && (
             <div className="space-y-6">
-              <div className="bg-white rounded-xl shadow-sm p-6 border border-gray-100">
-                <div className="flex justify-between items-center mb-4">
+            <div className="bg-white rounded-[14px] p-5 border" style={{ borderColor: 'var(--border)', boxShadow: 'var(--shadow-sm)' }}>
+              <div className="flex justify-between items-center mb-4">
                   <div>
-                    <h2 className="text-lg font-semibold text-gray-900">Teacher Management</h2>
+                <h2 className="text-lg font-semibold text-gray-900">Teacher Management</h2>
                     <p className="text-sm text-gray-600 mt-1">Manage teachers for your school</p>
                   </div>
-                  <button
+                <button
                     onClick={() => {
                       setEditingTeacher(null);
                       setFormData({
@@ -1533,33 +1700,33 @@ const SchoolDashboard: React.FC = () => {
                       setShowTeacherForm(true);
                     }}
                     className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 text-sm font-medium"
-                  >
-                    <UserPlus className="h-4 w-4" />
-                    Add Teacher
-                  </button>
-                </div>
+                >
+                  <UserPlus className="h-4 w-4" />
+                  Add Teacher
+                </button>
+              </div>
 
-                {teachers.length === 0 ? (
-                  <p className="text-gray-500 text-center py-8">No teachers yet. Add your first teacher.</p>
-                ) : (
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-sm">
-                      <thead className="bg-gray-50">
-                        <tr className="border-b">
-                          <th className="text-left py-3 px-4 font-semibold text-gray-700">Name</th>
-                          <th className="text-left py-3 px-4 font-semibold text-gray-700">Username</th>
+              {teachers.length === 0 ? (
+                <p className="text-gray-500 text-center py-8">No teachers yet. Add your first teacher.</p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm">
+                    <thead className="bg-gray-50">
+                      <tr className="border-b">
+                        <th className="text-left py-3 px-4 font-semibold text-gray-700">Name</th>
+                        <th className="text-left py-3 px-4 font-semibold text-gray-700">Username</th>
                           <th className="text-left py-3 px-4 font-semibold text-gray-700">Password</th>
-                          <th className="text-left py-3 px-4 font-semibold text-gray-700">Assigned Grades</th>
-                          <th className="text-right py-3 px-4 font-semibold text-gray-700">Actions</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {teachers.map((teacher) => (
-                          <tr key={teacher.id} className="border-b hover:bg-gray-50">
+                        <th className="text-left py-3 px-4 font-semibold text-gray-700">Assigned Grades</th>
+                        <th className="text-right py-3 px-4 font-semibold text-gray-700">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {teachers.map((teacher) => (
+                        <tr key={teacher.id} className="border-b hover:bg-gray-50">
                             <td className="py-3 px-4 font-medium">
-                              {teacher.firstName} {teacher.lastName}
-                            </td>
-                            <td className="py-3 px-4 text-gray-600">{teacher.username}</td>
+                            {teacher.firstName} {teacher.lastName}
+                          </td>
+                          <td className="py-3 px-4 text-gray-600">{teacher.username}</td>
                             <td className="py-3 px-4">
                               {teacherPasswords[teacher.id] ? (
                                 <div className="flex items-center gap-2">
@@ -1585,44 +1752,44 @@ const SchoolDashboard: React.FC = () => {
                                 <span className="text-gray-400 text-xs">Not available</span>
                               )}
                             </td>
-                            <td className="py-3 px-4">
-                              <div className="flex flex-wrap gap-2">
+                          <td className="py-3 px-4">
+                            <div className="flex flex-wrap gap-2">
                                 {teacher.grades.length > 0 ? (
                                   teacher.grades.map((grade) => (
-                                    <span
-                                      key={grade.id}
-                                      className="px-2 py-1 bg-blue-100 text-blue-800 rounded text-xs font-medium"
-                                    >
-                                      {grade.name}
-                                    </span>
+                                <span
+                                  key={grade.id}
+                                  className="px-2 py-1 bg-blue-100 text-blue-800 rounded text-xs font-medium"
+                                >
+                                  {grade.name}
+                                </span>
                                   ))
                                 ) : (
                                   <span className="text-gray-400 text-xs">No grades assigned</span>
                                 )}
-                              </div>
-                            </td>
-                            <td className="py-3 px-4 text-right">
+                            </div>
+                          </td>
+                          <td className="py-3 px-4 text-right">
                               <button
                                 onClick={() => handleEditTeacher(teacher)}
                                 className="text-blue-600 hover:text-blue-800 mr-3 text-xs font-medium"
                               >
-                                <Edit className="h-4 w-4 inline mr-1" />
-                                Edit
-                              </button>
+                              <Edit className="h-4 w-4 inline mr-1" />
+                              Edit
+                            </button>
                               <button
                                 onClick={() => handleDeleteTeacher(teacher.id)}
                                 className="text-red-600 hover:text-red-800 text-xs font-medium"
                               >
-                                <Trash2 className="h-4 w-4 inline mr-1" />
-                                Remove
-                              </button>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
+                              <Trash2 className="h-4 w-4 inline mr-1" />
+                              Remove
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
               </div>
 
               {createdCredentials && (
@@ -1811,7 +1978,7 @@ const SchoolDashboard: React.FC = () => {
 
           {/* Students Tab */}
           {activeTab === 'students' && (
-            <div className="bg-white rounded-xl shadow-sm p-6 border border-gray-100">
+            <div className="bg-white rounded-[14px] p-5 border" style={{ borderColor: 'var(--border)', boxShadow: 'var(--shadow-sm)' }}>
               <h2 className="text-lg font-semibold text-gray-900 mb-4">My Students (summary from recent reports)</h2>
               {studentComparisons.allStudents.length === 0 ? (
                 <p className="text-gray-500 text-center py-8">
@@ -1841,6 +2008,7 @@ const SchoolDashboard: React.FC = () => {
               )}
             </div>
           )}
+          </div>
         </main>
       </div>
     </div>

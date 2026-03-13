@@ -45,7 +45,7 @@ const AdminSidebar: React.FC = () => {
   };
 
   return (
-    <aside className="fixed left-0 top-16 h-[calc(100vh-4rem)] w-64 bg-white border-r border-gray-200 shadow-sm overflow-y-auto z-40">
+    <aside className="fixed left-0 top-16 h-[calc(100vh-4rem)] w-64 bg-white border-r border-white shadow-sm overflow-y-auto z-40">
       <div className="px-4 py-4 pt-8">
         <nav className="space-y-1">
           {/* Dashboard Button */}
@@ -53,8 +53,8 @@ const AdminSidebar: React.FC = () => {
             onClick={() => handleTabClick('dashboard')}
             className={`w-full flex items-center space-x-3 px-4 py-3 rounded-lg transition-all ${
               activeTab === 'dashboard'
-                ? 'bg-blue-50 text-blue-700 border-l-4 border-blue-600 font-semibold'
-                : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'
+                ? 'bg-gray-100 text-gray-900 border-l-4 border-gray-300 font-semibold'
+                : 'text-gray-900 hover:bg-gray-50 hover:text-gray-900'
             }`}
           >
             <BarChart3 className="h-5 w-5" />
@@ -67,8 +67,8 @@ const AdminSidebar: React.FC = () => {
               onClick={() => setIsConfigOpen(!isConfigOpen)}
               className={`w-full flex items-center justify-between px-4 py-3 rounded-lg transition-all ${
                 ['schools', 'students', 'grades', 'subjects', 'competencies'].includes(activeTab)
-                  ? 'bg-blue-50 text-blue-700 border-l-4 border-blue-600 font-semibold'
-                  : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'
+                  ? 'bg-gray-100 text-gray-900 border-l-4 border-gray-300 font-semibold'
+                  : 'text-gray-900 hover:bg-gray-50 hover:text-gray-900'
               }`}
             >
               <div className="flex items-center space-x-3">
@@ -84,13 +84,13 @@ const AdminSidebar: React.FC = () => {
             
             {/* Config Dropdown Items */}
             {isConfigOpen && (
-              <div className="ml-4 mt-1 space-y-1 border-l-2 border-gray-200 pl-2">
+              <div className="ml-4 mt-1 space-y-1 border-l-2 border-gray-100 pl-2">
                 <button
                   onClick={() => handleTabClick('schools')}
                   className={`w-full flex items-center space-x-3 px-4 py-2 rounded-lg transition-all ${
                     activeTab === 'schools'
-                      ? 'bg-blue-50 text-blue-700 font-semibold'
-                      : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'
+                      ? 'bg-gray-100 text-gray-900 font-semibold'
+                      : 'text-gray-900 hover:bg-gray-50 hover:text-gray-900'
                   }`}
                 >
                   <Building className="h-4 w-4" />
@@ -101,8 +101,8 @@ const AdminSidebar: React.FC = () => {
                   onClick={() => handleTabClick('students')}
                   className={`w-full flex items-center space-x-3 px-4 py-2 rounded-lg transition-all ${
                     activeTab === 'students'
-                      ? 'bg-blue-50 text-blue-700 font-semibold'
-                      : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'
+                      ? 'bg-gray-100 text-gray-900 font-semibold'
+                      : 'text-gray-900 hover:bg-gray-50 hover:text-gray-900'
                   }`}
                 >
                   <Users className="h-4 w-4" />
@@ -113,8 +113,8 @@ const AdminSidebar: React.FC = () => {
                   onClick={() => handleTabClick('grades')}
                   className={`w-full flex items-center space-x-3 px-4 py-2 rounded-lg transition-all ${
                     activeTab === 'grades'
-                      ? 'bg-blue-50 text-blue-700 font-semibold'
-                      : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'
+                      ? 'bg-gray-100 text-gray-900 font-semibold'
+                      : 'text-gray-900 hover:bg-gray-50 hover:text-gray-900'
                   }`}
                 >
                   <GraduationCap className="h-4 w-4" />
@@ -125,8 +125,8 @@ const AdminSidebar: React.FC = () => {
                   onClick={() => handleTabClick('subjects')}
                   className={`w-full flex items-center space-x-3 px-4 py-2 rounded-lg transition-all ${
                     activeTab === 'subjects'
-                      ? 'bg-blue-50 text-blue-700 font-semibold'
-                      : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'
+                      ? 'bg-gray-100 text-gray-900 font-semibold'
+                      : 'text-gray-900 hover:bg-gray-50 hover:text-gray-900'
                   }`}
                 >
                   <BookOpen className="h-4 w-4" />
@@ -137,8 +137,8 @@ const AdminSidebar: React.FC = () => {
                   onClick={() => handleTabClick('competencies')}
                   className={`w-full flex items-center space-x-3 px-4 py-2 rounded-lg transition-all ${
                     activeTab === 'competencies'
-                      ? 'bg-blue-50 text-blue-700 font-semibold'
-                      : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'
+                      ? 'bg-gray-100 text-gray-900 font-semibold'
+                      : 'text-gray-900 hover:bg-gray-50 hover:text-gray-900'
                   }`}
                 >
                   <Target className="h-4 w-4" />
@@ -152,8 +152,8 @@ const AdminSidebar: React.FC = () => {
             onClick={() => handleTabClick('questions')}
             className={`w-full flex items-center space-x-3 px-4 py-3 rounded-lg transition-all ${
               activeTab === 'questions'
-                ? 'bg-blue-50 text-blue-700 border-l-4 border-blue-600 font-semibold'
-                : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'
+                ? 'bg-gray-100 text-gray-900 border-l-4 border-gray-300 font-semibold'
+                : 'text-gray-900 hover:bg-gray-50 hover:text-gray-900'
             }`}
           >
             <FileQuestion className="h-5 w-5" />
@@ -164,8 +164,8 @@ const AdminSidebar: React.FC = () => {
             onClick={() => handleTabClick('configs')}
             className={`w-full flex items-center space-x-3 px-4 py-3 rounded-lg transition-all ${
               activeTab === 'configs' || activeTab === 'new-assessment'
-                ? 'bg-blue-50 text-blue-700 border-l-4 border-blue-600 font-semibold'
-                : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'
+                ? 'bg-gray-100 text-gray-900 border-l-4 border-gray-300 font-semibold'
+                : 'text-gray-900 hover:bg-gray-50 hover:text-gray-900'
             }`}
           >
             <Clock className="h-5 w-5" />
@@ -178,8 +178,8 @@ const AdminSidebar: React.FC = () => {
               onClick={() => setIsReportsOpen(!isReportsOpen)}
               className={`w-full flex items-center justify-between px-4 py-3 rounded-lg transition-all ${
                 ['reports', 'growth', 'performance', 'competency-analytics'].includes(activeTab)
-                  ? 'bg-blue-50 text-blue-700 border-l-4 border-blue-600 font-semibold'
-                  : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'
+                  ? 'bg-gray-100 text-gray-900 border-l-4 border-gray-300 font-semibold'
+                  : 'text-gray-900 hover:bg-gray-50 hover:text-gray-900'
               }`}
             >
               <div className="flex items-center space-x-3">
@@ -195,13 +195,13 @@ const AdminSidebar: React.FC = () => {
             
             {/* Reports Dropdown Items */}
             {isReportsOpen && (
-              <div className="ml-4 mt-1 space-y-1 border-l-2 border-gray-200 pl-2">
+              <div className="ml-4 mt-1 space-y-1 border-l-2 border-gray-100 pl-2">
                 <button
                   onClick={() => handleTabClick('growth')}
                   className={`w-full flex items-center space-x-3 px-4 py-2 rounded-lg transition-all ${
                     activeTab === 'growth'
-                      ? 'bg-blue-50 text-blue-700 font-semibold'
-                      : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'
+                      ? 'bg-gray-100 text-gray-900 font-semibold'
+                      : 'text-gray-900 hover:bg-gray-50 hover:text-gray-900'
                   }`}
                 >
                   <TrendingUp className="h-4 w-4" />
@@ -212,8 +212,8 @@ const AdminSidebar: React.FC = () => {
                   onClick={() => handleTabClick('competency-analytics')}
                   className={`w-full flex items-center space-x-3 px-4 py-2 rounded-lg transition-all ${
                     activeTab === 'competency-analytics'
-                      ? 'bg-blue-50 text-blue-700 font-semibold'
-                      : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'
+                      ? 'bg-gray-100 text-gray-900 font-semibold'
+                      : 'text-gray-900 hover:bg-gray-50 hover:text-gray-900'
                   }`}
                 >
                   <Brain className="h-4 w-4" />
@@ -223,14 +223,14 @@ const AdminSidebar: React.FC = () => {
             )}
           </div>
 
-          <div className="border-t border-gray-200 my-2"></div>
+          <div className="border-t border-gray-100 my-2"></div>
 
           <button
             onClick={() => handleTabClick('sso')}
             className={`w-full flex items-center space-x-3 px-4 py-3 rounded-lg transition-all ${
               activeTab === 'sso'
-                ? 'bg-blue-50 text-blue-700 border-l-4 border-blue-600 font-semibold'
-                : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'
+                ? 'bg-gray-100 text-gray-900 border-l-4 border-gray-300 font-semibold'
+                : 'text-gray-900 hover:bg-gray-50 hover:text-gray-900'
             }`}
           >
             <Key className="h-5 w-5" />

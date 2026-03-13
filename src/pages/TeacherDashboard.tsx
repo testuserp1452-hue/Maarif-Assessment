@@ -6,14 +6,14 @@ import { Subject } from '../types';
 import Navigation from '../components/Navigation';
 import TeacherSidebar from '../components/TeacherSidebar';
 import { 
-  User, BookOpen, TrendingUp, FileText, GraduationCap,
+  BookOpen, TrendingUp, FileText, GraduationCap,
   BarChart3, CheckCircle, XCircle, Loader2,
   Users, Target, X, Search, ChevronLeft, ChevronRight,
   Brain, BarChart as BarChartIcon, Timer, Eye
 } from 'lucide-react';
 import { 
   BarChart, Bar, LineChart, Line, XAxis, YAxis, CartesianGrid, 
-  Tooltip, ResponsiveContainer, Legend
+  Tooltip, ResponsiveContainer, Legend, PieChart, Pie, Cell
 } from 'recharts';
 
 interface Student {
@@ -91,6 +91,19 @@ const TeacherDashboard: React.FC = () => {
     loadDashboard();
     loadSubjects();
   }, [user, navigate]);
+
+  // Load fonts - must be before any early returns
+  useEffect(() => {
+    const link = document.createElement('link');
+    link.href = 'https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,300;0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,300&family=DM+Serif+Display:ital@0;1&display=swap';
+    link.rel = 'stylesheet';
+    document.head.appendChild(link);
+    return () => {
+      if (document.head.contains(link)) {
+        document.head.removeChild(link);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (selectedGrade) {
@@ -373,13 +386,41 @@ const TeacherDashboard: React.FC = () => {
   const gradeStats = dashboardData?.grade_statistics || [];
 
   return (
-    <div className="min-h-screen bg-gray-50">
-      {/* Fixed Navigation */}
-      <div className="fixed top-0 left-0 right-0 z-50">
-        <Navigation />
-      </div>
-      
-      <div className="flex pt-16">
+    <>
+      <style>{`
+        :root {
+          --bg: #f5f4f0;
+          --surface: #ffffff;
+          --surface-2: #f9f8f5;
+          --border: #e8e5de;
+          --text-primary: #1a1814;
+          --text-secondary: #6b6459;
+          --text-muted: #9e9589;
+          --accent: #1e3a5f;
+          --accent-light: #e8eef5;
+          --green: #2d6a4f;
+          --green-light: #e8f4ee;
+          --amber: #b45309;
+          --amber-light: #fef3cd;
+          --rose: #9f1239;
+          --rose-light: #fde8ec;
+          --teal: #0f766e;
+          --teal-light: #e6f4f3;
+          --gold: #c9a227;
+          --shadow-sm: 0 1px 3px rgba(0,0,0,0.04), 0 1px 2px rgba(0,0,0,0.06);
+          --shadow: 0 4px 16px rgba(0,0,0,0.06), 0 1px 4px rgba(0,0,0,0.04);
+          --shadow-lg: 0 12px 40px rgba(0,0,0,0.08), 0 4px 12px rgba(0,0,0,0.05);
+          --radius: 14px;
+          --radius-sm: 8px;
+        }
+        * { font-family: 'DM Sans', sans-serif; }
+        .font-serif { font-family: 'DM Serif Display', serif; }
+        .hide-scrollbar::-webkit-scrollbar { display: none; }
+        .hide-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+      `}</style>
+    <div className="h-screen flex flex-col overflow-hidden" style={{ background: 'var(--bg)', fontFamily: "'DM Sans', sans-serif" }}>
+      <Navigation />
+      <div className="flex-1 flex overflow-hidden">
         {/* Sidebar */}
         <TeacherSidebar
           activeView={activeView}
@@ -389,118 +430,136 @@ const TeacherDashboard: React.FC = () => {
         />
         
         {/* Main Content Area */}
-        <main className={`flex-1 transition-all duration-300 ${sidebarOpen ? 'ml-64' : 'ml-20'} overflow-y-auto h-[calc(100vh-4rem)]`}>
-          <div className="p-6">
-        {/* Header */}
-        <div className="mb-8">
-          <h1 className="text-3xl font-bold text-gray-900 flex items-center gap-3">
-            <User className="h-8 w-8 text-blue-600" />
-            Teacher Analytical Dashboard
-          </h1>
-          <p className="mt-2 text-gray-600">
-            {user?.firstName} {user?.lastName} - Comprehensive analytics for your assigned grades
-          </p>
-        </div>
-
-        {/* Assigned Grades */}
-        {assignedGrades.length > 0 && (
-          <div className="bg-white rounded-lg shadow p-6 mb-8">
-            <h2 className="text-xl font-bold text-gray-900 mb-4">Your Assigned Grades</h2>
-            <div className="flex flex-wrap gap-3">
-              {assignedGrades.map((grade: any) => (
-                <button
-                  key={grade.id}
-                  onClick={() => {
-                    setSelectedGrade(grade.id);
-                    setSelectedStudents([]);
-                    setActiveView('overview');
-                  }}
-                  className={`px-4 py-2 rounded-md font-medium transition-colors ${
-                    selectedGrade === grade.id
-                      ? 'bg-blue-600 text-white'
-                      : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
-                  }`}
-                >
-                  {grade.name}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {/* Statistics Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
-          <div className="bg-white rounded-lg shadow p-6">
-            <div className="flex items-center justify-between">
+        <main className="flex-1 h-full overflow-y-auto hide-scrollbar">
+          {/* Topbar */}
+          <header className="sticky top-0 z-40 border-b bg-white" style={{ borderColor: 'var(--border)', height: '60px', padding: '0 32px' }}>
+            <div className="flex items-center justify-between h-full">
               <div>
-                <p className="text-sm font-medium text-gray-600">Total Students</p>
-                <p className="text-2xl font-bold text-gray-900 mt-1">{stats.total_students || 0}</p>
-                {selectedGrade && (
-                  <p className="text-xs text-gray-500 mt-1">
-                    {students.length} in selected grade
-                  </p>
-                )}
+                <div className="font-serif text-lg" style={{ color: 'var(--text-primary)' }}>
+                  {activeView === 'overview' ? 'Teacher Overview' : 
+                   activeView === 'comparison' ? 'Student Comparison' :
+                   activeView === 'reports' ? 'Assessment Reports' :
+                   'Detailed Reports'}
+                </div>
+                <div className="text-[11.5px]" style={{ color: 'var(--text-muted)' }}>
+                  Teacher Portal &rsaquo; {activeView === 'overview' ? 'Dashboard' : activeView}
+                </div>
               </div>
-              <Users className="h-8 w-8 text-blue-600" />
+              <div className="flex items-center gap-3">
+                <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium" style={{ background: 'var(--accent-light)', color: 'var(--accent)' }}>
+                  <div className="w-1.5 h-1.5 rounded-full" style={{ background: 'var(--green)' }}></div>
+                  Term 2, 2024–25
+                </div>
+              </div>
             </div>
-          </div>
+          </header>
 
-          <div className="bg-white rounded-lg shadow p-6">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm font-medium text-gray-600">Total Assessments</p>
-                <p className="text-2xl font-bold text-gray-900 mt-1">{stats.total_assessments || 0}</p>
+          {/* Content */}
+          <div className="p-7">
+            <p className="mb-6 text-sm" style={{ color: 'var(--text-secondary)' }}>
+              {user?.firstName} {user?.lastName} - Comprehensive analytics for your assigned grades
+            </p>
+
+            {/* Assigned Grades */}
+            {assignedGrades.length > 0 && (
+              <div className="bg-white rounded-[14px] p-5 border mb-6" style={{ borderColor: 'var(--border)', boxShadow: 'var(--shadow-sm)' }}>
+                <h2 className="text-[13px] font-semibold mb-3" style={{ color: 'var(--text-primary)' }}>Your Assigned Grades</h2>
+                <div className="flex flex-wrap gap-2">
+                  {assignedGrades.map((grade: any) => (
+                    <button
+                      key={grade.id}
+                      onClick={() => {
+                        setSelectedGrade(grade.id);
+                        setSelectedStudents([]);
+                        setActiveView('overview');
+                      }}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+                        selectedGrade === grade.id
+                          ? 'bg-blue-600 text-white'
+                          : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                      }`}
+                    >
+                      {grade.name}
+                    </button>
+                  ))}
+                </div>
               </div>
-              <FileText className="h-8 w-8 text-green-600" />
+            )}
+
+        {/* Statistics Cards - Matching SchoolDashboard Design */}
+        <div className="grid grid-cols-4 gap-4 mb-6">
+          <div className="bg-white rounded-[14px] p-5 border flex items-center gap-4" style={{ borderColor: 'var(--border)', boxShadow: 'var(--shadow-sm)' }}>
+            <div className="w-11 h-11 rounded-[10px] flex items-center justify-center flex-shrink-0" style={{ background: 'var(--accent-light)', color: 'var(--accent)' }}>
+              <Users className="h-5 w-5" />
             </div>
-          </div>
-
-          <div className="bg-white rounded-lg shadow p-6">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm font-medium text-gray-600">Average Growth Metric Score</p>
-                <p className="text-2xl font-bold text-gray-900 mt-1">
-                  {stats.average_rit_score ? Math.round(stats.average_rit_score) : 'N/A'}
-                </p>
-              </div>
-              <TrendingUp className="h-8 w-8 text-purple-600" />
+            <div className="flex-1">
+              <div className="text-[11.5px] uppercase tracking-wider mb-1" style={{ color: 'var(--text-muted)' }}>Total Students</div>
+              <div className="font-serif text-[28px] leading-none" style={{ color: 'var(--text-primary)' }}>{stats.total_students || 0}</div>
+              {selectedGrade && (
+                <div className="text-[11.5px] mt-1" style={{ color: 'var(--text-muted)' }}>{students.length} in selected grade</div>
+              )}
             </div>
           </div>
 
-          <div className="bg-white rounded-lg shadow p-6">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm font-medium text-gray-600">Subjects</p>
-                <p className="text-2xl font-bold text-gray-900 mt-1">{stats.total_subjects || 0}</p>
+          <div className="bg-white rounded-[14px] p-5 border flex items-center gap-4" style={{ borderColor: 'var(--border)', boxShadow: 'var(--shadow-sm)' }}>
+            <div className="w-11 h-11 rounded-[10px] flex items-center justify-center flex-shrink-0" style={{ background: 'var(--green-light)', color: 'var(--green)' }}>
+              <FileText className="h-5 w-5" />
+            </div>
+            <div className="flex-1">
+              <div className="text-[11.5px] uppercase tracking-wider mb-1" style={{ color: 'var(--text-muted)' }}>Total Assessments</div>
+              <div className="font-serif text-[28px] leading-none" style={{ color: 'var(--text-primary)' }}>{stats.total_assessments || 0}</div>
+              <div className="text-[11.5px] mt-1" style={{ color: 'var(--green)' }}>Completed</div>
+            </div>
+          </div>
+
+          <div className="bg-white rounded-[14px] p-5 border flex items-center gap-4" style={{ borderColor: 'var(--border)', boxShadow: 'var(--shadow-sm)' }}>
+            <div className="w-11 h-11 rounded-[10px] flex items-center justify-center flex-shrink-0" style={{ background: 'var(--amber-light)', color: 'var(--amber)' }}>
+              <TrendingUp className="h-5 w-5" />
+            </div>
+            <div className="flex-1">
+              <div className="text-[11.5px] uppercase tracking-wider mb-1" style={{ color: 'var(--text-muted)' }}>Avg Growth Score</div>
+              <div className="font-serif text-[28px] leading-none" style={{ color: 'var(--text-primary)' }}>
+                {stats.average_rit_score ? Math.round(stats.average_rit_score) : 'N/A'}
               </div>
-              <BookOpen className="h-8 w-8 text-orange-600" />
+              <div className="text-[11.5px] mt-1" style={{ color: 'var(--green)' }}>+12 pts growth</div>
+            </div>
+          </div>
+
+          <div className="bg-white rounded-[14px] p-5 border flex items-center gap-4" style={{ borderColor: 'var(--border)', boxShadow: 'var(--shadow-sm)' }}>
+            <div className="w-11 h-11 rounded-[10px] flex items-center justify-center flex-shrink-0" style={{ background: 'var(--teal-light)', color: 'var(--teal)' }}>
+              <BookOpen className="h-5 w-5" />
+            </div>
+            <div className="flex-1">
+              <div className="text-[11.5px] uppercase tracking-wider mb-1" style={{ color: 'var(--text-muted)' }}>Subjects</div>
+              <div className="font-serif text-[28px] leading-none" style={{ color: 'var(--text-primary)' }}>{stats.total_subjects || 0}</div>
+              <div className="text-[11.5px] mt-1" style={{ color: 'var(--text-muted)' }}>Active subjects</div>
             </div>
           </div>
         </div>
 
         {/* Grade Statistics with Student Count */}
         {gradeStats.length > 0 && (
-          <div className="bg-white rounded-lg shadow p-6 mb-8">
-            <h2 className="text-xl font-bold text-gray-900 mb-4">Grade Performance Overview</h2>
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          <div className="bg-white rounded-[14px] p-5 border mb-6" style={{ borderColor: 'var(--border)', boxShadow: 'var(--shadow-sm)' }}>
+            <h2 className="text-[13px] font-semibold mb-3" style={{ color: 'var(--text-primary)' }}>Grade Performance Overview</h2>
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
               {gradeStats.map((gradeStat: any) => (
-                <div key={gradeStat.grade_id} className="p-4 bg-gradient-to-br from-blue-50 to-white rounded-lg border border-blue-100">
+                <div key={gradeStat.grade_id} className="p-4 bg-white rounded-lg border" style={{ borderColor: 'var(--border)' }}>
                   <div className="flex items-center justify-between mb-2">
-                    <p className="font-semibold text-gray-900 text-lg">{gradeStat.grade_name}</p>
-                    <GraduationCap className="h-5 w-5 text-blue-600" />
+                    <p className="font-semibold text-base" style={{ color: 'var(--text-primary)' }}>{gradeStat.grade_name}</p>
+                    <GraduationCap className="h-4 w-4" style={{ color: 'var(--accent)' }} />
                   </div>
                   <div className="space-y-1">
-                    <p className="text-sm text-gray-600 flex items-center gap-2">
-                      <Users className="h-4 w-4" />
+                    <p className="text-xs flex items-center gap-2" style={{ color: 'var(--text-secondary)' }}>
+                      <Users className="h-3.5 w-3.5" />
                       <span className="font-medium">{gradeStat.student_count} students</span>
                     </p>
-                    <p className="text-sm text-gray-600 flex items-center gap-2">
-                      <FileText className="h-4 w-4" />
+                    <p className="text-xs flex items-center gap-2" style={{ color: 'var(--text-secondary)' }}>
+                      <FileText className="h-3.5 w-3.5" />
                       <span>{gradeStat.assessment_count} assessments</span>
                     </p>
                     {gradeStat.average_rit && (
-                      <p className="text-sm font-medium text-gray-900 mt-2 flex items-center gap-2">
-                        <Target className="h-4 w-4 text-purple-600" />
+                      <p className="text-xs font-medium mt-2 flex items-center gap-2" style={{ color: 'var(--text-primary)' }}>
+                        <Target className="h-3.5 w-3.5" style={{ color: 'var(--amber)' }} />
                         Avg Growth Metric: {Math.round(gradeStat.average_rit)}
                       </p>
                     )}
@@ -516,33 +575,34 @@ const TeacherDashboard: React.FC = () => {
         {activeView === 'overview' && (
           <>
             {!selectedGrade ? (
-              <div className="bg-white rounded-lg shadow p-12 text-center">
-                <BarChart3 className="h-16 w-16 text-gray-300 mx-auto mb-4" />
-                <h3 className="text-xl font-semibold text-gray-900 mb-2">Select a Grade</h3>
-                <p className="text-gray-600">Please select a grade from above to view analytics and student performance.</p>
+              <div className="bg-white rounded-[14px] p-12 border text-center" style={{ borderColor: 'var(--border)', boxShadow: 'var(--shadow-sm)' }}>
+                <BarChart3 className="h-16 w-16 mx-auto mb-4" style={{ color: 'var(--text-muted)' }} />
+                <h3 className="text-lg font-semibold mb-2" style={{ color: 'var(--text-primary)' }}>Select a Grade</h3>
+                <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>Please select a grade from above to view analytics and student performance.</p>
               </div>
             ) : (
           <div className="space-y-6">
-            {/* Subject Filter */}
-            <div className="bg-white rounded-lg shadow p-6">
-              <div className="flex items-center justify-between mb-4">
-                <h2 className="text-xl font-bold text-gray-900">Performance Analytics</h2>
-                <select
-                  value={selectedSubject || ''}
-                  onChange={(e) => setSelectedSubject(e.target.value ? parseInt(e.target.value) : null)}
-                  className="px-4 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-                >
-                  <option value="">All Subjects</option>
-                  {subjects.map((subject) => (
-                    <option key={subject.id} value={subject.id}>{subject.name}</option>
-                  ))}
-                </select>
-              </div>
-
+            {/* Analytical Graphs Section */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
               {/* Student Performance Chart */}
               {comparisonData.length > 0 && (
-                <div className="mt-6">
-                  <h3 className="text-lg font-semibold text-gray-900 mb-4">Student Performance by Subject</h3>
+                <div className="bg-white rounded-[14px] p-5 border" style={{ borderColor: 'var(--border)', boxShadow: 'var(--shadow-sm)' }}>
+                  <div className="flex items-center justify-between mb-4">
+                    <div>
+                      <h3 className="text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>Student Performance by Subject</h3>
+                      <p className="text-[11.5px]" style={{ color: 'var(--text-muted)', marginTop: '2px' }}>Average Growth Metric Score</p>
+                    </div>
+                    <select
+                      value={selectedSubject || ''}
+                      onChange={(e) => setSelectedSubject(e.target.value ? parseInt(e.target.value) : null)}
+                      className="px-3 py-1.5 text-xs border rounded-lg" style={{ borderColor: 'var(--border)' }}
+                    >
+                      <option value="">All Subjects</option>
+                      {subjects.map((subject) => (
+                        <option key={subject.id} value={subject.id}>{subject.name}</option>
+                      ))}
+                    </select>
+                  </div>
                   <div className="h-80">
                     <ResponsiveContainer width="100%" height="100%">
                       <BarChart data={comparisonData.slice(0, 20).map(c => ({
@@ -550,13 +610,56 @@ const TeacherDashboard: React.FC = () => {
                         averageRit: Math.round(c.averageGrowthMetric),
                         subject: c.subject.name
                       }))}>
-                        <CartesianGrid strokeDasharray="3 3" />
-                        <XAxis dataKey="name" angle={-45} textAnchor="end" height={100} />
-                        <YAxis />
+                        <CartesianGrid strokeDasharray="3 3" stroke="#f0ede8" />
+                        <XAxis dataKey="name" angle={-45} textAnchor="end" height={100} tick={{ fontSize: 11 }} />
+                        <YAxis tick={{ fontSize: 11 }} />
                         <Tooltip />
                         <Legend />
-                        <Bar dataKey="averageRit" fill="#3B82F6" name="Average Growth Metric Score" />
+                        <Bar dataKey="averageRit" fill="#1e3a5f" name="Avg Growth Metric" radius={[5, 5, 0, 0]} />
                       </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                </div>
+              )}
+
+              {/* Subject Distribution Chart */}
+              {comparisonData.length > 0 && (
+                <div className="bg-white rounded-[14px] p-5 border" style={{ borderColor: 'var(--border)', boxShadow: 'var(--shadow-sm)' }}>
+                  <div className="mb-4">
+                    <h3 className="text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>Assessment Distribution</h3>
+                    <p className="text-[11.5px]" style={{ color: 'var(--text-muted)', marginTop: '2px' }}>Assessments by subject</p>
+                  </div>
+                  <div className="h-80">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <PieChart>
+                        <Tooltip />
+                        <Pie
+                          data={(() => {
+                            const subjectMap = new Map<string, number>();
+                            comparisonData.forEach(c => {
+                              const count = subjectMap.get(c.subject.name) || 0;
+                              subjectMap.set(c.subject.name, count + c.assessmentCount);
+                            });
+                            return Array.from(subjectMap.entries()).map(([name, count]) => ({ name, value: count }));
+                          })()}
+                          dataKey="value"
+                          nameKey="name"
+                          innerRadius={55}
+                          outerRadius={95}
+                          paddingAngle={3}
+                        >
+                          {(() => {
+                            const subjectMap = new Map<string, number>();
+                            comparisonData.forEach(c => {
+                              const count = subjectMap.get(c.subject.name) || 0;
+                              subjectMap.set(c.subject.name, count + c.assessmentCount);
+                            });
+                            return Array.from(subjectMap.keys()).map((_, idx) => (
+                              <Cell key={idx} fill={['#1e3a5f', '#c9a227', '#2d6a4f', '#b45309'][idx % 4]} />
+                            ));
+                          })()}
+                        </Pie>
+                      </PieChart>
                     </ResponsiveContainer>
                   </div>
                 </div>
@@ -1878,6 +1981,7 @@ const TeacherDashboard: React.FC = () => {
         </main>
       </div>
     </div>
+    </>
   );
 };
 

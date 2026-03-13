@@ -62,7 +62,7 @@ const AdminStatsCard: React.FC<AdminStatsCardProps> = ({ stats, subjectName, sub
   }, [stats.competencyDistribution, subjectId]);
 
   return (
-    <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-6 mt-6">
+    <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-6 mt-6" style={{ fontFamily: "'DM Sans', sans-serif" }}>
       <h3 className="text-lg font-semibold text-gray-900 mb-6">Statistics</h3>
       
       {/* Question Distribution (Difficulty / DOK toggle) */}
