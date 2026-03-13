@@ -109,7 +109,7 @@ export const getTeacherDashboard = async (req, res) => {
   }
 };
 
-// Get teacher reports by grade
+// Get teacher reports by grade (or all assigned grades when gradeId omitted)
 export const getTeacherReportsByGrade = async (req, res) => {
   try {
     const user = req.user;
@@ -123,19 +123,32 @@ export const getTeacherReportsByGrade = async (req, res) => {
       });
     }
 
-    // Verify teacher has access to this grade
-    const gradeAccess = await executeQuery(
-      'SELECT grade_id FROM teacher_grade_assignments WHERE teacher_id = ? AND grade_id = ?',
-      [teacherId, gradeId]
-    );
-
-    if (gradeAccess.length === 0) {
-      return res.status(403).json({
-        error: 'Access denied to this grade',
-        code: 'GRADE_ACCESS_DENIED'
-      });
+    let gradeIds;
+    if (gradeId) {
+      const gradeAccess = await executeQuery(
+        'SELECT grade_id FROM teacher_grade_assignments WHERE teacher_id = ? AND grade_id = ?',
+        [teacherId, gradeId]
+      );
+      if (gradeAccess.length === 0) {
+        return res.status(403).json({
+          error: 'Access denied to this grade',
+          code: 'GRADE_ACCESS_DENIED'
+        });
+      }
+      gradeIds = [gradeId];
+    } else {
+      const gradeAssignments = await executeQuery(
+        'SELECT grade_id FROM teacher_grade_assignments WHERE teacher_id = ?',
+        [teacherId]
+      );
+      gradeIds = gradeAssignments.map(ga => ga.grade_id);
     }
 
+    if (gradeIds.length === 0) {
+      return res.json({ assessments: [] });
+    }
+
+    const gradePlaceholders = gradeIds.map(() => '?').join(',');
     let query = `
       SELECT 
         a.id,
@@ -158,10 +171,10 @@ export const getTeacherReportsByGrade = async (req, res) => {
       JOIN assessments a ON u.id = a.student_id
       JOIN subjects sub ON a.subject_id = sub.id
       JOIN grades g ON a.grade_id = g.id
-      WHERE u.school_id = ? AND a.grade_id = ? AND u.role = 'student' AND a.rit_score IS NOT NULL
+      WHERE u.school_id = ? AND a.grade_id IN (${gradePlaceholders}) AND u.role = 'student' AND a.rit_score IS NOT NULL
     `;
 
-    const params = [user.school_id, gradeId];
+    const params = [user.school_id, ...gradeIds];
 
     if (subjectId) {
       query += ' AND sub.id = ?';
@@ -329,7 +342,7 @@ export const getTeacherStudentComparisons = async (req, res) => {
   }
 };
 
-// Get students for a specific grade
+// Get students for a specific grade or all assigned grades (when gradeId omitted)
 export const getTeacherStudentsByGrade = async (req, res) => {
   try {
     const user = req.user;
@@ -343,27 +356,32 @@ export const getTeacherStudentsByGrade = async (req, res) => {
       });
     }
 
-    if (!gradeId) {
-      return res.status(400).json({
-        error: 'Grade ID is required',
-        code: 'MISSING_GRADE_ID'
-      });
+    let gradeIds;
+    if (gradeId) {
+      const gradeAccess = await executeQuery(
+        'SELECT grade_id FROM teacher_grade_assignments WHERE teacher_id = ? AND grade_id = ?',
+        [teacherId, gradeId]
+      );
+      if (gradeAccess.length === 0) {
+        return res.status(403).json({
+          error: 'Access denied to this grade',
+          code: 'GRADE_ACCESS_DENIED'
+        });
+      }
+      gradeIds = [gradeId];
+    } else {
+      const gradeAssignments = await executeQuery(
+        'SELECT grade_id FROM teacher_grade_assignments WHERE teacher_id = ?',
+        [teacherId]
+      );
+      gradeIds = gradeAssignments.map(ga => ga.grade_id);
     }
 
-    // Verify teacher has access to this grade
-    const gradeAccess = await executeQuery(
-      'SELECT grade_id FROM teacher_grade_assignments WHERE teacher_id = ? AND grade_id = ?',
-      [teacherId, gradeId]
-    );
-
-    if (gradeAccess.length === 0) {
-      return res.status(403).json({
-        error: 'Access denied to this grade',
-        code: 'GRADE_ACCESS_DENIED'
-      });
+    if (gradeIds.length === 0) {
+      return res.json({ students: [] });
     }
 
-    // Get all students in this grade for the teacher's school
+    const placeholders = gradeIds.map(() => '?').join(',');
     const students = await executeQuery(`
       SELECT 
         u.id,
@@ -379,10 +397,10 @@ export const getTeacherStudentsByGrade = async (req, res) => {
       FROM users u
       LEFT JOIN assessments a ON u.id = a.student_id AND a.rit_score IS NOT NULL
       JOIN grades g ON u.grade_id = g.id
-      WHERE u.school_id = ? AND u.grade_id = ? AND u.role = 'student'
+      WHERE u.school_id = ? AND u.grade_id IN (${placeholders}) AND u.role = 'student'
       GROUP BY u.id, u.first_name, u.last_name, u.username, g.id, g.display_name
-      ORDER BY u.last_name, u.first_name
-    `, [user.school_id, gradeId]);
+      ORDER BY g.grade_level, g.display_name, u.last_name, u.first_name
+    `, [user.school_id, ...gradeIds]);
 
     res.json({
       students: students.map(s => ({
@@ -711,14 +729,32 @@ export const getTeacherDetailedAssessmentReport = async (req, res) => {
           correct: data.correct,
           accuracy: data.total > 0 ? Math.round((data.correct / data.total) * 100) : 0
         })),
-        competency: Object.values(competencyDistribution).map((data) => ({
-          competencyId: data.competencyId,
-          competencyName: data.competencyName,
-          competencyCode: data.competencyCode,
-          total: data.total,
-          correct: data.correct,
-          accuracy: data.total > 0 ? Math.round((data.correct / data.total) * 100) : 0
-        }))
+        competency: await (async () => {
+          const list = Object.values(competencyDistribution).map((data) => ({
+            competencyId: data.competencyId,
+            competencyName: data.competencyName,
+            competencyCode: data.competencyCode,
+            total: data.total,
+            correct: data.correct,
+            accuracy: data.total > 0 ? Math.round((data.correct / data.total) * 100) : 0
+          }));
+          if (list.length === 0) return list;
+          let stored = [];
+          try {
+            stored = await executeQuery(
+              'SELECT competency_id as competencyId, interpretation FROM competency_interpretations WHERE assessment_id = ?',
+              [assessmentId]
+            );
+          } catch (e) {
+            // Table might not exist
+          }
+          const byComp = {};
+          for (const row of stored) byComp[row.competencyId] = row.interpretation;
+          return list.map((item) => ({
+            ...item,
+            interpretation: (byComp[item.competencyId] || '').trim() || null
+          }));
+        })()
       },
       timing: {
         totalDurationMinutes: assessmentData.duration_minutes,
