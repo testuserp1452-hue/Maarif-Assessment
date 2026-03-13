@@ -1,4 +1,10 @@
 import { executeQuery } from '../config/database.js';
+import {
+  getDokReport,
+  getLexileDistributionReport,
+  getDifficultyBandReport,
+  getCompetencyMasteryReport
+} from './adminController.js';
 
 // Get teacher dashboard overview
 export const getTeacherDashboard = async (req, res) => {
@@ -109,12 +115,180 @@ export const getTeacherDashboard = async (req, res) => {
   }
 };
 
+// Teacher-scoped wrapper around admin DOK report
+export const getTeacherDokOverview = async (req, res) => {
+  try {
+    const user = req.user;
+    if (!user || user.role !== 'teacher') {
+      return res.status(403).json({ error: 'Access denied', code: 'ACCESS_DENIED' });
+    }
+
+    const teacherId = user.id;
+    const { gradeId } = req.query;
+
+    // Ensure teacher only sees their own school and (optionally) assigned grade
+    delete req.query.schoolIds;
+    delete req.query.gradeIds;
+    req.query.schoolId = user.school_id;
+
+    if (gradeId) {
+      const gradeCheck = await executeQuery(
+        'SELECT 1 FROM teacher_grade_assignments WHERE teacher_id = ? AND grade_id = ? LIMIT 1',
+        [teacherId, gradeId]
+      );
+      if (gradeCheck.length === 0) {
+        return res.status(403).json({ error: 'Access denied to this grade', code: 'ACCESS_DENIED' });
+      }
+      req.query.gradeId = gradeId;
+    } else {
+      delete req.query.gradeId;
+    }
+
+    return getDokReport(req, res);
+  } catch (error) {
+    console.error('Error in getTeacherDokOverview:', error);
+    return res.status(500).json({ error: 'Failed to fetch DOK overview' });
+  }
+};
+
+// Teacher-scoped wrapper around admin Lexile distribution report
+export const getTeacherLexileDistribution = async (req, res) => {
+  try {
+    const user = req.user;
+    if (!user || user.role !== 'teacher') {
+      return res.status(403).json({ error: 'Access denied', code: 'ACCESS_DENIED' });
+    }
+
+    const teacherId = user.id;
+    const { gradeId } = req.query;
+
+    delete req.query.schoolIds;
+    delete req.query.gradeIds;
+    req.query.schoolId = user.school_id;
+
+    if (gradeId) {
+      const gradeCheck = await executeQuery(
+        'SELECT 1 FROM teacher_grade_assignments WHERE teacher_id = ? AND grade_id = ? LIMIT 1',
+        [teacherId, gradeId]
+      );
+      if (gradeCheck.length === 0) {
+        return res.status(403).json({ error: 'Access denied to this grade', code: 'ACCESS_DENIED' });
+      }
+      req.query.gradeId = gradeId;
+    } else {
+      delete req.query.gradeId;
+    }
+
+    return getLexileDistributionReport(req, res);
+  } catch (error) {
+    console.error('Error in getTeacherLexileDistribution:', error);
+    return res.status(500).json({ error: 'Failed to fetch Lexile distribution' });
+  }
+};
+
+// Teacher-scoped wrapper around admin difficulty band (band-wise correctness) report
+export const getTeacherDifficultyBandReport = async (req, res) => {
+  try {
+    const user = req.user;
+    if (!user || user.role !== 'teacher') {
+      return res.status(403).json({ error: 'Access denied', code: 'ACCESS_DENIED' });
+    }
+
+    const teacherId = user.id;
+    const { gradeId } = req.query;
+
+    delete req.query.schoolIds;
+    delete req.query.gradeIds;
+    req.query.schoolId = user.school_id;
+
+    if (gradeId) {
+      const gradeCheck = await executeQuery(
+        'SELECT 1 FROM teacher_grade_assignments WHERE teacher_id = ? AND grade_id = ? LIMIT 1',
+        [teacherId, gradeId]
+      );
+      if (gradeCheck.length === 0) {
+        return res.status(403).json({ error: 'Access denied to this grade', code: 'ACCESS_DENIED' });
+      }
+      req.query.gradeId = gradeId;
+    } else {
+      delete req.query.gradeId;
+    }
+
+    return getDifficultyBandReport(req, res);
+  } catch (error) {
+    console.error('Error in getTeacherDifficultyBandReport:', error);
+    return res.status(500).json({ error: 'Failed to fetch band-wise correctness report' });
+  }
+};
+
+// Teacher-scoped wrapper around admin competency mastery report (used for competency bar chart by framework)
+export const getTeacherCompetencyMastery = async (req, res) => {
+  try {
+    const user = req.user;
+    if (!user || user.role !== 'teacher') {
+      return res.status(403).json({ error: 'Access denied', code: 'ACCESS_DENIED' });
+    }
+
+    const teacherId = user.id;
+    const { gradeId } = req.query;
+
+    delete req.query.schoolIds;
+    delete req.query.gradeIds;
+    req.query.schoolId = user.school_id;
+
+    if (gradeId) {
+      const gradeCheck = await executeQuery(
+        'SELECT 1 FROM teacher_grade_assignments WHERE teacher_id = ? AND grade_id = ? LIMIT 1',
+        [teacherId, gradeId]
+      );
+      if (gradeCheck.length === 0) {
+        return res.status(403).json({ error: 'Access denied to this grade', code: 'ACCESS_DENIED' });
+      }
+      req.query.gradeId = gradeId;
+    } else {
+      delete req.query.gradeId;
+    }
+
+    return getCompetencyMasteryReport(req, res);
+  } catch (error) {
+    console.error('Error in getTeacherCompetencyMastery:', error);
+    return res.status(500).json({ error: 'Failed to fetch competency mastery' });
+  }
+};
+
+// Teacher-accessible list of all competencies (used to derive frameworks / competency tree)
+export const getTeacherCompetencyFrameworks = async (req, res) => {
+  try {
+    const user = req.user;
+    if (!user || user.role !== 'teacher') {
+      return res.status(403).json({ error: 'Access denied', code: 'ACCESS_DENIED' });
+    }
+
+    const competencies = await executeQuery(
+      `
+      SELECT 
+        id,
+        parent_id,
+        code,
+        name
+      FROM competencies
+      ORDER BY code, name
+      `
+    );
+
+    res.json({ competencies });
+  } catch (error) {
+    console.error('Error in getTeacherCompetencyFrameworks:', error);
+    return res.status(500).json({ error: 'Failed to fetch competency frameworks' });
+  }
+};
+
 // Get teacher reports by grade (or all assigned grades when gradeId omitted)
 export const getTeacherReportsByGrade = async (req, res) => {
   try {
     const user = req.user;
     const teacherId = user.id;
-    const { gradeId, subjectId, period, year } = req.query;
+    const { gradeId, subjectId, period, year, sectionId } = req.query;
 
     if (user.role !== 'teacher') {
       return res.status(403).json({
@@ -160,6 +334,8 @@ export const getTeacherReportsByGrade = async (req, res) => {
         sub.name as subject_name,
         g.id as grade_id,
         g.display_name as grade_name,
+        u.grade_section_id as grade_section_id,
+        gs.display_name as grade_section_name,
         a.rit_score,
         a.correct_answers,
         a.total_questions,
@@ -171,6 +347,7 @@ export const getTeacherReportsByGrade = async (req, res) => {
       JOIN assessments a ON u.id = a.student_id
       JOIN subjects sub ON a.subject_id = sub.id
       JOIN grades g ON a.grade_id = g.id
+      LEFT JOIN grade_sections gs ON u.grade_section_id = gs.id
       WHERE u.school_id = ? AND a.grade_id IN (${gradePlaceholders}) AND u.role = 'student' AND a.rit_score IS NOT NULL
     `;
 
@@ -189,6 +366,11 @@ export const getTeacherReportsByGrade = async (req, res) => {
     if (year) {
       query += ' AND a.year = ?';
       params.push(year);
+    }
+
+    if (sectionId) {
+      query += ' AND u.grade_section_id = ?';
+      params.push(sectionId);
     }
 
     query += ' ORDER BY a.date_taken DESC, u.last_name, u.first_name';
@@ -211,6 +393,10 @@ export const getTeacherReportsByGrade = async (req, res) => {
         grade: {
           id: a.grade_id,
           name: a.grade_name
+        },
+        gradeSection: {
+          id: a.grade_section_id,
+          name: a.grade_section_name
         },
         ritScore: a.rit_score,
         correctAnswers: a.correct_answers,
@@ -236,7 +422,7 @@ export const getTeacherStudentComparisons = async (req, res) => {
   try {
     const user = req.user;
     const teacherId = user.id;
-    const { gradeId, subjectId } = req.query;
+    const { gradeId, subjectId, sectionId } = req.query;
 
     if (user.role !== 'teacher') {
       return res.status(403).json({
@@ -303,6 +489,11 @@ export const getTeacherStudentComparisons = async (req, res) => {
       params.push(subjectId);
     }
 
+    if (sectionId) {
+      query += ' AND u.grade_section_id = ?';
+      params.push(sectionId);
+    }
+
     query += `
       GROUP BY u.id, u.first_name, u.last_name, u.username, g.id, g.display_name, sub.id, sub.name
       ORDER BY g.grade_level, g.display_name, average_rit DESC
@@ -347,7 +538,7 @@ export const getTeacherStudentsByGrade = async (req, res) => {
   try {
     const user = req.user;
     const teacherId = user.id;
-    const { gradeId } = req.query;
+    const { gradeId, sectionId, subjectId } = req.query;
 
     if (user.role !== 'teacher') {
       return res.status(403).json({
@@ -382,7 +573,7 @@ export const getTeacherStudentsByGrade = async (req, res) => {
     }
 
     const placeholders = gradeIds.map(() => '?').join(',');
-    const students = await executeQuery(`
+    let studentQuery = `
       SELECT 
         u.id,
         u.first_name,
@@ -390,6 +581,8 @@ export const getTeacherStudentsByGrade = async (req, res) => {
         u.username,
         g.id as grade_id,
         g.display_name as grade_name,
+        u.grade_section_id,
+        gs.display_name as grade_section_name,
         COUNT(DISTINCT a.id) as assessment_count,
         AVG(a.rit_score) as average_rit_score,
         MAX(a.rit_score) as max_rit_score,
@@ -397,10 +590,23 @@ export const getTeacherStudentsByGrade = async (req, res) => {
       FROM users u
       LEFT JOIN assessments a ON u.id = a.student_id AND a.rit_score IS NOT NULL
       JOIN grades g ON u.grade_id = g.id
+      LEFT JOIN grade_sections gs ON u.grade_section_id = gs.id
       WHERE u.school_id = ? AND u.grade_id IN (${placeholders}) AND u.role = 'student'
-      GROUP BY u.id, u.first_name, u.last_name, u.username, g.id, g.display_name
+    `;
+    const studentParams = [user.school_id, ...gradeIds];
+    if (subjectId) {
+      studentQuery += ' AND a.subject_id = ?';
+      studentParams.push(subjectId);
+    }
+    if (sectionId) {
+      studentQuery += ' AND u.grade_section_id = ?';
+      studentParams.push(sectionId);
+    }
+    studentQuery += `
+      GROUP BY u.id, u.first_name, u.last_name, u.username, g.id, g.display_name, u.grade_section_id, gs.display_name
       ORDER BY g.grade_level, g.display_name, u.last_name, u.first_name
-    `, [user.school_id, ...gradeIds]);
+    `;
+    const students = await executeQuery(studentQuery, studentParams);
 
     res.json({
       students: students.map(s => ({
@@ -412,6 +618,8 @@ export const getTeacherStudentsByGrade = async (req, res) => {
           id: s.grade_id,
           name: s.grade_name
         },
+        gradeSectionId: s.grade_section_id || null,
+        gradeSectionName: s.grade_section_name || null,
         assessmentCount: s.assessment_count || 0,
         averageRitScore: s.average_rit_score ? parseFloat(s.average_rit_score) : null,
         maxRitScore: s.max_rit_score ? parseFloat(s.max_rit_score) : null,
@@ -424,6 +632,262 @@ export const getTeacherStudentsByGrade = async (req, res) => {
     res.status(500).json({
       error: 'Failed to fetch students',
       code: 'FETCH_STUDENTS_ERROR'
+    });
+  }
+};
+
+// Helper: RIT score (100-350) to band label
+function ritToBand(rit) {
+  if (rit == null || Number.isNaN(rit)) return null;
+  const s = Math.round(Number(rit));
+  if (s <= 150) return 'Beginning';
+  if (s <= 200) return 'Developing';
+  if (s <= 250) return 'Approaching';
+  if (s <= 300) return 'Proficient';
+  return 'Advanced';
+}
+
+// Get upcoming assignments for teacher's grades (active, published, end_date in the future only)
+export const getTeacherUpcomingAssignments = async (req, res) => {
+  try {
+    const user = req.user;
+    const teacherId = user.id;
+    const { gradeId } = req.query;
+
+    if (user.role !== 'teacher') {
+      return res.status(403).json({ error: 'Access denied', code: 'ACCESS_DENIED' });
+    }
+
+    let gradeIds;
+    if (gradeId) {
+      const gradeAccess = await executeQuery(
+        'SELECT grade_id FROM teacher_grade_assignments WHERE teacher_id = ? AND grade_id = ?',
+        [teacherId, gradeId]
+      );
+      if (gradeAccess.length === 0) {
+        return res.status(403).json({ error: 'Access denied to this grade', code: 'GRADE_ACCESS_DENIED' });
+      }
+      gradeIds = [gradeId];
+    } else {
+      const gradeAssignments = await executeQuery(
+        'SELECT grade_id FROM teacher_grade_assignments WHERE teacher_id = ?',
+        [teacherId]
+      );
+      gradeIds = gradeAssignments.map(ga => ga.grade_id);
+    }
+
+    if (gradeIds.length === 0) {
+      return res.json({ assignments: [] });
+    }
+
+    const placeholders = gradeIds.map(() => '?').join(',');
+    const today = new Date().toISOString().slice(0, 10);
+    const assignments = await executeQuery(
+      `SELECT a.id, a.name, a.description, a.subject_id, a.grade_id, a.time_limit_minutes,
+              a.start_date, a.end_date, a.assignment_mode,
+              s.name as subject_name, g.display_name as grade_name
+       FROM assignments a
+       JOIN subjects s ON a.subject_id = s.id
+       JOIN grades g ON a.grade_id = g.id
+       WHERE a.grade_id IN (${placeholders}) AND a.is_active = 1 AND a.is_published = 1
+         AND a.end_date IS NOT NULL AND a.end_date >= ?
+       ORDER BY a.end_date ASC, a.start_date ASC
+       LIMIT 15`,
+      [...gradeIds, today]
+    );
+
+    res.json({
+      assignments: assignments.map(a => ({
+        id: a.id,
+        name: a.name,
+        description: a.description || null,
+        subjectId: a.subject_id,
+        subjectName: a.subject_name,
+        gradeId: a.grade_id,
+        gradeName: a.grade_name,
+        timeLimitMinutes: a.time_limit_minutes,
+        startDate: a.start_date,
+        endDate: a.end_date,
+        assignmentMode: a.assignment_mode
+      }))
+    });
+  } catch (error) {
+    console.error('Error fetching teacher upcoming assignments:', error);
+    res.status(500).json({
+      error: 'Failed to fetch upcoming assignments',
+      code: 'FETCH_UPCOMING_ASSIGNMENTS_ERROR'
+    });
+  }
+};
+
+// Get band distribution by section for teacher's grade(s)
+export const getTeacherBandDistributionBySection = async (req, res) => {
+  try {
+    const user = req.user;
+    const teacherId = user.id;
+    const { gradeId, subjectId } = req.query;
+
+    if (user.role !== 'teacher') {
+      return res.status(403).json({ error: 'Access denied', code: 'ACCESS_DENIED' });
+    }
+
+    let gradeIds;
+    if (gradeId) {
+      const gradeAccess = await executeQuery(
+        'SELECT grade_id FROM teacher_grade_assignments WHERE teacher_id = ? AND grade_id = ?',
+        [teacherId, gradeId]
+      );
+      if (gradeAccess.length === 0) {
+        return res.status(403).json({ error: 'Access denied to this grade', code: 'GRADE_ACCESS_DENIED' });
+      }
+      gradeIds = [gradeId];
+    } else {
+      const gradeAssignments = await executeQuery(
+        'SELECT grade_id FROM teacher_grade_assignments WHERE teacher_id = ?',
+        [teacherId]
+      );
+      gradeIds = gradeAssignments.map(ga => ga.grade_id);
+    }
+
+    if (gradeIds.length === 0) {
+      return res.json({ distribution: [] });
+    }
+
+    const placeholders = gradeIds.map(() => '?').join(',');
+    let query = `SELECT u.id, u.grade_section_id, gs.display_name as section_name,
+                        AVG(a.rit_score) as avg_rit
+                 FROM users u
+                 LEFT JOIN grade_sections gs ON u.grade_section_id = gs.id
+                 LEFT JOIN assessments a ON u.id = a.student_id AND a.rit_score IS NOT NULL
+                 WHERE u.school_id = ? AND u.grade_id IN (${placeholders}) AND u.role = 'student'`;
+    const params = [user.school_id, ...gradeIds];
+    if (subjectId) {
+      query += ' AND a.subject_id = ?';
+      params.push(subjectId);
+    }
+    query += ' GROUP BY u.id, u.grade_section_id, gs.display_name';
+    const students = await executeQuery(query, params);
+
+    const sectionBands = {};
+    for (const row of students) {
+      const sectionKey = row.grade_section_id != null ? String(row.grade_section_id) : '_none_';
+      const sectionName = row.section_name || 'No section';
+      if (!sectionBands[sectionKey]) {
+        sectionBands[sectionKey] = {
+          sectionId: row.grade_section_id || null,
+          sectionName,
+          Beginning: 0,
+          Developing: 0,
+          Approaching: 0,
+          Proficient: 0,
+          Advanced: 0
+        };
+      }
+      const band = ritToBand(row.avg_rit);
+      if (band && sectionBands[sectionKey][band] !== undefined) {
+        sectionBands[sectionKey][band]++;
+      }
+    }
+
+    const distribution = Object.values(sectionBands).sort((a, b) =>
+      (a.sectionName || '').localeCompare(b.sectionName || ''));
+    res.json({ distribution });
+  } catch (error) {
+    console.error('Error fetching band distribution by section:', error);
+    res.status(500).json({
+      error: 'Failed to fetch band distribution',
+      code: 'FETCH_BAND_DISTRIBUTION_ERROR'
+    });
+  }
+};
+
+// Competency heatmap — % Proficient by section (teacher's grades)
+export const getTeacherCompetencyHeatmap = async (req, res) => {
+  try {
+    const user = req.user;
+    const teacherId = user.id;
+    const { gradeId, subjectId, sectionId } = req.query;
+
+    if (user.role !== 'teacher') {
+      return res.status(403).json({ error: 'Access denied', code: 'ACCESS_DENIED' });
+    }
+
+    // Determine which grades the teacher can see
+    let gradeIds;
+    if (gradeId) {
+      const gradeAccess = await executeQuery(
+        'SELECT grade_id FROM teacher_grade_assignments WHERE teacher_id = ? AND grade_id = ?',
+        [teacherId, gradeId]
+      );
+      if (gradeAccess.length === 0) {
+        return res.status(403).json({ error: 'Access denied to this grade', code: 'GRADE_ACCESS_DENIED' });
+      }
+      gradeIds = [gradeId];
+    } else {
+      const gradeAssignments = await executeQuery(
+        'SELECT grade_id FROM teacher_grade_assignments WHERE teacher_id = ?',
+        [teacherId]
+      );
+      gradeIds = gradeAssignments.map(ga => ga.grade_id);
+    }
+
+    if (!gradeIds.length) {
+      return res.json({ rows: [] });
+    }
+
+    const gradePlaceholders = gradeIds.map(() => '?').join(',');
+    let query = `
+      SELECT 
+        u.grade_section_id,
+        gs.display_name as grade_section_name,
+        c.id as competency_id,
+        c.name as competency_name,
+        COUNT(*) as total_scores,
+        SUM(CASE WHEN scs.final_score >= 70 THEN 1 ELSE 0 END) as proficient_count
+      FROM student_competency_scores scs
+      JOIN users u ON scs.student_id = u.id
+      JOIN competencies c ON scs.competency_id = c.id
+      JOIN grades g ON u.grade_id = g.id
+      LEFT JOIN grade_sections gs ON u.grade_section_id = gs.id
+      WHERE u.school_id = ? 
+        AND u.role = 'student'
+        AND u.grade_id IN (${gradePlaceholders})
+    `;
+    const params = [user.school_id, ...gradeIds];
+
+    if (subjectId) {
+      query += ' AND scs.subject_id = ?';
+      params.push(subjectId);
+    }
+    if (sectionId) {
+      query += ' AND u.grade_section_id = ?';
+      params.push(sectionId);
+    }
+
+    query += `
+      GROUP BY u.grade_section_id, gs.display_name, c.id, c.name
+      ORDER BY gs.display_name, c.name
+    `;
+
+    const rows = await executeQuery(query, params);
+
+    const formatted = rows.map(r => ({
+      sectionId: r.grade_section_id,
+      sectionName: r.grade_section_name || 'No section',
+      competencyId: r.competency_id,
+      competencyName: r.competency_name,
+      proficientPct:
+        r.total_scores > 0
+          ? Math.round((Number(r.proficient_count || 0) / Number(r.total_scores)) * 100)
+          : 0
+    }));
+
+    res.json({ rows: formatted });
+  } catch (error) {
+    console.error('Error fetching teacher competency heatmap:', error);
+    res.status(500).json({
+      error: 'Failed to fetch competency heatmap',
+      code: 'FETCH_COMPETENCY_HEATMAP_ERROR'
     });
   }
 };

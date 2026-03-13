@@ -5,7 +5,15 @@ import {
   getTeacherReportsByGrade,
   getTeacherStudentComparisons,
   getTeacherStudentsByGrade,
-  getTeacherDetailedAssessmentReport
+  getTeacherDetailedAssessmentReport,
+  getTeacherUpcomingAssignments,
+  getTeacherBandDistributionBySection,
+  getTeacherCompetencyHeatmap,
+  getTeacherDokOverview,
+  getTeacherLexileDistribution,
+  getTeacherDifficultyBandReport,
+  getTeacherCompetencyMastery,
+  getTeacherCompetencyFrameworks
 } from '../controllers/teacherDashboardController.js';
 
 const router = express.Router();
@@ -18,6 +26,14 @@ router.get('/dashboard', getTeacherDashboard);
 router.get('/reports', getTeacherReportsByGrade);
 router.get('/comparisons', getTeacherStudentComparisons);
 router.get('/students', getTeacherStudentsByGrade);
+router.get('/upcoming-assignments', getTeacherUpcomingAssignments);
+router.get('/band-distribution-by-section', getTeacherBandDistributionBySection);
+router.get('/competency-heatmap', getTeacherCompetencyHeatmap);
+router.get('/dok-report', getTeacherDokOverview);
+router.get('/lexile-distribution', getTeacherLexileDistribution);
+router.get('/difficulty-band-report', getTeacherDifficultyBandReport);
+router.get('/competency-mastery', getTeacherCompetencyMastery);
+router.get('/competency-frameworks', getTeacherCompetencyFrameworks);
 router.get('/detailed-report/:assessmentId/:studentId', getTeacherDetailedAssessmentReport);
 
 export default router;
