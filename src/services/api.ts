@@ -22,7 +22,10 @@ api.interceptors.request.use((config) => {
 api.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (error.response?.status === 401 || error.response?.status === 403) {
+    // On 401 (unauthorized), clear auth and send back to login.
+    // On 403 (forbidden), keep the user logged in so role-restricted pages
+    // can show an appropriate error without forcing logout.
+    if (error.response?.status === 401) {
       localStorage.removeItem('token');
       localStorage.removeItem('user');
       window.location.href = '/login';
@@ -736,6 +739,43 @@ export const regionsAPI = {
   assignToSchool: async (schoolId: number, regionIds: number[]) => {
     const response = await api.post(`/regions/school/${schoolId}/assign`, { regionIds });
     return response.data;
+  },
+
+  // Regional Admin management
+  getRegionAdmins: async (regionId: number) => {
+    const response = await api.get(`/regions/${regionId}/admins`);
+    return response.data;
+  },
+
+  createRegionAdmin: async (adminData: {
+    regionId: number;
+    firstName?: string;
+    lastName?: string;
+    username: string;
+    password: string;
+  }) => {
+    const response = await api.post(`/regions/${adminData.regionId}/admins`, adminData);
+    return response.data;
+  },
+
+  updateRegionAdmin: async (adminId: number, adminData: {
+    firstName?: string;
+    lastName?: string;
+    username?: string;
+    password?: string;
+  }) => {
+    const response = await api.put(`/regions/admins/${adminId}`, adminData);
+    return response.data;
+  },
+
+  deleteRegionAdmin: async (adminId: number) => {
+    const response = await api.delete(`/regions/admins/${adminId}`);
+    return response.data;
+  },
+
+  resetRegionAdminPassword: async (adminId: number) => {
+    const response = await api.post(`/regions/admins/${adminId}/reset-password`);
+    return response.data as { message: string; adminId: number; password: string };
   }
 };
 

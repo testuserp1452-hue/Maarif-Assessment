@@ -1,7 +1,7 @@
 import React from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
-import { LogOut, User, ClipboardCheck, Edit3 } from 'lucide-react';
+import { LogOut, User, ClipboardCheck } from 'lucide-react';
 import maarifLogo from '../images/maarif_logo.png';
 
 const Navigation: React.FC = () => {
@@ -25,6 +25,8 @@ const Navigation: React.FC = () => {
                   navigate('/admin', { state: { activeTab: 'dashboard' } });
                 } else if (user?.role === 'reviewer') {
                   navigate('/reviewer');
+                } else if (user?.role === 'regional') {
+                  navigate('/regional_admin_dashbord');
                 } else {
                   navigate('/dashboard');
                 }
