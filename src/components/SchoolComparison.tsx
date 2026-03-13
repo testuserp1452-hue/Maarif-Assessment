@@ -93,7 +93,7 @@ const SchoolComparison: React.FC = () => {
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
       {/* Average Performance Chart */}
-      <div className="bg-white rounded-xl border-2 border-gray-200 p-4">
+      <div className="bg-white rounded-xl border-2 border-gray-200 p-4 overflow-hidden">
         <h3 className="text-base font-bold text-gray-900 mb-3">Average Performance</h3>
         <p className="text-xs font-semibold text-gray-700 mb-3">Average Score by School Type</p>
         
@@ -158,9 +158,9 @@ const SchoolComparison: React.FC = () => {
           })}
         </div>
         
-        <div className="flex gap-3">
+        <div className="flex gap-3 overflow-hidden">
           {/* Y-Axis Scale */}
-          <div className="flex flex-col justify-between text-right pr-2 text-xs text-gray-500 font-medium h-56" style={{ minWidth: '45px' }}>
+          <div className="flex flex-col justify-between text-right pr-2 text-xs text-gray-500 font-medium h-56 flex-shrink-0" style={{ minWidth: '45px' }}>
             <span>100.00</span>
             <span>90.00</span>
             <span>80.00</span>
@@ -175,26 +175,26 @@ const SchoolComparison: React.FC = () => {
           </div>
 
           {/* Chart Area */}
-          <div className="flex-1 flex flex-col">
-            <div className="flex justify-around gap-6 px-4 h-56 border-l-2 border-b-2 border-gray-300">
+          <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
+            <div className="flex justify-around gap-2 sm:gap-4 px-2 sm:px-4 h-56 border-l-2 border-b-2 border-gray-300 overflow-x-auto">
               {schoolTypes
                 .filter(type => !selectedPerformanceType || type === selectedPerformanceType)
                 .map((type) => {
                 const schools = groupedData[type].schools;
                 const typeColor = getSchoolColor(type);
                 return (
-                  <div key={type} className="flex items-end justify-center gap-2 flex-1">
+                  <div key={type} className="flex items-end justify-center gap-1 sm:gap-2 flex-1 min-w-0">
                     {schools.map((school) => {
                       const percentage = school.performancePercentage;
                       return (
                         <div 
                           key={school.schoolId} 
-                          className="flex flex-col items-center justify-end h-full"
-                          style={{ width: '24px' }}
+                          className="flex flex-col items-center justify-end h-full flex-shrink-0"
+                          style={{ width: '20px', minWidth: '20px' }}
                         >
                           {percentage > 0 ? (
                             <>
-                              <span className="text-xs font-bold text-gray-900 mb-1 whitespace-nowrap">
+                              <span className="text-[10px] sm:text-xs font-bold text-gray-900 mb-1 whitespace-nowrap">
                                 {percentage}%
                               </span>
                               <div 
@@ -211,7 +211,7 @@ const SchoolComparison: React.FC = () => {
                             </>
                           ) : (
                             <>
-                              <span className="text-xs font-bold text-gray-900 mb-1 whitespace-nowrap">0%</span>
+                              <span className="text-[10px] sm:text-xs font-bold text-gray-900 mb-1 whitespace-nowrap">0%</span>
                               <div 
                                 className="w-full h-1 rounded"
                                 style={{ backgroundColor: typeColor }}
@@ -227,21 +227,21 @@ const SchoolComparison: React.FC = () => {
               })}
             </div>
             
-            <div className="flex justify-around gap-6 px-4 pt-2 pb-1">
+            <div className="flex justify-around gap-2 sm:gap-4 px-2 sm:px-4 pt-2 pb-1 overflow-x-auto">
               {schoolTypes
                 .filter(type => !selectedPerformanceType || type === selectedPerformanceType)
                 .map((type) => {
                 const schools = groupedData[type].schools;
                 const typeColor = getSchoolColor(type);
                 return (
-                  <div key={type} className="flex-1 text-center">
+                  <div key={type} className="flex-1 text-center min-w-0">
                     <span 
-                      className="text-xs font-bold"
+                      className="text-[10px] sm:text-xs font-bold break-words"
                       style={{ color: typeColor }}
                     >
                       {type}
                     </span>
-                    <p className="text-xs text-gray-500 mt-1">
+                    <p className="text-[10px] sm:text-xs text-gray-500 mt-1">
                       ({schools.length} {schools.length === 1 ? 'school' : 'schools'})
                     </p>
                   </div>

@@ -37,6 +37,23 @@ import SubjectDistributionCard from '../components/SubjectDistributionCard';
 import TeacherConfigPanel from '../components/TeacherConfigPanel';
 import SchoolAdminConfigPanel from '../components/SchoolAdminConfigPanel';
 import { Plus, BookOpen, Users, FileQuestion, BarChart3, TrendingUp, User, Settings, Building, GraduationCap, Clock, Target, Brain, Upload, Database, Activity, Zap, Key, FileText, ChevronDown, ChevronRight, AlertTriangle, ArrowDownRight, CheckCircle, Menu, ArrowLeft } from 'lucide-react';
+import {
+  ResponsiveContainer,
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  Legend,
+  LineChart,
+  Line,
+  AreaChart,
+  Area,
+  PieChart,
+  Pie,
+  Cell
+} from 'recharts';
 
 const AdminDashboard: React.FC = () => {
   const location = useLocation();
@@ -76,9 +93,9 @@ const AdminDashboard: React.FC = () => {
     getInitialTab()
   );
 
-  // Sidebar: when on Detailed Reports (reports tab) always collapsed (icons only); otherwise user can toggle
+  // Sidebar: user can toggle collapse/expand
   const [sidebarOpen, setSidebarOpen] = useState(true);
-  const sidebarCollapsed = activeTab === 'reports' ? true : !sidebarOpen;
+  const sidebarCollapsed = !sidebarOpen;
   
   // Update URL when activeTab changes (but not on initial mount to avoid conflicts)
   useEffect(() => {
@@ -162,6 +179,19 @@ const AdminDashboard: React.FC = () => {
 
   useEffect(() => {
     loadInitialData();
+  }, []);
+
+  // Load fonts - must be before any early returns
+  useEffect(() => {
+    const link = document.createElement('link');
+    link.href = 'https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,300;0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,300&family=DM+Serif+Display:ital@0;1&display=swap';
+    link.rel = 'stylesheet';
+    document.head.appendChild(link);
+    return () => {
+      if (document.head.contains(link)) {
+        document.head.removeChild(link);
+      }
+    };
   }, []);
 
   // Update active tab when location state changes (for programmatic navigation)
@@ -516,355 +546,357 @@ const AdminDashboard: React.FC = () => {
   
 
   return (
-    <div className="min-h-screen bg-gray-50">
-      {/* Fixed Navigation */}
-      <div className="fixed top-0 left-0 right-0 z-50">
-        <Navigation />
-      </div>
-      
-      <div className="flex pt-16">
-        {/* Sidebar: collapsed (icons only) when on Detailed Reports; otherwise toggleable like students */}
-        <aside className={`fixed left-0 top-16 h-[calc(100vh-4rem)] bg-white border-r border-gray-200 shadow-sm overflow-y-auto z-40 transition-all duration-300 ${sidebarCollapsed ? 'w-20' : 'w-64'}`}>
-          <div className={sidebarCollapsed ? 'px-2 py-4 pt-6' : 'px-4 py-4 pt-8'}>
-            {/* Toggle: only when not on Detailed Reports */}
-            {activeTab !== 'reports' && (
-              <button
-                type="button"
-                onClick={() => setSidebarOpen(!sidebarOpen)}
-                className="w-full flex items-center justify-end p-2 mb-4 text-gray-600 rounded-lg hover:bg-gray-50 transition-colors"
-                aria-label={sidebarOpen ? 'Collapse sidebar' : 'Expand sidebar'}
-              >
-                {sidebarOpen ? <ArrowLeft className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
-              </button>
+    <>
+      <style>{`
+        :root {
+          --bg: #f5f4f0;
+          --surface: #ffffff;
+          --surface-2: #f9f8f5;
+          --border: #e8e5de;
+          --text-primary: #1a1814;
+          --text-secondary: #6b6459;
+          --text-muted: #9e9589;
+          --accent: #1e3a5f;
+          --accent-light: #e8eef5;
+          --green: #2d6a4f;
+          --green-light: #e8f4ee;
+          --amber: #b45309;
+          --amber-light: #fef3cd;
+          --rose: #9f1239;
+          --rose-light: #fde8ec;
+          --teal: #0f766e;
+          --teal-light: #e6f4f3;
+          --gold: #c9a227;
+          --shadow-sm: 0 1px 3px rgba(0,0,0,0.04), 0 1px 2px rgba(0,0,0,0.06);
+          --shadow: 0 4px 16px rgba(0,0,0,0.06), 0 1px 4px rgba(0,0,0,0.04);
+          --shadow-lg: 0 12px 40px rgba(0,0,0,0.08), 0 4px 12px rgba(0,0,0,0.05);
+          --radius: 14px;
+          --radius-sm: 8px;
+        }
+        * { font-family: 'DM Sans', sans-serif; }
+        .font-serif { font-family: 'DM Serif Display', serif; }
+        .hide-scrollbar::-webkit-scrollbar { display: none; }
+        .hide-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+      `}</style>
+    <div className="h-screen flex flex-col overflow-hidden" style={{ background: 'var(--bg)', fontFamily: "'DM Sans', sans-serif" }}>
+      <Navigation />
+      <div className="flex-1 flex overflow-hidden">
+        {/* Sidebar: White Design */}
+        <aside 
+          className={`flex flex-col transition-all duration-300 overflow-y-auto hide-scrollbar z-40 bg-white border-r`}
+          style={{ 
+            width: sidebarCollapsed ? '90px' : '280px',
+            height: '100%',
+            borderColor: '#e5e7eb',
+            fontFamily: "'DM Sans', sans-serif"
+          }}
+        >
+          <div className="px-5 pt-6 pb-5 border-b mt-10" style={{ borderColor: '#e5e7eb' }}>
+            <div className={`flex items-center ${sidebarCollapsed ? 'justify-center' : 'justify-between'} mb-3`}>
+              {!sidebarCollapsed && (
+                <div className="w-9 h-9 rounded-lg flex items-center justify-center bg-gray-100">
+                  <BarChart3 className="h-5 w-5 text-gray-700" />
+                </div>
+              )}
+              {sidebarCollapsed && (
+                <button
+                  type="button"
+                  onClick={() => setSidebarOpen(!sidebarOpen)}
+                  className="w-9 h-9 rounded-lg flex items-center justify-center bg-gray-100 hover:bg-gray-200 transition-colors"
+                  title="Expand sidebar"
+                >
+                  <Menu className="h-5 w-5 text-gray-700" />
+                </button>
+              )}
+              {!sidebarCollapsed && (
+                <button
+                  type="button"
+                  onClick={() => setSidebarOpen(!sidebarOpen)}
+                  className="w-8 h-8 rounded-lg flex items-center justify-center hover:bg-gray-100 transition-colors"
+                  title="Collapse sidebar"
+                >
+                  <ArrowLeft className="h-4 w-4 text-gray-600" />
+                </button>
+              )}
+            </div>
+            {!sidebarCollapsed && (
+              <>
+                <div className="font-serif text-gray-900 text-[18px] leading-tight mb-1">Admin Dashboard</div>
+                <div className="text-[13px] text-gray-500 uppercase tracking-wider mt-1">System Portal</div>
+              </>
             )}
-            <nav className="space-y-1">
-            {/* Dashboard */}
-            <button
-              onClick={() => setActiveTab('dashboard')}
-              className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center px-0 py-3' : 'space-x-3 px-4 py-3'} rounded-lg transition-all ${
-                activeTab === 'dashboard'
-                  ? 'bg-blue-50 text-blue-700 border-l-4 border-blue-600 font-semibold'
-                  : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'
-              } ${sidebarCollapsed ? 'border-l-0' : ''}`}
-            >
-              <BarChart3 className="h-5 w-5 flex-shrink-0" />
-              {!sidebarCollapsed && <span className="text-sm font-medium">DASHBOARD</span>}
-            </button>
+          </div>
+          <nav className="flex-1 overflow-y-auto hide-scrollbar px-3 py-4">
+            <div className="mb-6">
+              {!sidebarCollapsed && <div className="text-[12px] text-gray-500 uppercase tracking-widest px-2 mb-2">Overview</div>}
+              <button
+                onClick={() => setActiveTab('dashboard')}
+                className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center' : 'justify-start gap-2.5'} px-2.5 py-2 rounded-lg text-[15px] transition-all mb-0.5 ${
+                  activeTab === 'dashboard'
+                    ? 'bg-gray-100 text-gray-900'
+                    : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'
+                }`}
+              >
+                <BarChart3 className="h-4 w-4 flex-shrink-0" />
+                {!sidebarCollapsed && <span>Dashboard</span>}
+              </button>
 
-            {/* Config: when collapsed go to schools; when expanded show dropdown */}
-            <div>
+            </div>
+            <div className="mb-6">
+              {!sidebarCollapsed && <div className="text-[12px] text-gray-500 uppercase tracking-widest px-2 mb-2">Configuration</div>}
               <button
                 onClick={() => sidebarCollapsed ? setActiveTab('schools') : setIsConfigOpen(!isConfigOpen)}
-                className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center px-0 py-3' : 'justify-between px-4 py-3'} rounded-lg transition-all ${
+                className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center' : 'justify-between gap-2.5'} px-2.5 py-2 rounded-lg text-[15px] transition-all mb-0.5 ${
                   ['schools', 'grades', 'subjects', 'competencies'].includes(activeTab)
-                    ? 'bg-blue-50 text-blue-700 border-l-4 border-blue-600 font-semibold'
+                    ? 'bg-gray-100 text-gray-900'
                     : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'
-                } ${sidebarCollapsed ? 'border-l-0' : ''}`}
+                }`}
               >
-                <div className={`flex items-center ${sidebarCollapsed ? '' : 'space-x-3'}`}>
-                  <Settings className="h-5 w-5 flex-shrink-0" />
-                  {!sidebarCollapsed && <span className="text-sm font-medium">CONFIG</span>}
+                <div className="flex items-center gap-2.5">
+                  <Settings className="h-4 w-4 flex-shrink-0" />
+                  {!sidebarCollapsed && <span>Config</span>}
                 </div>
-                {!sidebarCollapsed && (isConfigOpen ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />)}
+                {!sidebarCollapsed && (isConfigOpen ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />)}
               </button>
               
               {!sidebarCollapsed && isConfigOpen && (
-                <div className="ml-4 mt-1 space-y-1 border-l-2 border-gray-200 pl-2">
-                  <button onClick={() => setActiveTab('schools')} className={`w-full flex items-center space-x-3 px-4 py-2 rounded-lg transition-all ${activeTab === 'schools' ? 'bg-blue-50 text-blue-700 font-semibold' : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'}`}>
-                    <Building className="h-4 w-4" />
-                    <span className="text-sm font-medium">SCHOOLS</span>
+                <div className="ml-4 mt-1 space-y-0.5">
+                  <button onClick={() => setActiveTab('schools')} className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-[14px] transition-all ${activeTab === 'schools' ? 'bg-gray-100 text-gray-900' : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'}`}>
+                    <Building className="h-3.5 w-3.5" />
+                    <span>Schools</span>
                   </button>
-                  <button onClick={() => setActiveTab('grades')} className={`w-full flex items-center space-x-3 px-4 py-2 rounded-lg transition-all ${activeTab === 'grades' ? 'bg-blue-50 text-blue-700 font-semibold' : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'}`}>
-                    <GraduationCap className="h-4 w-4" />
-                    <span className="text-sm font-medium">GRADES</span>
+                  <button onClick={() => setActiveTab('grades')} className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-[14px] transition-all ${activeTab === 'grades' ? 'bg-gray-100 text-gray-900' : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'}`}>
+                    <GraduationCap className="h-3.5 w-3.5" />
+                    <span>Grades</span>
                   </button>
-                  <button onClick={() => setActiveTab('subjects')} className={`w-full flex items-center space-x-3 px-4 py-2 rounded-lg transition-all ${activeTab === 'subjects' ? 'bg-blue-50 text-blue-700 font-semibold' : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'}`}>
-                    <BookOpen className="h-4 w-4" />
-                    <span className="text-sm font-medium">SUBJECTS</span>
+                  <button onClick={() => setActiveTab('subjects')} className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-[14px] transition-all ${activeTab === 'subjects' ? 'bg-gray-100 text-gray-900' : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'}`}>
+                    <BookOpen className="h-3.5 w-3.5" />
+                    <span>Subjects</span>
                   </button>
-                  <button onClick={() => setActiveTab('competencies')} className={`w-full flex items-center space-x-3 px-4 py-2 rounded-lg transition-all ${activeTab === 'competencies' ? 'bg-blue-50 text-blue-700 font-semibold' : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'}`}>
-                    <Target className="h-4 w-4" />
-                    <span className="text-sm font-medium">COMPETENCIES</span>
+                  <button onClick={() => setActiveTab('competencies')} className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-[14px] transition-all ${activeTab === 'competencies' ? 'bg-gray-100 text-gray-900' : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'}`}>
+                    <Target className="h-3.5 w-3.5" />
+                    <span>Competencies</span>
                   </button>
                 </div>
               )}
             </div>
 
-            {/* User Management: when collapsed go to students; when expanded show dropdown */}
-            <div>
+            <div className="mb-6">
+              {!sidebarCollapsed && <div className="text-[12px] text-gray-500 uppercase tracking-widest px-2 mb-2">User Management</div>}
               <button
                 onClick={() => sidebarCollapsed ? setActiveTab('students') : setIsUserManagementOpen(!isUserManagementOpen)}
-                className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center px-0 py-3' : 'justify-between px-4 py-3'} rounded-lg transition-all ${
+                className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center' : 'justify-between gap-2.5'} px-2.5 py-2 rounded-lg text-[15px] transition-all mb-0.5 ${
                   ['students', 'teachers', 'school-admins'].includes(activeTab)
-                    ? 'bg-blue-50 text-blue-700 border-l-4 border-blue-600 font-semibold'
+                    ? 'bg-gray-100 text-gray-900'
                     : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'
-                } ${sidebarCollapsed ? 'border-l-0' : ''}`}
+                }`}
               >
-                <div className={`flex items-center ${sidebarCollapsed ? '' : 'space-x-3'}`}>
-                  <Users className="h-5 w-5 flex-shrink-0" />
-                  {!sidebarCollapsed && <span className="text-sm font-medium">USER MANAGEMENT</span>}
+                <div className="flex items-center gap-2.5">
+                  <Users className="h-4 w-4 flex-shrink-0" />
+                  {!sidebarCollapsed && <span>User Management</span>}
                 </div>
-                {!sidebarCollapsed && (isUserManagementOpen ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />)}
+                {!sidebarCollapsed && (isUserManagementOpen ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />)}
               </button>
 
               {!sidebarCollapsed && isUserManagementOpen && (
-                <div className="ml-4 mt-1 space-y-1 border-l-2 border-gray-200 pl-2">
-                  <button onClick={() => setActiveTab('students')} className={`w-full flex items-center space-x-3 px-4 py-2 rounded-lg transition-all ${activeTab === 'students' ? 'bg-blue-50 text-blue-700 font-semibold' : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'}`}>
-                    <Users className="h-4 w-4" />
-                    <span className="text-sm font-medium">STUDENTS</span>
+                <div className="ml-4 mt-1 space-y-0.5">
+                  <button onClick={() => setActiveTab('students')} className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-[14px] transition-all ${activeTab === 'students' ? 'bg-gray-100 text-gray-900' : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'}`}>
+                    <Users className="h-3.5 w-3.5" />
+                    <span>Students</span>
                   </button>
-                  <button onClick={() => setActiveTab('teachers')} className={`w-full flex items-center space-x-3 px-4 py-2 rounded-lg transition-all ${activeTab === 'teachers' ? 'bg-blue-50 text-blue-700 font-semibold' : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'}`}>
-                    <User className="h-4 w-4" />
-                    <span className="text-sm font-medium">TEACHERS</span>
+                  <button onClick={() => setActiveTab('teachers')} className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-[14px] transition-all ${activeTab === 'teachers' ? 'bg-gray-100 text-gray-900' : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'}`}>
+                    <User className="h-3.5 w-3.5" />
+                    <span>Teachers</span>
                   </button>
-                  <button onClick={() => setActiveTab('school-admins')} className={`w-full flex items-center space-x-3 px-4 py-2 rounded-lg transition-all ${activeTab === 'school-admins' ? 'bg-blue-50 text-blue-700 font-semibold' : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'}`}>
-                    <Building className="h-4 w-4" />
-                    <span className="text-sm font-medium">SCHOOL ADMIN</span>
+                  <button onClick={() => setActiveTab('school-admins')} className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-[14px] transition-all ${activeTab === 'school-admins' ? 'bg-gray-100 text-gray-900' : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'}`}>
+                    <Building className="h-3.5 w-3.5" />
+                    <span>School Admin</span>
                   </button>
                 </div>
               )}
             </div>
 
-            <button
-              onClick={() => setActiveTab('questions')}
-              className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center px-0 py-3' : 'space-x-3 px-4 py-3'} rounded-lg transition-all ${
-                activeTab === 'questions' ? 'bg-blue-50 text-blue-700 border-l-4 border-blue-600 font-semibold' : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'
-              } ${sidebarCollapsed ? 'border-l-0' : ''}`}
-            >
-              <FileQuestion className="h-5 w-5 flex-shrink-0" />
-              {!sidebarCollapsed && <span className="text-sm font-medium">QUESTIONS</span>}
-            </button>
+            <div className="mb-6">
+              {!sidebarCollapsed && <div className="text-[12px] text-gray-500 uppercase tracking-widest px-2 mb-2">Content</div>}
+              <button
+                onClick={() => setActiveTab('questions')}
+                className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center' : 'justify-start gap-2.5'} px-2.5 py-2 rounded-lg text-[15px] transition-all mb-0.5 ${
+                  activeTab === 'questions' ? 'bg-gray-100 text-gray-900' : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'
+                }`}
+              >
+                <FileQuestion className="h-4 w-4 flex-shrink-0" />
+                {!sidebarCollapsed && <span>Questions</span>}
+              </button>
 
-            <button
-              onClick={() => setActiveTab('configs')}
-              className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center px-0 py-3' : 'space-x-3 px-4 py-3'} rounded-lg transition-all ${
-                activeTab === 'configs' ? 'bg-blue-50 text-blue-700 border-l-4 border-blue-600 font-semibold' : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'
-              } ${sidebarCollapsed ? 'border-l-0' : ''}`}
-            >
-              <Clock className="h-5 w-5 flex-shrink-0" />
-              {!sidebarCollapsed && <span className="text-sm font-medium">ASSESSMENTS</span>}
-            </button>
+              <button
+                onClick={() => setActiveTab('configs')}
+                className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center' : 'justify-start gap-2.5'} px-2.5 py-2 rounded-lg text-[15px] transition-all mb-0.5 ${
+                  activeTab === 'configs' ? 'bg-gray-100 text-gray-900' : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'
+                }`}
+              >
+                <Clock className="h-4 w-4 flex-shrink-0" />
+                {!sidebarCollapsed && <span>Assessments</span>}
+              </button>
+            </div>
 
-            {/* Reports: when collapsed go to reports (Detailed); when expanded show dropdown */}
-            <div>
+            <div className="mb-6">
+              {!sidebarCollapsed && <div className="text-[12px] text-gray-500 uppercase tracking-widest px-2 mb-2">Reports</div>}
               <button
                 onClick={() => sidebarCollapsed ? setActiveTab('reports') : setIsReportsOpen(!isReportsOpen)}
-                className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center px-0 py-3' : 'justify-between px-4 py-3'} rounded-lg transition-all ${
+                className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center' : 'justify-between gap-2.5'} px-2.5 py-2 rounded-lg text-[15px] transition-all mb-0.5 ${
                   ['reports', 'growth', 'performance', 'competency-analytics'].includes(activeTab)
-                    ? 'bg-blue-50 text-blue-700 border-l-4 border-blue-600 font-semibold'
+                    ? 'bg-gray-100 text-gray-900'
                     : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'
-                } ${sidebarCollapsed ? 'border-l-0' : ''}`}
+                }`}
               >
-                <div className={`flex items-center ${sidebarCollapsed ? '' : 'space-x-3'}`}>
-                  <FileText className="h-5 w-5 flex-shrink-0" />
-                  {!sidebarCollapsed && <span className="text-sm font-medium">REPORTS</span>}
+                <div className="flex items-center gap-2.5">
+                  <FileText className="h-4 w-4 flex-shrink-0" />
+                  {!sidebarCollapsed && <span>Reports</span>}
                 </div>
-                {!sidebarCollapsed && (isReportsOpen ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />)}
+                {!sidebarCollapsed && (isReportsOpen ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />)}
               </button>
               
               {!sidebarCollapsed && isReportsOpen && (
-                <div className="ml-4 mt-1 space-y-1 border-l-2 border-gray-200 pl-2">
-                  <button onClick={() => setActiveTab('reports')} className={`w-full flex items-center space-x-3 px-4 py-2 rounded-lg transition-all ${activeTab === 'reports' ? 'bg-blue-50 text-blue-700 font-semibold' : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'}`}>
-                    <FileText className="h-4 w-4" />
-                    <span className="text-sm font-medium">DETAILED REPORTS</span>
+                <div className="ml-4 mt-1 space-y-0.5">
+                  <button onClick={() => setActiveTab('reports')} className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-[14px] transition-all ${activeTab === 'reports' ? 'bg-gray-100 text-gray-900' : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'}`}>
+                    <FileText className="h-3.5 w-3.5" />
+                    <span>Detailed Reports</span>
                   </button>
-                  <button onClick={() => setActiveTab('growth')} className={`w-full flex items-center space-x-3 px-4 py-2 rounded-lg transition-all ${activeTab === 'growth' ? 'bg-blue-50 text-blue-700 font-semibold' : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'}`}>
-                    <TrendingUp className="h-4 w-4" />
-                    <span className="text-sm font-medium">GROWTH</span>
+                  <button onClick={() => setActiveTab('growth')} className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-[14px] transition-all ${activeTab === 'growth' ? 'bg-gray-100 text-gray-900' : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'}`}>
+                    <TrendingUp className="h-3.5 w-3.5" />
+                    <span>Growth</span>
                   </button>
-                  <button onClick={() => setActiveTab('competency-analytics')} className={`w-full flex items-center space-x-3 px-4 py-2 rounded-lg transition-all ${activeTab === 'competency-analytics' ? 'bg-blue-50 text-blue-700 font-semibold' : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'}`}>
-                    <Brain className="h-4 w-4" />
-                    <span className="text-sm font-medium">COMPETENCIES</span>
+                  <button onClick={() => setActiveTab('competency-analytics')} className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-[14px] transition-all ${activeTab === 'competency-analytics' ? 'bg-gray-100 text-gray-900' : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'}`}>
+                    <Brain className="h-3.5 w-3.5" />
+                    <span>Competencies</span>
                   </button>
                 </div>
               )}
             </div>
-
-            <div className="border-t border-gray-200 my-2"></div>
-
-            <button
-              onClick={() => setActiveTab('sso')}
-              className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center px-0 py-3' : 'space-x-3 px-4 py-3'} rounded-lg transition-all ${
-                activeTab === 'sso' ? 'bg-blue-50 text-blue-700 border-l-4 border-blue-600 font-semibold' : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'
-              } ${sidebarCollapsed ? 'border-l-0' : ''}`}
-            >
-              <Key className="h-5 w-5 flex-shrink-0" />
-              {!sidebarCollapsed && <span className="text-sm font-medium">SSO SETTINGS</span>}
-            </button>
           </nav>
-        </div>
-      </aside>
+          <div className="px-3 py-4 border-t" style={{ borderColor: '#e5e7eb' }}>
+            <div className={`flex items-center gap-2.5 px-2.5 py-2 rounded-lg ${sidebarCollapsed ? 'justify-center' : ''}`}>
+              <div className="w-8 h-8 rounded-full flex items-center justify-center text-[13px] font-semibold text-gray-700 bg-gray-100">
+                A
+              </div>
+              {!sidebarCollapsed && (
+                <div>
+                  <div className="text-[15px] font-medium text-gray-900">Admin</div>
+                  <div className="text-[13px] text-gray-500">System Admin</div>
+                </div>
+              )}
+            </div>
+          </div>
+        </aside>
 
       {/* Main Content Area */}
-        <main className={`flex-1 min-h-[calc(100vh-4rem)] bg-gray-50 transition-all duration-300 ${sidebarCollapsed ? 'ml-20' : 'ml-64'}`}>
-          <div className="w-full px-3 py-6">
+        <main className="flex-1 h-full overflow-y-auto hide-scrollbar">
+          {/* Topbar */}
+          <header className="sticky top-0 z-40 border-b bg-white" style={{ borderColor: 'var(--border)', height: '60px', padding: '0 32px' }}>
+            <div className="flex items-center justify-between h-full">
+              <div>
+                <div className="font-serif text-lg" style={{ color: 'var(--text-primary)' }}>
+                  {activeTab === 'dashboard' ? 'Admin Overview' : 
+                   activeTab === 'config' ? 'Configuration' :
+                   activeTab === 'reports' ? 'Reports' :
+                   activeTab === 'students' ? 'Student Management' :
+                   activeTab === 'questions' ? 'Questions' :
+                   activeTab === 'growth' ? 'Growth Analysis' :
+                   activeTab === 'subjects' ? 'Subjects' :
+                   activeTab === 'schools' ? 'Schools' :
+                   activeTab === 'grades' ? 'Grades' :
+                   activeTab === 'teachers' ? 'Teachers' :
+                   activeTab === 'school-admins' ? 'School Admins' :
+                   activeTab === 'configs' ? 'Assessments' :
+                   activeTab === 'competencies' ? 'Competencies' :
+                   activeTab === 'performance' ? 'Performance' :
+                   activeTab === 'competency-analytics' ? 'Competency Analytics' :
+                   activeTab === 'sso' ? 'SSO Settings' :
+                   'Admin Dashboard'}
+                </div>
+                <div className="text-[11.5px]" style={{ color: 'var(--text-muted)' }}>
+                  Admin Portal &rsaquo; {activeTab === 'dashboard' ? 'Dashboard' : activeTab}
+                </div>
+              </div>
+              <div className="flex items-center gap-3">
+                <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium" style={{ background: 'var(--accent-light)', color: 'var(--accent)' }}>
+                  <div className="w-1.5 h-1.5 rounded-full" style={{ background: 'var(--green)' }}></div>
+                  Term 2, 2024–25
+                </div>
+              </div>
+            </div>
+          </header>
+
+          {/* Content */}
+          <div className="p-7">
             {/* Dashboard Tab Content */}
             {activeTab === 'dashboard' && (
               <div className="space-y-6 animate-fadeIn">
                 {stats && (
                   <div className="space-y-6">
-                    {/* Overview Cards - Single Line */}
-                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+                    {/* Overview Cards - Matching SchoolDashboard Design */}
+                    <div className="grid grid-cols-4 gap-4 mb-6">
                       {/* Schools Overview Card */}
                       <div 
                         onClick={() => setActiveTab('schools')}
-                        className="group relative bg-gradient-to-r from-blue-50/40 to-blue-50/20 rounded-xl shadow-lg border border-blue-200/20 p-6 hover:shadow-xl hover:border-blue-200/30 transition-all duration-300 cursor-pointer overflow-hidden"
+                        className="bg-white rounded-[14px] p-5 border flex items-center gap-4 cursor-pointer transition-all hover:shadow-md"
+                        style={{ borderColor: 'var(--border)', boxShadow: 'var(--shadow-sm)' }}
                       >
-                        <div className="absolute inset-0 bg-gradient-to-r from-blue-300/3 to-blue-200/2 group-hover:from-blue-300/5 group-hover:to-blue-200/3 transition-all duration-300"></div>
-                        <div className="relative flex items-start justify-between">
-                          <div className="flex items-center gap-4">
-                            <div className="p-3 bg-gradient-to-br from-blue-500 to-blue-600 rounded-xl shadow-md group-hover:shadow-lg transition-all duration-300">
-                              <Building className="h-7 w-7 text-white" />
-                            </div>
-                            <div>
-                              <p className="text-2xl font-black text-gray-900 mb-1">{schools.length || 0}</p>
-                              <p className="text-sm font-semibold text-gray-700">Schools</p>
-                              {stats.trends?.schools ? (
-                                <p className={`text-xs mt-1 font-medium flex items-center gap-1 ${
-                                  stats.trends.schools.direction === 'up' ? 'text-green-600' : 'text-blue-600'
-                                }`}>
-                                  {stats.trends.schools.direction === 'up' ? (
-                                    <TrendingUp className="h-3 w-3" />
-                                  ) : (
-                                    <TrendingUp className="h-3 w-3 rotate-180" />
-                                  )}
-                                  <span>
-                                    {stats.trends.schools.direction === 'up' ? '↑' : '↓'} {Math.abs(stats.trends.schools.percentage).toFixed(1)}% vs last month
-                                  </span>
-                                </p>
-                              ) : (
-                                <p className="text-xs text-blue-600 mt-1 font-medium flex items-center gap-1">
-                                  <TrendingUp className="h-3 w-3 rotate-180" />
-                                  <span>No trend data</span>
-                                </p>
-                              )}
-                            </div>
-                          </div>
-                          <ArrowDownRight className="h-5 w-5 text-blue-400 group-hover:text-blue-600 transition-all duration-300" />
+                        <div className="w-11 h-11 rounded-[10px] flex items-center justify-center flex-shrink-0" style={{ background: 'var(--accent-light)', color: 'var(--accent)' }}>
+                          <Building className="h-5 w-5" />
+                        </div>
+                        <div className="flex-1">
+                          <div className="text-[11.5px] uppercase tracking-wider mb-1" style={{ color: 'var(--text-muted)' }}>Total Schools</div>
+                          <div className="font-serif text-[28px] leading-none" style={{ color: 'var(--text-primary)' }}>{schools.length || 0}</div>
+                          <div className="text-[11.5px] mt-1" style={{ color: 'var(--green)' }}>Active institutions</div>
                         </div>
                       </div>
 
                       {/* Students Overview Card */}
                       <div 
                         onClick={() => setActiveTab('students')}
-                        className="group relative bg-gradient-to-r from-blue-50/40 to-blue-50/20 rounded-xl shadow-lg border border-blue-200/20 p-6 hover:shadow-xl hover:border-blue-200/30 transition-all duration-300 cursor-pointer overflow-hidden"
+                        className="bg-white rounded-[14px] p-5 border flex items-center gap-4 cursor-pointer transition-all hover:shadow-md"
+                        style={{ borderColor: 'var(--border)', boxShadow: 'var(--shadow-sm)' }}
                       >
-                        <div className="absolute inset-0 bg-gradient-to-r from-blue-300/3 to-blue-200/2 group-hover:from-blue-300/5 group-hover:to-blue-200/3 transition-all duration-300"></div>
-                        <div className="relative flex items-start justify-between">
-                          <div className="flex items-center gap-4">
-                            <div className="p-3 bg-gradient-to-br from-blue-500 to-blue-600 rounded-xl shadow-md group-hover:shadow-lg transition-all duration-300">
-                              <Users className="h-7 w-7 text-white" />
-                            </div>
-                            <div>
-                              <p className="text-2xl font-black text-gray-900 mb-1">{stats.totalStudents || 0}</p>
-                              <p className="text-sm font-semibold text-gray-700">Students</p>
-                              {stats.trends?.students ? (
-                                <p className={`text-xs mt-1 font-medium flex items-center gap-1 ${
-                                  stats.trends.students.direction === 'up' ? 'text-green-600' : 'text-blue-600'
-                                }`}>
-                                  {stats.trends.students.direction === 'up' ? (
-                                    <TrendingUp className="h-3 w-3" />
-                                  ) : (
-                                    <TrendingUp className="h-3 w-3 rotate-180" />
-                                  )}
-                                  <span>
-                                    {stats.trends.students.direction === 'up' ? '↑' : '↓'} {Math.abs(stats.trends.students.percentage).toFixed(1)}% vs last month
-                                  </span>
-                                </p>
-                              ) : (
-                                <p className="text-xs text-blue-600 mt-1 font-medium flex items-center gap-1">
-                                  <TrendingUp className="h-3 w-3 rotate-180" />
-                                  <span>No trend data</span>
-                                </p>
-                              )}
-                            </div>
-                          </div>
-                          <ArrowDownRight className="h-5 w-5 text-blue-400 group-hover:text-blue-600 transition-all duration-300" />
+                        <div className="w-11 h-11 rounded-[10px] flex items-center justify-center flex-shrink-0" style={{ background: 'var(--green-light)', color: 'var(--green)' }}>
+                          <Users className="h-5 w-5" />
+                        </div>
+                        <div className="flex-1">
+                          <div className="text-[11.5px] uppercase tracking-wider mb-1" style={{ color: 'var(--text-muted)' }}>Total Students</div>
+                          <div className="font-serif text-[28px] leading-none" style={{ color: 'var(--text-primary)' }}>{stats.totalStudents || 0}</div>
+                          <div className="text-[11.5px] mt-1" style={{ color: 'var(--green)' }}>+{stats.trends?.students?.percentage ? Math.abs(stats.trends.students.percentage).toFixed(1) : '0'}% vs last month</div>
                         </div>
                       </div>
 
                       {/* Assessments Overview Card */}
                       <div 
                         onClick={() => setActiveTab('configs')}
-                        className="group relative bg-gradient-to-r from-blue-50/40 to-blue-50/20 rounded-xl shadow-lg border border-blue-200/20 p-6 hover:shadow-xl hover:border-blue-200/30 transition-all duration-300 cursor-pointer overflow-hidden"
+                        className="bg-white rounded-[14px] p-5 border flex items-center gap-4 cursor-pointer transition-all hover:shadow-md"
+                        style={{ borderColor: 'var(--border)', boxShadow: 'var(--shadow-sm)' }}
                       >
-                        <div className="absolute inset-0 bg-gradient-to-r from-blue-300/3 to-blue-200/2 group-hover:from-blue-300/5 group-hover:to-blue-200/3 transition-all duration-300"></div>
-                        <div className="relative flex items-start justify-between">
-                          <div className="flex items-center gap-4">
-                            <div className="p-3 bg-gradient-to-br from-blue-500 to-blue-600 rounded-xl shadow-md group-hover:shadow-lg transition-all duration-300">
-                              <BarChart3 className="h-7 w-7 text-white" />
-                            </div>
-                            <div>
-                              <p className="text-2xl font-black text-gray-900 mb-1">{stats.totalAssessments || 0}</p>
-                              <p className="text-sm font-semibold text-gray-700">Assessments</p>
-                              {stats.trends?.assessments ? (
-                                <p className={`text-xs mt-1 font-medium flex items-center gap-1 ${
-                                  stats.trends.assessments.direction === 'up' ? 'text-green-600' : 'text-blue-600'
-                                }`}>
-                                  {stats.trends.assessments.direction === 'up' ? (
-                                    <TrendingUp className="h-3 w-3" />
-                                  ) : (
-                                    <TrendingUp className="h-3 w-3 rotate-180" />
-                                  )}
-                                  <span>
-                                    {stats.trends.assessments.direction === 'up' ? '↑' : '↓'} {Math.abs(stats.trends.assessments.percentage).toFixed(1)}% vs last month
-                                  </span>
-                                </p>
-                              ) : (
-                                <p className="text-xs text-blue-600 mt-1 font-medium flex items-center gap-1">
-                                  <TrendingUp className="h-3 w-3 rotate-180" />
-                                  <span>No trend data</span>
-                                </p>
-                              )}
-                            </div>
-                          </div>
-                          <ArrowDownRight className="h-5 w-5 text-blue-400 group-hover:text-blue-600 transition-all duration-300" />
+                        <div className="w-11 h-11 rounded-[10px] flex items-center justify-center flex-shrink-0" style={{ background: 'var(--amber-light)', color: 'var(--amber)' }}>
+                          <BarChart3 className="h-5 w-5" />
+                        </div>
+                        <div className="flex-1">
+                          <div className="text-[11.5px] uppercase tracking-wider mb-1" style={{ color: 'var(--text-muted)' }}>Total Assessments</div>
+                          <div className="font-serif text-[28px] leading-none" style={{ color: 'var(--text-primary)' }}>{stats.totalAssessments || 0}</div>
+                          <div className="text-[11.5px] mt-1" style={{ color: 'var(--green)' }}>+{stats.trends?.assessments?.percentage ? Math.abs(stats.trends.assessments.percentage).toFixed(1) : '0'}% vs last month</div>
                         </div>
                       </div>
 
                       {/* Questions Overview Card */}
                       <div 
                         onClick={() => setActiveTab('questions')}
-                        className="group relative bg-gradient-to-r from-blue-50/40 to-blue-50/20 rounded-xl shadow-lg border border-blue-200/20 p-6 hover:shadow-xl hover:border-blue-200/30 transition-all duration-300 cursor-pointer overflow-hidden"
+                        className="bg-white rounded-[14px] p-5 border flex items-center gap-4 cursor-pointer transition-all hover:shadow-md"
+                        style={{ borderColor: 'var(--border)', boxShadow: 'var(--shadow-sm)' }}
                       >
-                        <div className="absolute inset-0 bg-gradient-to-r from-blue-300/3 to-blue-200/2 group-hover:from-blue-300/5 group-hover:to-blue-200/3 transition-all duration-300"></div>
-                        <div className="relative flex items-start justify-between">
-                          <div className="flex items-center gap-4">
-                            <div className="p-3 bg-gradient-to-br from-blue-500 to-blue-600 rounded-xl shadow-md group-hover:shadow-lg transition-all duration-300">
-                              <FileQuestion className="h-7 w-7 text-white" />
-                            </div>
-                            <div>
-                              <p className="text-2xl font-black text-gray-900 mb-1">{stats.totalQuestions || 0}</p>
-                              <p className="text-sm font-semibold text-gray-700">Questions</p>
-                              <div className="flex items-center gap-2 mt-2">
-                                {stats.subjectDistribution?.slice(0, 3).map((subject: any, idx: number) => (
-                                  <div key={idx} className="px-2 py-0.5 bg-blue-200/60 rounded-md border border-blue-300/30">
-                                    <p className="text-[10px] font-semibold text-blue-700">{subject.question_count || 0} {subject.name.substring(0, 3)}</p>
-                                  </div>
-                                ))}
-                              </div>
-                              {stats.trends?.questions ? (
-                                <p className={`text-xs mt-1 font-medium flex items-center gap-1 ${
-                                  stats.trends.questions.direction === 'up' ? 'text-green-600' : 'text-blue-600'
-                                }`}>
-                                  {stats.trends.questions.direction === 'up' ? (
-                                    <TrendingUp className="h-3 w-3" />
-                                  ) : (
-                                    <TrendingUp className="h-3 w-3 rotate-180" />
-                                  )}
-                                  <span>
-                                    {stats.trends.questions.direction === 'up' ? '↑' : '↓'} {Math.abs(stats.trends.questions.percentage).toFixed(1)}% vs last month
-                                  </span>
-                                </p>
-                              ) : (
-                                <p className="text-xs text-blue-600 mt-1 font-medium flex items-center gap-1">
-                                  <TrendingUp className="h-3 w-3 rotate-180" />
-                                  <span>No trend data</span>
-                                </p>
-                              )}
-                            </div>
-                          </div>
-                          <ArrowDownRight className="h-5 w-5 text-blue-400 group-hover:text-blue-600 transition-all duration-300" />
+                        <div className="w-11 h-11 rounded-[10px] flex items-center justify-center flex-shrink-0" style={{ background: 'var(--teal-light)', color: 'var(--teal)' }}>
+                          <FileQuestion className="h-5 w-5" />
+                        </div>
+                        <div className="flex-1">
+                          <div className="text-[11.5px] uppercase tracking-wider mb-1" style={{ color: 'var(--text-muted)' }}>Total Questions</div>
+                          <div className="font-serif text-[28px] leading-none" style={{ color: 'var(--text-primary)' }}>{stats.totalQuestions || 0}</div>
+                          <div className="text-[11.5px] mt-1" style={{ color: 'var(--green)' }}>+{stats.trends?.questions?.percentage ? Math.abs(stats.trends.questions.percentage).toFixed(1) : '0'}% vs last month</div>
                         </div>
                       </div>
                     </div>
@@ -872,7 +904,7 @@ const AdminDashboard: React.FC = () => {
                     {/* Schools Overview and Top Performing Schools - Side by Side */}
                     <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-stretch">
                       {/* Schools Overview - 2/3 width */}
-                      <div className="lg:col-span-2 relative bg-white rounded-xl shadow-lg border-2 border-gray-200 p-4 hover:shadow-xl transition-all duration-300 overflow-hidden flex flex-col h-full">
+                      <div className="lg:col-span-2 bg-white rounded-[14px] p-5 border flex flex-col h-full" style={{ borderColor: 'var(--border)', boxShadow: 'var(--shadow-sm)' }}>
                         <div className="relative flex flex-col h-full">
                           <div className="flex items-center justify-between mb-2 flex-shrink-0">
                             <div>
@@ -893,7 +925,7 @@ const AdminDashboard: React.FC = () => {
                       </div>
 
                       {/* Top Performing Schools - 1/3 width */}
-                      <div className="lg:col-span-1 relative bg-white rounded-xl shadow-lg border-2 border-gray-200 p-4 overflow-hidden flex flex-col h-full hover:shadow-xl transition-all duration-300">
+                      <div className="lg:col-span-1 bg-white rounded-[14px] p-5 border flex flex-col h-full" style={{ borderColor: 'var(--border)', boxShadow: 'var(--shadow-sm)' }}>
                         <div className="relative flex flex-col h-full">
                           <div className="flex items-center gap-2 mb-2">
                             <TrendingUp className="h-5 w-5 text-indigo-600" />
@@ -1333,6 +1365,7 @@ const AdminDashboard: React.FC = () => {
         </main>
       </div>
     </div>
+    </>
   );
 };
 
