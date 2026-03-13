@@ -35,7 +35,20 @@ export const login = async (req, res) => {
       });
     }
 
-    const user = users[0];
+    let user = users[0];
+
+    // If this user is linked in region_admins, treat them as a regional admin
+    try {
+      const regionLinks = await executeQuery(
+        'SELECT id FROM region_admins WHERE user_id = ? LIMIT 1',
+        [user.id]
+      );
+      if (regionLinks.length > 0) {
+        user.role = 'regional';
+      }
+    } catch (e) {
+      console.error('Error checking region_admins for user during login:', e);
+    }
 
     // Verify password
     const isValidPassword = await bcrypt.compare(password, user.password);
@@ -187,7 +200,20 @@ export const register = async (req, res) => {
         });
       }
 
-      const user = users[0];
+      let user = users[0];
+
+      // If this user is linked in region_admins, treat them as a regional admin
+      try {
+        const regionLinks = await executeQuery(
+          'SELECT id FROM region_admins WHERE user_id = ? LIMIT 1',
+          [user.id]
+        );
+        if (regionLinks.length > 0) {
+          user.role = 'regional';
+        }
+      } catch (e) {
+        console.error('Error checking region_admins for user during verifyToken:', e);
+      }
       const { first_name, last_name, ...userWithoutNames } = user;
       const formattedUser = {
         ...userWithoutNames,

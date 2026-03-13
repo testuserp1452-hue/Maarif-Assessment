@@ -36,6 +36,7 @@ import GradeDistribution from '../components/GradeDistribution';
 import SubjectDistributionCard from '../components/SubjectDistributionCard';
 import TeacherConfigPanel from '../components/TeacherConfigPanel';
 import SchoolAdminConfigPanel from '../components/SchoolAdminConfigPanel';
+import RegionalAdminConfigPanel from '../components/RegionalAdminConfigPanel';
 import { Plus, BookOpen, Users, FileQuestion, BarChart3, TrendingUp, User, Settings, Building, GraduationCap, Clock, Target, Brain, Upload, Database, Activity, Zap, Key, FileText, ChevronDown, ChevronRight, AlertTriangle, ArrowDownRight, CheckCircle, Menu, ArrowLeft } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -76,10 +77,10 @@ const AdminDashboard: React.FC = () => {
   
   // Growth chart states
   // Get activeTab from URL params, location state, or default to 'dashboard'
-  const getInitialTab = (): 'dashboard' | 'config' | 'reports' | 'students' | 'questions' | 'growth' | 'subjects' | 'schools' | 'grades' | 'teachers' | 'school-admins' | 'configs' | 'competencies' | 'performance' | 'competency-analytics' | 'sso' => {
+  const getInitialTab = (): 'dashboard' | 'config' | 'reports' | 'students' | 'questions' | 'growth' | 'subjects' | 'schools' | 'grades' | 'teachers' | 'school-admins' | 'regional-admins' | 'configs' | 'competencies' | 'performance' | 'competency-analytics' | 'sso' => {
     const tabFromUrl = searchParams.get('tab');
     const tabFromState = (location.state as any)?.activeTab;
-    const validTabs = ['dashboard', 'config', 'reports', 'students', 'questions', 'growth', 'subjects', 'schools', 'grades', 'teachers', 'school-admins', 'configs', 'competencies', 'performance', 'competency-analytics', 'sso'];
+    const validTabs = ['dashboard', 'config', 'reports', 'students', 'questions', 'growth', 'subjects', 'schools', 'grades', 'teachers', 'school-admins', 'regional-admins', 'configs', 'competencies', 'performance', 'competency-analytics', 'sso'];
     if (tabFromUrl && validTabs.includes(tabFromUrl)) {
       return tabFromUrl as any;
     }
@@ -89,7 +90,7 @@ const AdminDashboard: React.FC = () => {
     return 'dashboard';
   };
   
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'config' | 'reports' | 'students' | 'questions' | 'growth' | 'subjects' | 'schools' | 'grades' | 'teachers' | 'school-admins' | 'configs' | 'competencies' | 'performance' | 'competency-analytics' | 'sso'>(
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'config' | 'reports' | 'students' | 'questions' | 'growth' | 'subjects' | 'schools' | 'grades' | 'teachers' | 'school-admins' | 'regional-admins' | 'configs' | 'competencies' | 'performance' | 'competency-analytics' | 'sso'>(
     getInitialTab()
   );
 
@@ -165,7 +166,7 @@ const AdminDashboard: React.FC = () => {
 
   // Auto-expand User Management dropdown if one of its children is active
   useEffect(() => {
-    if (['students', 'teachers', 'school-admins'].includes(activeTab)) {
+    if (['students', 'teachers', 'school-admins', 'regional-admins'].includes(activeTab)) {
       setIsUserManagementOpen(true);
     }
   }, [activeTab]);
@@ -198,7 +199,7 @@ const AdminDashboard: React.FC = () => {
   useEffect(() => {
     if ((location.state as any)?.activeTab) {
       const newTab = (location.state as any).activeTab;
-      const validTabs = ['dashboard', 'config', 'reports', 'students', 'questions', 'growth', 'subjects', 'schools', 'grades', 'teachers', 'configs', 'competencies', 'performance', 'competency-analytics', 'sso'];
+      const validTabs = ['dashboard', 'config', 'reports', 'students', 'questions', 'growth', 'subjects', 'schools', 'grades', 'teachers', 'school-admins', 'regional-admins', 'configs', 'competencies', 'performance', 'competency-analytics', 'sso'];
       if (validTabs.includes(newTab)) {
         setActiveTab(newTab);
       }
@@ -686,7 +687,7 @@ const AdminDashboard: React.FC = () => {
               <button
                 onClick={() => sidebarCollapsed ? setActiveTab('students') : setIsUserManagementOpen(!isUserManagementOpen)}
                 className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center' : 'justify-between gap-2.5'} px-2.5 py-2 rounded-lg text-[15px] transition-all mb-0.5 ${
-                  ['students', 'teachers', 'school-admins'].includes(activeTab)
+                  ['students', 'teachers', 'school-admins', 'regional-admins'].includes(activeTab)
                     ? 'bg-gray-100 text-gray-900'
                     : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'
                 }`}
@@ -711,6 +712,10 @@ const AdminDashboard: React.FC = () => {
                   <button onClick={() => setActiveTab('school-admins')} className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-[14px] transition-all ${activeTab === 'school-admins' ? 'bg-gray-100 text-gray-900' : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'}`}>
                     <Building className="h-3.5 w-3.5" />
                     <span>School Admin</span>
+                  </button>
+                  <button onClick={() => setActiveTab('regional-admins')} className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-[14px] transition-all ${activeTab === 'regional-admins' ? 'bg-gray-100 text-gray-900' : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900'}`}>
+                    <Building className="h-3.5 w-3.5" />
+                    <span>Regional Admin</span>
                   </button>
                 </div>
               )}
@@ -807,6 +812,7 @@ const AdminDashboard: React.FC = () => {
                    activeTab === 'grades' ? 'Grades' :
                    activeTab === 'teachers' ? 'Teachers' :
                    activeTab === 'school-admins' ? 'School Admins' :
+                   activeTab === 'regional-admins' ? 'Regional Admins' :
                    activeTab === 'configs' ? 'Assessments' :
                    activeTab === 'competencies' ? 'Competencies' :
                    activeTab === 'performance' ? 'Performance' :
@@ -1158,6 +1164,13 @@ const AdminDashboard: React.FC = () => {
         {activeTab === 'school-admins' && (
           <div className="space-y-6">
             <SchoolAdminConfigPanel initialSchools={schools} />
+          </div>
+        )}
+
+        {/* Regional Admins Management Tab Content */}
+        {activeTab === 'regional-admins' && (
+          <div className="space-y-6">
+            <RegionalAdminConfigPanel />
           </div>
         )}
 

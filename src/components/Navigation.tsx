@@ -25,6 +25,8 @@ const Navigation: React.FC = () => {
                   navigate('/admin', { state: { activeTab: 'dashboard' } });
                 } else if (user?.role === 'reviewer') {
                   navigate('/reviewer');
+                } else if (user?.role === 'regional') {
+                  navigate('/regional_admin_dashbord');
                 } else {
                   navigate('/dashboard');
                 }

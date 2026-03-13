@@ -75,6 +75,9 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
       setUser(userData);
       
       console.log('Login - localStorage updated');
+
+      // Return user data so callers can route based on role
+      return userData;
     } catch (error) {
       throw error;
     }

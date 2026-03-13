@@ -18,6 +18,7 @@ import ReviewerDashboard from './pages/ReviewerDashboard';
 import QuestionReviewDetail from './pages/QuestionReviewDetail';
 import SchoolDashboard from './pages/SchoolDashboard';
 import TeacherDashboard from './pages/TeacherDashboard';
+import RegionalAdminDashboard from './pages/RegionalAdminDashboard';
 
 const AppContent: React.FC = () => {
   const { user, loading } = useAuth();
@@ -159,6 +160,14 @@ const AppContent: React.FC = () => {
         } 
       />
       <Route 
+        path="/regional_admin_dashbord" 
+        element={
+          <ProtectedRoute requiredRole="regional">
+            <RegionalAdminDashboard />
+          </ProtectedRoute>
+        } 
+      />
+      <Route 
         path="/" 
         element={
           user ? (
@@ -167,6 +176,7 @@ const AppContent: React.FC = () => {
               : user.role === 'reviewer' ? '/reviewer'
               : user.role === 'school' ? '/school'
               : user.role === 'teacher' ? '/teacher'
+              : user.role === 'regional' ? '/regional_admin_dashbord'
               : '/dashboard'
             } replace />
           ) : (
