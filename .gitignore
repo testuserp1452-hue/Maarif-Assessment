@@ -17,7 +17,7 @@ backend.zip
 dist-ssr
 *.local
 
-
+learning.js
 
 # Editor directories and files
 .vscode/*

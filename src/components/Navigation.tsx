@@ -1,7 +1,7 @@
 import React from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
-import { LogOut, User, ClipboardCheck, Edit3 } from 'lucide-react';
+import { LogOut, User, ClipboardCheck } from 'lucide-react';
 import maarifLogo from '../images/maarif_logo.png';
 
 const Navigation: React.FC = () => {
@@ -34,6 +34,8 @@ const Navigation: React.FC = () => {
               <img 
                 src={maarifLogo} 
                 alt="Maarif Logo" 
+                width={120}
+                height={40}
                 className="h-10 w-auto object-contain"
               />
               <h1 className="text-xl font-bold text-gray-900">Assessment Portal</h1>
@@ -77,6 +79,9 @@ const Navigation: React.FC = () => {
                 {user.firstName && user.lastName 
                   ? `${user.firstName} ${user.lastName}` 
                   : user.username}
+                {user.school?.name && (
+                  <span className="text-yellow-600 font-normal"> · {user.school.name}</span>
+                )}
               </span>
               <span className="text-yellow-600 text-xs capitalize">({user.role})</span>
             </div>

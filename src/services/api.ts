@@ -820,33 +820,132 @@ export const teacherDashboardAPI = {
     return response.data;
   },
 
-  getReports: async (filters?: { gradeId?: number; subjectId?: number; period?: string; year?: number }) => {
+  getReports: async (filters?: { gradeId?: number; subjectId?: number; period?: string; year?: number; sectionId?: number }) => {
     const params = new URLSearchParams();
     if (filters?.gradeId) params.append('gradeId', filters.gradeId.toString());
     if (filters?.subjectId) params.append('subjectId', filters.subjectId.toString());
     if (filters?.period) params.append('period', filters.period);
     if (filters?.year) params.append('year', filters.year.toString());
+    if (filters?.sectionId) params.append('sectionId', filters.sectionId.toString());
     const response = await api.get(`/teacher/reports?${params}`);
     return response.data;
   },
 
-  getComparisons: async (filters?: { gradeId?: number; subjectId?: number }) => {
+  getComparisons: async (filters?: { gradeId?: number; subjectId?: number; sectionId?: number }) => {
     const params = new URLSearchParams();
     if (filters?.gradeId) params.append('gradeId', filters.gradeId.toString());
     if (filters?.subjectId) params.append('subjectId', filters.subjectId.toString());
+    if (filters?.sectionId) params.append('sectionId', filters.sectionId.toString());
     const response = await api.get(`/teacher/comparisons?${params}`);
     return response.data;
   },
 
-  getStudents: async (gradeId?: number | null) => {
-    const url = gradeId != null ? `/teacher/students?gradeId=${gradeId}` : '/teacher/students';
-    const response = await api.get(url);
+  getStudents: async (gradeId?: number | null, sectionId?: number | null, subjectId?: number | null) => {
+    const params = new URLSearchParams();
+    if (gradeId != null) params.append('gradeId', gradeId.toString());
+    if (sectionId != null) params.append('sectionId', sectionId.toString());
+    if (subjectId != null) params.append('subjectId', subjectId.toString());
+    const q = params.toString();
+    const response = await api.get(q ? `/teacher/students?${q}` : '/teacher/students');
+    return response.data;
+  },
+
+  getUpcomingAssignments: async (gradeId?: number | null) => {
+    const params = new URLSearchParams();
+    if (gradeId != null) params.append('gradeId', gradeId.toString());
+    const q = params.toString();
+    const response = await api.get(q ? `/teacher/upcoming-assignments?${q}` : '/teacher/upcoming-assignments');
+    return response.data;
+  },
+
+  getBandDistributionBySection: async (gradeId?: number | null, subjectId?: number | null) => {
+    const params = new URLSearchParams();
+    if (gradeId != null) params.append('gradeId', gradeId.toString());
+    if (subjectId != null) params.append('subjectId', subjectId.toString());
+    const q = params.toString();
+    const response = await api.get(q ? `/teacher/band-distribution-by-section?${q}` : '/teacher/band-distribution-by-section');
+    return response.data;
+  },
+
+  getCompetencyHeatmap: async (filters?: { gradeId?: number; sectionId?: number; subjectId?: number }) => {
+    const params = new URLSearchParams();
+    if (filters?.gradeId) params.append('gradeId', filters.gradeId.toString());
+    if (filters?.sectionId) params.append('sectionId', filters.sectionId.toString());
+    if (filters?.subjectId) params.append('subjectId', filters.subjectId.toString());
+    const q = params.toString();
+    const response = await api.get(q ? `/teacher/competency-heatmap?${q}` : '/teacher/competency-heatmap');
     return response.data;
   },
 
   getDetailedReport: async (assessmentId: number, studentId: number) => {
     const response = await api.get(`/teacher/detailed-report/${assessmentId}/${studentId}`);
     return response.data;
+  },
+
+  getDokOverview: async (filters?: { gradeId?: number; subjectId?: number }) => {
+    const params = new URLSearchParams();
+    if (filters?.gradeId) params.append('gradeId', filters.gradeId.toString());
+    if (filters?.subjectId) params.append('subjectId', filters.subjectId.toString());
+    const q = params.toString();
+    const response = await api.get(q ? `/teacher/dok-report?${q}` : '/teacher/dok-report');
+    return response.data as {
+      dokLevels: Array<{ dokLevel: number; total: number; correct: number; pct: number }>;
+      dokBySchool?: Array<{ schoolId: number; schoolName: string; dokLevels: Array<{ dokLevel: number; total: number; correct: number; pct: number }> }>;
+    };
+  },
+
+  getLexileDistribution: async (filters?: { gradeId?: number; subjectId?: number }) => {
+    const params = new URLSearchParams();
+    if (filters?.gradeId) params.append('gradeId', filters.gradeId.toString());
+    if (filters?.subjectId) params.append('subjectId', filters.subjectId.toString());
+    const q = params.toString();
+    const response = await api.get(q ? `/teacher/lexile-distribution?${q}` : '/teacher/lexile-distribution');
+    return response.data as {
+      lexile: { n: number; median: number | null; p25: number | null; p75: number | null; atBenchmarkPct: number | null; benchmarkMin?: number; benchmarkMax?: number; gradeLevel?: number } | null;
+      lexileBySchool?: Array<{ schoolId: number; schoolName: string; n: number; median: number | null; p25: number | null; p75: number | null; atBenchmarkPct: number | null }>;
+      lexileBandDistribution?: Array<{ band: string; bandOrder?: number; district: number; [schoolName: string]: string | number | undefined }>;
+      gradeLevel?: number | null;
+      benchmarkMin?: number | null;
+      benchmarkMax?: number | null;
+      message?: string;
+    };
+  },
+
+  getDifficultyBandReport: async (filters?: { gradeId?: number; subjectId?: number }) => {
+    const params = new URLSearchParams();
+    if (filters?.gradeId) params.append('gradeId', filters.gradeId.toString());
+    if (filters?.subjectId) params.append('subjectId', filters.subjectId.toString());
+    const q = params.toString();
+    const response = await api.get(q ? `/teacher/difficulty-band-report?${q}` : '/teacher/difficulty-band-report');
+    return response.data as {
+      bands: Array<{ band: string; total: number; correct: number; pct: number }>;
+      bandsBySchool?: Array<{ schoolId: number; schoolName: string; bands: Array<{ band: string; total: number; correct: number; pct: number }> }>;
+      bandsByGrade?: Array<{ gradeId: number; gradeName: string; bands: Array<{ band: string; total: number; correct: number; pct: number }> }>;
+    };
+  },
+
+  getCompetencyMastery: async (filters?: { gradeId?: number; subjectId?: number; year?: number; parentId?: number | null }) => {
+    const params = new URLSearchParams();
+    if (filters?.gradeId) params.append('gradeId', filters.gradeId.toString());
+    if (filters?.subjectId) params.append('subjectId', filters.subjectId.toString());
+    if (filters?.year) params.append('year', filters.year.toString());
+    if (filters?.parentId !== undefined) {
+      if (filters.parentId === null) params.append('parentId', 'null');
+      else params.append('parentId', filters.parentId.toString());
+    }
+    const q = params.toString();
+    const response = await api.get(q ? `/teacher/competency-mastery?${q}` : '/teacher/competency-mastery');
+    return response.data as {
+      competencyMastery: any[];
+      schoolCompetencyMastery: any[];
+      gradeCompetencyMastery: any[];
+      competencyMasteryBySchool?: Array<{ schoolId: number; schoolName: string; competencyMastery: any[] }>;
+    };
+  },
+
+  getCompetencyFrameworks: async () => {
+    const response = await api.get('/teacher/competency-frameworks');
+    return response.data as { competencies: any[] };
   }
 };
 
