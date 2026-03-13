@@ -32,6 +32,7 @@ const LoginPage: React.FC = () => {
         : user.role === 'reviewer' ? '/reviewer' 
         : user.role === 'school' ? '/school'
         : user.role === 'teacher' ? '/teacher'
+        : user.role === 'regional' ? '/regional_admin_dashboard'
         : '/dashboard';
       navigate(redirectPath, { replace: true });
     }
@@ -55,6 +56,7 @@ const LoginPage: React.FC = () => {
         : userData.role === 'reviewer' ? '/reviewer'
         : userData.role === 'school' ? '/school'
         : userData.role === 'teacher' ? '/teacher'
+        : userData.role === 'regional' ? '/regional_admin_dashboard'
         : '/dashboard';
       window.location.href = redirectPath;
     } catch (error: any) {
@@ -74,7 +76,7 @@ const LoginPage: React.FC = () => {
     try {
       // Simulate network delay for UX
       await new Promise(resolve => setTimeout(resolve, 500));
-      const userData = await login(username, password);
+      const userData: any = await login(username, password);
 
       // Route based on role so each user lands on the correct dashboard
       if (userData?.role === 'admin') {
@@ -86,7 +88,7 @@ const LoginPage: React.FC = () => {
       } else if (userData?.role === 'teacher') {
         navigate('/teacher', { replace: true });
       } else if (userData?.role === 'regional') {
-        navigate('/regional_admin_dashbord', { replace: true });
+        navigate('/regional_admin_dashboard', { replace: true });
       } else {
         // Default: student dashboard
         navigate('/dashboard', { replace: true });

@@ -26,7 +26,7 @@ const Navigation: React.FC = () => {
                 } else if (user?.role === 'reviewer') {
                   navigate('/reviewer');
                 } else if (user?.role === 'regional') {
-                  navigate('/regional_admin_dashbord');
+                  navigate('/regional_admin_dashboard');
                 } else {
                   navigate('/dashboard');
                 }
