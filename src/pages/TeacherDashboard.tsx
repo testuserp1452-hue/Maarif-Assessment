@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import { 
   BarChart, Bar, LineChart, Line, XAxis, YAxis, CartesianGrid, 
-  Tooltip, ResponsiveContainer, Legend,
+  Tooltip, ResponsiveContainer, Legend, ReferenceArea,
   RadarChart, Radar, PolarGrid, PolarAngleAxis, PolarRadiusAxis,
   PieChart, Pie, Cell
 } from 'recharts';
@@ -79,8 +79,8 @@ const TeacherDashboard: React.FC = () => {
   const [comparisonData, setComparisonData] = useState<ComparisonData[]>([]);
   const [selectedStudents, setSelectedStudents] = useState<number[]>([]);
   const [studentReports, setStudentReports] = useState<Record<number, any[]>>({});
-  const initialTab = (searchParams.get('tab') as 'overview' | 'comparison' | 'reports' | 'competencies' | 'detailed-reports' | null) || 'overview';
-  const [activeView, setActiveView] = useState<'overview' | 'comparison' | 'reports' | 'competencies' | 'detailed-reports'>(initialTab);
+  const initialTab = (searchParams.get('tab') as 'overview' | 'comparison' | 'reports' | 'competencies' | 'dok' | 'lexile' | 'detailed-reports' | null) || 'overview';
+  const [activeView, setActiveView] = useState<'overview' | 'comparison' | 'reports' | 'competencies' | 'dok' | 'lexile' | 'detailed-reports'>(initialTab);
   const [searchTerm, setSearchTerm] = useState('');
   const [sidebarOpen, setSidebarOpen] = useState(true);
   
@@ -107,6 +107,30 @@ const TeacherDashboard: React.FC = () => {
   const [dokOverviewLoading, setDokOverviewLoading] = useState(false);
   const [lexileOverview, setLexileOverview] = useState<any | null>(null);
   const [lexileOverviewLoading, setLexileOverviewLoading] = useState(false);
+  const [lexileAggregate, setLexileAggregate] = useState<{
+    grades: Array<{
+      gradeId: number | null;
+      gradeLevel: number;
+      displayName: string;
+      benchmarkMin: number;
+      benchmarkMax: number;
+      benchmarkFloor: number;
+      benchmarkTarget: number;
+      district: { n: number; median: number | null; atBenchmarkPct: number | null };
+      bySchool: Array<{ schoolId: number; schoolName: string; n: number; median: number | null; atBenchmarkPct: number }>;
+    }>;
+    totalStudentsEla: number;
+    message?: string;
+  } | null>(null);
+  const [lexileAggregateLoading, setLexileAggregateLoading] = useState(false);
+  const [lexileGrowthData, setLexileGrowthData] = useState<{
+    gradeLevel: number | null;
+    benchmarkFloor: number | null;
+    benchmarkTarget: number | null;
+    periods: Array<{ year: number; assessmentPeriod: string; label: string; district: { n: number; median: number | null } }>;
+    message?: string;
+  } | null>(null);
+  const [lexileGrowthLoading, setLexileGrowthLoading] = useState(false);
   const [bandCorrectness, setBandCorrectness] = useState<{
     bands: Array<{ band: string; total: number; correct: number; pct: number }>;
   } | null>(null);
@@ -119,15 +143,32 @@ const TeacherDashboard: React.FC = () => {
   const [selectedFrameworkId, setSelectedFrameworkId] = useState<number | null>(null);
   const [competencyCompareSections, setCompetencyCompareSections] = useState<number[]>([]);
 
+  const dokLabels: Record<number, string> = {
+    1: 'DOK 1 — Recall & Reproduction',
+    2: 'DOK 2 — Skills & Concepts',
+    3: 'DOK 3 — Strategic Thinking',
+    4: 'DOK 4 — Extended Thinking',
+  };
+
+  const dokSummaryText = useMemo(() => {
+    if (!dokOverview || !dokOverview.dokLevels?.length) return null;
+    const levels = dokOverview.dokLevels;
+    const best = levels.reduce((a, b) => (b.pct > a.pct ? b : a));
+    const worst = levels.reduce((a, b) => (b.pct < a.pct ? b : a));
+    const bestLabel = dokLabels[best.dokLevel] || `DOK ${best.dokLevel}`;
+    const worstLabel = dokLabels[worst.dokLevel] || `DOK ${worst.dokLevel}`;
+    return `Overall, performance is strongest in ${bestLabel} (${best.pct}%), indicating a solid foundation. Focus is needed to increase proficiency in ${worstLabel} (${worst.pct}%).`;
+  }, [dokOverview]);
+
   // Keep activeView in sync with ?tab= URL parameter
   useEffect(() => {
-    const tab = searchParams.get('tab') as 'overview' | 'comparison' | 'reports' | 'competencies' | 'detailed-reports' | null;
+    const tab = searchParams.get('tab') as 'overview' | 'comparison' | 'reports' | 'competencies' | 'dok' | 'lexile' | 'detailed-reports' | null;
     if (tab && tab !== activeView) {
       setActiveView(tab);
     }
-  }, [searchParams, activeView]);
+  }, [searchParams]);
 
-  const handleViewChange = (view: 'overview' | 'comparison' | 'reports' | 'competencies' | 'detailed-reports') => {
+  const handleViewChange = (view: 'overview' | 'comparison' | 'reports' | 'competencies' | 'dok' | 'lexile' | 'detailed-reports') => {
     setActiveView(view);
     const next = new URLSearchParams(searchParams);
     next.set('tab', view);
@@ -177,20 +218,19 @@ const TeacherDashboard: React.FC = () => {
         if (!cancelled) setSections([]);
       });
     } else {
-      // All Grades: load sections from every assigned grade and combine with grade name
+      // All Grades: load sections from every assigned grade
       const gradeIds = grades.map((g: any) => g.id);
       Promise.all(gradeIds.map((gid: number) => gradesAPI.getSections(gid))).then((results) => {
         if (cancelled) return;
         const combined: Array<{ id: number; name: string; display_name: string }> = [];
-        results.forEach((arr: any[], idx) => {
-          const grade = grades[idx];
-          const gradeName = grade?.name || `Grade ${gradeIds[idx]}`;
+        results.forEach((arr: any[]) => {
           if (Array.isArray(arr)) {
             arr.forEach((sec: any) => {
               combined.push({
                 id: sec.id,
                 name: sec.name,
-                display_name: sec.display_name ? `${gradeName} – ${sec.display_name}` : `${gradeName} – ${sec.name || sec.id}`
+                // Use the section's own display_name (which already includes grade when needed)
+                display_name: sec.display_name || sec.name || `Section ${sec.id}`
               });
             });
           }
@@ -278,6 +318,27 @@ const TeacherDashboard: React.FC = () => {
       .then((data) => setLexileOverview(data || null))
       .catch(() => setLexileOverview(null))
       .finally(() => setLexileOverviewLoading(false));
+
+    // Lexile aggregate (across grades) only when no specific grade is selected
+    setLexileAggregateLoading(true);
+    teacherDashboardAPI
+      .getLexileAggregate({})
+      .then((data) => setLexileAggregate(data || null))
+      .catch(() => setLexileAggregate(null))
+      .finally(() => setLexileAggregateLoading(false));
+    
+    // Lexile growth over time (teacher-scoped) — only when a specific grade is selected
+    if (gradeId) {
+      setLexileGrowthLoading(true);
+      teacherDashboardAPI
+        .getLexileGrowthOverTime({ gradeId, subjectId })
+        .then((data) => setLexileGrowthData(data || null))
+        .catch(() => setLexileGrowthData(null))
+        .finally(() => setLexileGrowthLoading(false));
+    } else {
+      setLexileGrowthData(null);
+      setLexileGrowthLoading(false);
+    }
 
     setBandCorrectnessLoading(true);
     teacherDashboardAPI
@@ -1190,7 +1251,6 @@ const TeacherDashboard: React.FC = () => {
                     setSelectedGrade(val ? parseInt(val, 10) : null);
                     setSelectedSection(null);
                     setSelectedStudents([]);
-                    setActiveView('overview');
                   }}
                   className="px-4 py-2.5 border border-gray-300 rounded-lg text-sm font-medium text-gray-900 bg-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500 min-w-[140px]"
                 >
@@ -1202,10 +1262,13 @@ const TeacherDashboard: React.FC = () => {
                   ))}
                 </select>
               </div>
-              <div className="flex items-center gap-2 min-w-[200px]">
+              <div className="flex items-center gap-2 min-w-[250px]">
+                <label className="text-sm font-semibold text-gray-700 whitespace-nowrap">
+                  Section
+                </label>
                 <div className="w-full">
                   <MultiSelectDropdown
-                    label="Section"
+                    label=""
                     options={sections}
                     selectedIds={competencyCompareSections}
                     onChange={(ids) => {
@@ -1213,7 +1276,6 @@ const TeacherDashboard: React.FC = () => {
                       setCompetencyCompareSections(limited);
                       setSelectedSection(limited.length ? limited[0] : null);
                       setSelectedStudents([]);
-                      setActiveView('overview');
                     }}
                     placeholder="All Sections"
                     getLabel={(o: any) => o.display_name || o.name || `Section ${o.id}`}
@@ -1230,7 +1292,6 @@ const TeacherDashboard: React.FC = () => {
                   onChange={(e) => {
                     const val = e.target.value;
                     setSelectedSubject(val ? parseInt(val, 10) : null);
-                    setActiveView('overview');
                   }}
                   className="px-4 py-2.5 border border-gray-300 rounded-lg text-sm font-medium text-gray-900 bg-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500 min-w-[160px]"
                 >
@@ -2228,7 +2289,7 @@ const TeacherDashboard: React.FC = () => {
                             <button
                               onClick={() => {
                                 toggleStudentSelection(student.id);
-                                setActiveView('comparison');
+                                handleViewChange('comparison');
                               }}
                               className={`px-3 py-1 rounded text-xs font-medium transition-colors ${
                                 selectedStudents.includes(student.id)
@@ -2328,7 +2389,7 @@ const TeacherDashboard: React.FC = () => {
                 <h3 className="text-xl font-semibold text-gray-900 mb-2">No Students Selected</h3>
                 <p className="text-gray-600 mb-4">Select students from the Overview tab to compare their performance.</p>
                 <button
-                  onClick={() => setActiveView('overview')}
+                  onClick={() => handleViewChange('overview')}
                   className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors"
                 >
                   Go to Overview
@@ -2701,6 +2762,815 @@ const TeacherDashboard: React.FC = () => {
           </div>
         )}
 
+        {/* DOK Levels View */}
+        {activeView === 'dok' && (
+          <div className="space-y-6">
+            <div className="bg-white rounded-lg shadow p-6">
+              <div className="flex items-center justify-between mb-4">
+                <div>
+                  <h2 className="text-xl font-bold text-gray-900">DOK Levels</h2>
+                  <p className="text-sm text-gray-600 mt-1">
+                    Depth of Knowledge (Webb&apos;s DOK 1–4) for your selected Grade, Section, and Subject.
+                  </p>
+                </div>
+              </div>
+
+              {/* Key takeaway + KPIs */}
+              <div className="bg-sky-50/70 border border-sky-200/60 rounded-lg py-2.5 px-4 mb-4 flex gap-2.5 items-start text-[13px] text-gray-800 leading-relaxed">
+                <span className="text-sky-600 mt-0.5 shrink-0">◈</span>
+                <span>
+                  {dokOverviewLoading ? (
+                    <span className="text-gray-500">Loading DOK data…</span>
+                  ) : dokOverview && dokOverview.dokLevels?.length ? (
+                    <>
+                      <strong>Key takeaway:</strong> Overall performance across DOK levels for your current filters. Use this view to identify which cognitive levels need more focus.
+                    </>
+                  ) : (
+                    <>
+                      <strong>Key takeaway:</strong> No DOK data for the selected filters. Ensure assessments have questions tagged with DOK levels 1–4.
+                    </>
+                  )}
+                </span>
+              </div>
+
+              {dokOverviewLoading ? (
+                <p className="text-sm text-gray-500 py-8 text-center">Loading DOK data…</p>
+              ) : dokOverview && dokOverview.dokLevels?.length ? (
+                <>
+                  {/* Charts: DOK Level Overview + DOK Distribution by Subject (overall) */}
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-6">
+                    {/* DOK Level Overview */}
+                    <div className="bg-white border border-gray-200 rounded-lg p-4 shadow-sm">
+                      <h3 className="text-[13px] font-semibold text-gray-900 mb-3">DOK Level Overview</h3>
+                      <ResponsiveContainer width="100%" height={240}>
+                        <BarChart
+                          data={dokOverview.dokLevels.map((d) => ({
+                            name: `DOK ${d.dokLevel}`,
+                            pct: d.pct
+                          }))}
+                        >
+                          <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                          <XAxis dataKey="name" tickLine={false} axisLine={{ stroke: '#e5e7eb' }} />
+                          <YAxis tickLine={false} axisLine={{ stroke: '#e5e7eb' }} tickFormatter={(v) => `${v}%`} />
+                          <Tooltip formatter={(v: any) => `${v}%`} />
+                          <Bar dataKey="pct" fill="#38bdf8" radius={[4, 4, 0, 0]} />
+                        </BarChart>
+                      </ResponsiveContainer>
+                    </div>
+
+                    {/* DOK Distribution by Subject – teacher-scoped overall (placeholder using same data) */}
+                    <div className="bg-white border border-gray-200 rounded-lg p-4 shadow-sm">
+                      <h3 className="text-[13px] font-semibold text-gray-900 mb-3">DOK Distribution by Subject</h3>
+                      <p className="text-xs text-gray-500 mb-2">
+                        Teacher view currently shows overall DOK distribution across your selected filters.
+                      </p>
+                      <ResponsiveContainer width="100%" height={240}>
+                        <BarChart
+                          data={dokOverview.dokLevels.map((d) => ({
+                            name: `DOK ${d.dokLevel}`,
+                            English: d.pct
+                          }))}
+                        >
+                          <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                          <XAxis dataKey="name" tickLine={false} axisLine={{ stroke: '#e5e7eb' }} />
+                          <YAxis tickLine={false} axisLine={{ stroke: '#e5e7eb' }} tickFormatter={(v) => `${v}%`} />
+                          <Tooltip formatter={(v: any) => `${v}%`} />
+                          <Legend />
+                          <Bar dataKey="English" fill="#0ea5e9" radius={[4, 4, 0, 0]} />
+                        </BarChart>
+                      </ResponsiveContainer>
+                    </div>
+                  </div>
+
+                  {/* KPI cards */}
+                  <div className="flex flex-wrap gap-3 mb-6">
+                    {[1, 2, 3, 4].map((level) => {
+                      const row = dokOverview.dokLevels.find((d) => d.dokLevel === level);
+                      const pct = row?.pct ?? 0;
+                      const labels: Record<number, string> = {
+                        1: 'DOK 1 — Recall',
+                        2: 'DOK 2 — Skill/Concept',
+                        3: 'DOK 3 — Strategic',
+                        4: 'DOK 4 — Extended',
+                      };
+                      const colorClass =
+                        pct >= 70 ? 'text-emerald-600' : pct >= 50 ? 'text-sky-500' : pct >= 35 ? 'text-amber-500' : 'text-rose-500';
+                      return (
+                        <div key={level} className="flex-1 min-w-[120px] bg-white border border-gray-200 rounded-lg px-4 py-3.5 shadow-sm">
+                          <div className={`text-[26px] font-bold font-mono leading-none mb-1.5 ${colorClass}`}>{pct}%</div>
+                          <div className="text-[11px] text-gray-500">{labels[level]}</div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Detailed DOK level report (single overall series) */}
+                  <div className="bg-white border border-gray-200 rounded-lg p-4 shadow-sm">
+                    <h3 className="text-[13px] font-semibold text-gray-900 mb-3">DOK Level Report</h3>
+                    <div className="flex flex-col gap-4">
+                      {dokOverview.dokLevels.map((d) => {
+                        const colorClass =
+                          d.pct >= 70 ? 'text-emerald-600' : d.pct >= 50 ? 'text-sky-500' : d.pct >= 35 ? 'text-amber-500' : 'text-rose-500';
+                        const barColor = d.pct >= 70 ? '#81c784' : d.pct >= 50 ? '#4fc3f7' : d.pct >= 35 ? '#ffb74d' : '#f06292';
+                        return (
+                          <div key={d.dokLevel}>
+                            <div className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-2">
+                              {dokLabels[d.dokLevel] || `DOK ${d.dokLevel}`}
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <span className="w-[70px] text-xs text-gray-600 shrink-0">Overall</span>
+                              <div className="flex-1 h-2 bg-gray-200 rounded overflow-hidden">
+                                <div
+                                  className="h-full rounded transition-all min-w-[2px]"
+                                  style={{ width: `${Math.min(100, d.pct)}%`, backgroundColor: barColor }}
+                                />
+                              </div>
+                              <span className={`text-xs font-mono w-9 text-right shrink-0 ${colorClass}`}>{d.pct}%</span>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Summary */}
+                  {dokSummaryText && (
+                    <div className="mt-6 bg-gray-50 border border-gray-200 rounded-lg p-4">
+                      <h3 className="text-sm font-semibold text-gray-900 mb-2">Summary</h3>
+                      <p className="text-sm text-gray-700 leading-relaxed">
+                        {dokSummaryText}
+                      </p>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <p className="text-sm text-gray-500 py-8 text-center">
+                  No DOK data available for your current filters. Try selecting a different grade, section, or subject.
+                </p>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Lexile Level View */}
+        {activeView === 'lexile' && (
+          <div className="space-y-6">
+            <div className="bg-white rounded-lg shadow p-6">
+              <div className="flex items-center justify-between mb-4">
+                <div>
+                  <h2 className="text-xl font-bold text-gray-900">Lexile Level</h2>
+                  <p className="text-sm text-gray-600 mt-1">
+                    Lexile® Framework for Reading · English only · Benchmarks by grade. Scoped to your selected Grade, Section, and Subject.
+                  </p>
+                </div>
+              </div>
+
+              {/* Aggregate view across grades (when no specific grade selected) */}
+              {!selectedGrade && (
+                <div className="mb-8">
+                  {lexileAggregateLoading ? (
+                    <p className="text-sm text-gray-500 py-8 text-center">Loading Lexile aggregate…</p>
+                  ) : !lexileAggregate?.grades?.length ? (
+                    <p className="text-sm text-gray-500 py-8 text-center">
+                      {lexileAggregate?.message ||
+                        'No Lexile data for the selected filters. Complete English assessments to see Lexile estimates.'}
+                    </p>
+                  ) : (
+                    <>
+                      <div className="grid grid-cols-1 lg:grid-cols-[7fr_3fr] gap-4">
+                        {/* Median Lexile vs Grade Benchmark Floor — Teacher's School */}
+                        <div className="bg-white border border-gray-200 rounded-lg p-4 shadow-sm">
+                          <h3 className="text-[13px] font-semibold text-gray-900 mb-1">
+                            Median Lexile vs Grade Benchmark Floor — Your School
+                          </h3>
+                          <p className="text-xs text-gray-500 mb-3">
+                            Benchmark floor and target per grade. Lines connect across grades with no data.
+                          </p>
+                          <ResponsiveContainer width="100%" height={260}>
+                            <LineChart
+                              data={lexileAggregate.grades.map((g) => ({
+                                name: g.displayName,
+                                benchmarkFloor: g.benchmarkFloor,
+                                target: g.benchmarkTarget,
+                                schoolMedian: g.district.median
+                              }))}
+                              margin={{ top: 10, right: 16, bottom: 4, left: 8 }}
+                            >
+                              <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
+                              <XAxis dataKey="name" tickLine={false} axisLine={{ stroke: '#e5e7eb' }} />
+                              <YAxis tickFormatter={(v) => `${v}L`} tickLine={false} axisLine={{ stroke: '#e5e7eb' }} />
+                              <Tooltip formatter={(v: number) => `${v}L`} />
+                              <Legend />
+                              <Line
+                                type="monotone"
+                                dataKey="benchmarkFloor"
+                                name="Benchmark floor"
+                                stroke="#f97316"
+                                strokeWidth={2}
+                                dot={false}
+                                isAnimationActive={false}
+                              />
+                              <Line
+                                type="monotone"
+                                dataKey="target"
+                                name="Target"
+                                stroke="#22c55e"
+                                strokeWidth={2}
+                                dot={false}
+                                isAnimationActive={false}
+                              />
+                              <Line
+                                type="monotone"
+                                dataKey="schoolMedian"
+                                name="School Median"
+                                stroke="#0ea5e9"
+                                strokeWidth={2}
+                                dot={{ r: 3 }}
+                                isAnimationActive={false}
+                              />
+                            </LineChart>
+                          </ResponsiveContainer>
+                        </div>
+
+                        {/* At-benchmark % by Grade (Teacher's School) */}
+                        <div className="bg-white border border-gray-200 rounded-lg p-4 shadow-sm">
+                          <h3 className="text-[13px] font-semibold text-gray-900 mb-3">
+                            At-benchmark % by Grade — Your School
+                          </h3>
+                          <div className="space-y-1 max-h-64 overflow-y-auto pr-1">
+                            {lexileAggregate.grades.map((g) => {
+                              const pct = g.district.atBenchmarkPct ?? null;
+                              return (
+                                <div key={g.displayName} className="flex items-center gap-3">
+                                  <span className="text-xs text-gray-600 w-24 shrink-0">{g.displayName}</span>
+                                  <div className="flex-1 h-1.5 bg-gray-100 rounded-full overflow-hidden">
+                                    {pct != null && (
+                                      <div
+                                        className="h-full rounded-full bg-emerald-500"
+                                        style={{ width: `${Math.min(100, pct)}%` }}
+                                      />
+                                    )}
+                                  </div>
+                                  <span className="text-[11px] text-gray-700 w-10 text-right">
+                                    {pct != null ? `${pct}%` : '—'}
+                                  </span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Benchmark Gap by Grade — Median Lexile vs Benchmark Floor */}
+                      <div className="bg-white border border-gray-200 rounded-lg p-4 shadow-sm mt-4">
+                        <h3 className="text-[13px] font-semibold text-gray-900 mb-1">
+                          Benchmark Gap by Grade — Median Lexile vs Benchmark Floor
+                        </h3>
+                        <p className="text-xs text-gray-500 mb-3">
+                          Bars above zero = above benchmark floor · below zero = deficit.
+                        </p>
+                        <ResponsiveContainer width="100%" height={220}>
+                          <BarChart
+                            data={lexileAggregate.grades.map((g) => ({
+                              name: g.displayName,
+                              gap:
+                                g.district.median != null
+                                  ? Math.round((g.district.median - g.benchmarkFloor) * 10) / 10
+                                  : null
+                            }))}
+                          >
+                            <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                            <XAxis dataKey="name" tickLine={false} axisLine={{ stroke: '#e5e7eb' }} />
+                            <YAxis
+                              tickFormatter={(v) => `${v}L`}
+                              tickLine={false}
+                              axisLine={{ stroke: '#e5e7eb' }}
+                            />
+                            <Tooltip formatter={(v: number) => `${v}L`} />
+                            <Bar dataKey="gap" fill="#38bdf8" radius={[4, 4, 0, 0]} />
+                          </BarChart>
+                        </ResponsiveContainer>
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
+
+              {/* Single-grade Lexile view (when a grade is selected) */}
+              {lexileOverviewLoading ? (
+                <p className="text-sm text-gray-500 py-8 text-center">Loading Lexile data…</p>
+              ) : !lexileOverview?.lexile ? (
+                <p className="text-sm text-gray-500 py-8 text-center">
+                  No Lexile data for the selected filters. Ensure English assessments with Lexile tags are completed.
+                </p>
+              ) : (
+                (() => {
+                  const L = lexileOverview.lexile;
+                  const bands = lexileOverview.lexileBandDistribution || [];
+                  const benchMin = lexileOverview.benchmarkMin ?? null;
+                  const benchMax = lexileOverview.benchmarkMax ?? null;
+                  const benchStr =
+                    benchMin != null && benchMax != null ? `${benchMin}–${benchMax}L` : null;
+                  const selectedGradeLabel =
+                    dashboardData?.assigned_grades?.find((g: any) => g.id === selectedGrade)
+                      ?.display_name || 'Selected Grade';
+
+                  const medianAtBench =
+                    benchStr && L.median != null
+                      ? L.median >= (benchMin ?? 0) && L.median <= (benchMax ?? 9999)
+                      : null;
+                  const p25AtBench =
+                    benchStr && L.p25 != null
+                      ? L.p25 >= (benchMin ?? 0) && L.p25 <= (benchMax ?? 9999)
+                      : null;
+                  const p75AtBench =
+                    benchStr && L.p75 != null
+                      ? L.p75 >= (benchMin ?? 0) && L.p75 <= (benchMax ?? 9999)
+                      : null;
+
+                  const bandChartData = bands.map((row: any) => ({
+                    name: row.band,
+                    pct: Number(row.district ?? row.percentage ?? 0)
+                  }));
+
+                  const maxPct =
+                    bandChartData.length > 0
+                      ? Math.max(
+                          30,
+                          ...bandChartData.map((r: { name: string; pct: number }) =>
+                            Number(r.pct ?? 0)
+                          )
+                        )
+                      : 0;
+                  const yDomainMax = maxPct ? Math.ceil(maxPct / 10) * 10 + 10 : 100;
+
+                  // Roughly infer which bands fall inside the benchmark range, for shaded area
+                  let benchmarkStartBand: string | null = null;
+                  let benchmarkEndBand: string | null = null;
+                  if (benchMin != null && benchMax != null && bandChartData.length) {
+                    const parseRange = (label: string): [number, number] => {
+                      const less = label.match(/^<(\d+)L$/);
+                      if (less) return [0, parseInt(less[1], 10)];
+                      const greater = label.match(/^>(\d+)L$/);
+                      if (greater) return [parseInt(greater[1], 10), 10000];
+                      const between = label.match(/^(\d+)-(\d+)L?$/);
+                      if (between) return [parseInt(between[1], 10), parseInt(between[2], 10)];
+                      return [0, 0];
+                    };
+                    bandChartData.forEach((row: { name: string; pct: number }) => {
+                      const [lo, hi] = parseRange(row.name || '');
+                      const overlaps =
+                        (lo <= benchMax && hi >= benchMin) ||
+                        (lo >= benchMin && lo <= benchMax) ||
+                        (hi >= benchMin && hi <= benchMax);
+                      if (overlaps) {
+                        if (!benchmarkStartBand) benchmarkStartBand = row.name;
+                        benchmarkEndBand = row.name;
+                      }
+                    });
+                  }
+
+                  const summaryText = (() => {
+                    if (!bandChartData.length) return '';
+                    const belowBand = bandChartData[0];
+                    const atBand =
+                      bandChartData.find((bandRow: { name: string; pct: number }) =>
+                        bandRow.name?.toLowerCase().includes('benchmark')
+                      ) || null;
+                    const aboveBand = bandChartData[bandChartData.length - 1];
+                    const belowPct = belowBand?.pct ?? 0;
+                    const atPct = atBand?.pct ?? 0;
+                    const abovePct = aboveBand?.pct ?? 0;
+                    return `Approximately ${belowPct.toFixed(
+                      0
+                    )}% of students are below the target Lexile band, ${atPct.toFixed(
+                      0
+                    )}% are within the target band, and ${abovePct.toFixed(
+                      0
+                    )}% are above benchmark. Use this to target interventions and stretch goals.`;
+                  })();
+
+                  const lowest = (L as any).min ?? L.p25 ?? L.median ?? 0;
+                  const highest = (L as any).max ?? L.p75 ?? L.median ?? 0;
+                  const atBenchmarkPct = L.atBenchmarkPct ?? 0;
+
+                  return (
+                    <>
+                      {/* KPI cards */}
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
+                        <div className="rounded-lg border border-gray-200 bg-sky-50/50 p-4">
+                          <p className="text-2xl font-bold text-sky-700">{L.median}L</p>
+                          <p className="text-sm text-gray-600">Median Lexile</p>
+                          <p className="text-xs text-gray-500 mt-1">
+                            {benchStr
+                              ? medianAtBench
+                                ? `At/above benchmark (${benchStr})`
+                                : `Below benchmark (${benchStr})`
+                              : `n=${L.n}`}
+                          </p>
+                        </div>
+                        <div className="rounded-lg border border-gray-200 bg-amber-50/50 p-4">
+                          <p className="text-2xl font-bold text-amber-700">{L.p25}L</p>
+                          <p className="text-sm text-gray-600">25th percentile</p>
+                          <p className="text-xs text-gray-500 mt-1">
+                            {p25AtBench === false
+                              ? 'Below benchmark'
+                              : p25AtBench === true
+                              ? 'At/above benchmark'
+                              : ''}
+                          </p>
+                        </div>
+                        <div className="rounded-lg border border-gray-200 bg-emerald-50/50 p-4">
+                          <p className="text-2xl font-bold text-emerald-700">{L.p75}L</p>
+                          <p className="text-sm text-gray-600">75th percentile</p>
+                          <p className="text-xs text-gray-500 mt-1">
+                            {p75AtBench === false
+                              ? 'Below benchmark'
+                              : p75AtBench === true
+                              ? 'At/above benchmark'
+                              : ''}
+                          </p>
+                        </div>
+                      </div>
+
+                      {/* Lexile Distribution – All Selected Sections · Grade X (admin-style) */}
+                      <div className="bg-white border border-gray-200 rounded-lg p-4 shadow-sm mb-6">
+                        <h3 className="text-[13px] font-semibold text-gray-900 mb-1">
+                          Lexile Distribution – All Selected Sections · {selectedGradeLabel}
+                        </h3>
+                        <p className="text-xs text-gray-500 mb-3">
+                          % of students per Lexile band · shaded region = {selectedGradeLabel} benchmark{' '}
+                          {benchStr ? `(${benchStr})` : ''}
+                        </p>
+                        {bandChartData.length ? (
+                          <ResponsiveContainer width="100%" height={260}>
+                            <BarChart data={bandChartData} margin={{ top: 16, right: 12, left: 12, bottom: 32 }}>
+                              {benchmarkStartBand && benchmarkEndBand && (
+                                <ReferenceArea
+                                  x1={benchmarkStartBand}
+                                  x2={benchmarkEndBand}
+                                  y1={0}
+                                  y2={yDomainMax}
+                                  fill="rgba(134,239,172,0.35)"
+                                  stroke="none"
+                                />
+                              )}
+                              <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" vertical={false} />
+                              <XAxis
+                                dataKey="name"
+                                tickLine={false}
+                                axisLine={{ stroke: '#e5e7eb' }}
+                                tick={{ fontSize: 10 }}
+                              />
+                              <YAxis
+                                tickLine={false}
+                                axisLine={{ stroke: '#e5e7eb' }}
+                                tickFormatter={(v) => `${v}%`}
+                                domain={[0, yDomainMax]}
+                                tick={{ fontSize: 11 }}
+                              />
+                              <Tooltip formatter={(v: any) => `${v}%`} />
+                              <Bar dataKey="pct" fill="#38bdf8" radius={[4, 4, 0, 0]} />
+                            </BarChart>
+                          </ResponsiveContainer>
+                        ) : (
+                          <p className="text-sm text-gray-500 py-8 text-center">
+                            No Lexile band distribution data available.
+                          </p>
+                        )}
+                      </div>
+
+                      {/* Lexile Profile card – with box-plot diagram, similar to admin "Lexile Profile" */}
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
+                        <div className="rounded-xl border border-gray-200 bg-white shadow-sm overflow-hidden">
+                          <div className="p-4 pb-3 border-b border-gray-200 flex items-start justify-between gap-2">
+                            <div>
+                              <h3 className="font-semibold text-gray-900 text-[15px]">
+                                {dashboardData?.school_name || 'School'} – Lexile Profile
+                              </h3>
+                              <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-500 mt-0.5">
+                                Score Distribution ({selectedGradeLabel})
+                              </p>
+                            </div>
+                          </div>
+                          <div className="p-4 pt-3">
+                            {/* Box-plot style diagram (independent of benchmark values) */}
+                            {(() => {
+                              const stats = [lowest, L.p25, L.median, L.p75, highest].filter(
+                                (v) => typeof v === 'number' && !Number.isNaN(v)
+                              ) as number[];
+                              if (!stats.length) return null;
+                              const rawMin = Math.min(...stats);
+                              const rawMax = Math.max(...stats);
+                              const LEX_MIN = Math.max(0, Math.floor((rawMin - 100) / 100) * 100);
+                              const LEX_MAX = Math.ceil((rawMax + 200) / 100) * 100;
+                              const range = Math.max(400, LEX_MAX - LEX_MIN);
+                                const step = Math.round(range / 3 / 100) * 100 || 100;
+                              const ticks: number[] = [
+                                  LEX_MIN,
+                                  LEX_MIN + step,
+                                  LEX_MIN + 2 * step,
+                                  LEX_MIN + 3 * step
+                                ].filter((t, i, a) => i === 0 || t !== a[i - 1]);
+                                if (ticks[ticks.length - 1] !== LEX_MAX) ticks.push(LEX_MAX);
+                                const lexileScaleMax = ticks[ticks.length - 1];
+                                const xScale = (v: number) =>
+                                  ((Math.max(LEX_MIN, Math.min(lexileScaleMax, v)) - LEX_MIN) /
+                                    (lexileScaleMax - LEX_MIN)) *
+                                  400;
+                                const boxLeft = xScale(L.p25);
+                                const boxWidth = xScale(L.p75) - boxLeft;
+                              return (
+                                <div className="relative h-16 mb-3">
+                                  <svg
+                                    width="100%"
+                                    height="64"
+                                    viewBox="0 0 400 64"
+                                    preserveAspectRatio="none"
+                                    className="overflow-visible"
+                                  >
+                                    <line
+                                      x1="0"
+                                      y1="32"
+                                      x2="400"
+                                      y2="32"
+                                      stroke="#d1d5db"
+                                      strokeWidth="1"
+                                      strokeDasharray="4 2"
+                                    />
+                                    {ticks.map((tick) => {
+                                      const x = ((tick - LEX_MIN) / (lexileScaleMax - LEX_MIN)) * 400;
+                                      return (
+                                        <g key={tick}>
+                                          <line
+                                            x1={x}
+                                            y1="28"
+                                            x2={x}
+                                            y2="36"
+                                            stroke="#9ca3af"
+                                            strokeWidth="1"
+                                          />
+                                          <text
+                                            x={x}
+                                            y="54"
+                                            fill="#6b7280"
+                                            fontSize="10"
+                                            textAnchor="middle"
+                                          >
+                                            {tick}L
+                                          </text>
+                                        </g>
+                                      );
+                                    })}
+                                    <line
+                                      x1={xScale(lowest)}
+                                      y1="32"
+                                      x2={boxLeft}
+                                      y2="32"
+                                      stroke="#4fc3f7"
+                                      strokeWidth="1.5"
+                                    />
+                                    <rect
+                                      x={boxLeft}
+                                      y="14"
+                                      width={boxWidth}
+                                      height="36"
+                                      fill="rgba(79,195,247,0.35)"
+                                      stroke="#4fc3f7"
+                                      strokeWidth="1.5"
+                                      rx="2"
+                                    />
+                                    <line
+                                      x1={xScale(L.median)}
+                                      y1="14"
+                                      x2={xScale(L.median)}
+                                      y2="50"
+                                      stroke="#1e40af"
+                                      strokeWidth="2"
+                                    />
+                                    <line
+                                      x1={boxLeft + boxWidth}
+                                      y1="32"
+                                      x2={xScale(highest)}
+                                      y2="32"
+                                      stroke="#4fc3f7"
+                                      strokeWidth="1.5"
+                                    />
+                                    <circle cx={xScale(L.median)} cy="32" r="4" fill="#1e40af" />
+                                  </svg>
+                                  <div
+                                    className="absolute top-0 -translate-y-1 -translate-x-1/2 text-center"
+                                    style={{ left: `${(xScale(L.median) / 400) * 100}%` }}
+                                  >
+                                    <span className="text-sm font-bold font-mono text-sky-600">
+                                      {L.median}L
+                                    </span>
+                                  </div>
+                                </div>
+                              );
+                            })()}
+
+                            <div className="grid grid-cols-3 gap-2 text-[11px] mb-4">
+                              <div>
+                                <div className="text-gray-500">Median</div>
+                                <div className="font-mono font-semibold text-gray-900">{L.median}L</div>
+                                <div className="text-gray-500">Lowest</div>
+                                <div className="font-mono text-gray-700">{lowest}L</div>
+                              </div>
+                              <div>
+                                <div className="text-gray-500">25th %</div>
+                                <div className="font-mono font-semibold text-gray-900">{L.p25}L</div>
+                                <div className="text-gray-500">Highest</div>
+                                <div className="font-mono text-gray-700">{highest}L</div>
+                              </div>
+                              <div>
+                                <div className="text-gray-500">75th %</div>
+                                <div className="font-mono font-semibold text-gray-900">{L.p75}L</div>
+                                <div className="text-gray-500">% At benchmark</div>
+                                <div className="font-mono text-sky-600 font-semibold">
+                                  {atBenchmarkPct != null ? `${atBenchmarkPct}%` : '—'}
+                                </div>
+                              </div>
+                            </div>
+                            {summaryText && (
+                              <div className="rounded-lg bg-gray-50 border border-gray-200 p-2.5 text-[11px] text-gray-700 leading-relaxed">
+                                {summaryText}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Grade-wise simple profiles for assigned grades, using aggregate data when available */}
+                        {!selectedGrade && lexileAggregate?.grades?.length ? (
+                          <div className="rounded-xl border border-gray-200 bg-white shadow-sm overflow-hidden">
+                            <div className="p-4 pb-3 border-b border-gray-200">
+                              <h3 className="font-semibold text-gray-900 text-[15px]">
+                                Grade-wise Lexile Profiles
+                              </h3>
+                              <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-500 mt-0.5">
+                                Assigned grades – median vs benchmark
+                              </p>
+                            </div>
+                            <div className="p-4 pt-3 space-y-3 max-h-72 overflow-y-auto">
+                              {(() => {
+                                const assigned = (dashboardData?.assigned_grades || []) as Array<{
+                                  id: number;
+                                  name: string;
+                                  display_name?: string;
+                                  grade_level?: number | null;
+                                }>;
+                                const allowedLevels = new Set(
+                                  assigned
+                                    .map((g) => g.grade_level)
+                                    .filter((v) => v != null) as number[]
+                                );
+                                const allowedNames = new Set(
+                                  assigned.map(
+                                    (g) => g.display_name || g.name || String(g.id)
+                                  )
+                                );
+                                const rows = lexileAggregate.grades.filter((g) => {
+                                  if (allowedLevels.size && g.gradeLevel != null) {
+                                    if (allowedLevels.has(g.gradeLevel)) return true;
+                                  }
+                                  return allowedNames.has(g.displayName);
+                                });
+                                return rows.map((g: {
+                                  displayName: string;
+                                  benchmarkFloor: number;
+                                  district: { median: number | null; atBenchmarkPct: number | null };
+                                }) => (
+                                  <div
+                                    key={g.displayName}
+                                    className="border border-gray-100 rounded-lg px-3 py-2 text-[11px] flex items-center justify-between gap-3"
+                                  >
+                                    <div>
+                                      <div className="text-xs font-semibold text-gray-800">
+                                        {g.displayName}
+                                      </div>
+                                      <div className="text-[10px] text-gray-500">
+                                        Benchmark floor {g.benchmarkFloor}L
+                                      </div>
+                                    </div>
+                                    <div className="flex items-center gap-4">
+                                      <div className="text-right">
+                                        <div className="text-gray-500">Median</div>
+                                        <div className="font-mono font-semibold text-gray-900">
+                                          {g.district.median != null ? `${g.district.median}L` : '—'}
+                                        </div>
+                                      </div>
+                                      <div className="text-right">
+                                        <div className="text-gray-500">% At bench.</div>
+                                        <div className="font-mono font-semibold text-sky-600">
+                                          {g.district.atBenchmarkPct != null
+                                            ? `${g.district.atBenchmarkPct}%`
+                                            : '—'}
+                                        </div>
+                                      </div>
+                                    </div>
+                                  </div>
+                                ));
+                              })()}
+                            </div>
+                          </div>
+                        ) : null}
+                      </div>
+
+                      {/* Lexile Growth Over Time – Grade X */}
+                      <div className="bg-white border border-gray-200 rounded-lg p-4 shadow-sm">
+                        <h3 className="text-[13px] font-semibold text-gray-900 mb-0.5">
+                          Lexile Growth Over Time{selectedGradeLabel ? ` – ${selectedGradeLabel}` : ''}
+                        </h3>
+                        <p className="text-[11px] text-gray-500 mb-3">
+                          Median Lexile score across assessment periods
+                        </p>
+                        {selectedGrade == null ? (
+                          <p className="text-xs text-gray-500 py-6">
+                            Select exactly one grade to see growth over time.
+                          </p>
+                        ) : lexileGrowthLoading ? (
+                          <p className="text-xs text-gray-500 py-6">Loading growth trend…</p>
+                        ) : !lexileGrowthData || !(lexileGrowthData.periods?.length ?? 0) ? (
+                          <p className="text-xs text-gray-500 py-6">
+                            No growth-over-time data available for this grade yet.
+                          </p>
+                        ) : (
+                          (() => {
+                            const benchmarkFloor = lexileGrowthData?.benchmarkFloor ?? null;
+                            const periods = lexileGrowthData.periods || [];
+                            const growthChartData = periods.map((p) => ({
+                              period: p.label,
+                              median: p.district?.median ?? null,
+                              benchmark: benchmarkFloor
+                            }));
+
+                            const allVals: number[] = [];
+                            growthChartData.forEach((row) => {
+                              ['median', 'benchmark'].forEach((k) => {
+                                const v = (row as any)[k];
+                                if (typeof v === 'number' && !Number.isNaN(v)) allVals.push(v);
+                              });
+                            });
+                            const minV = allVals.length ? Math.min(...allVals) : 0;
+                            const maxV = allVals.length ? Math.max(...allVals) : 1000;
+                            const yMin = Math.max(0, Math.floor((minV - 50) / 50) * 50);
+                            const yMax = Math.ceil((maxV + 50) / 50) * 50;
+
+                            return (
+                              <ResponsiveContainer width="100%" height={220}>
+                                <LineChart data={growthChartData} margin={{ top: 8, right: 8, left: 8, bottom: 24 }}>
+                                  <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
+                                  <XAxis
+                                    dataKey="period"
+                                    tick={{ fontSize: 10 }}
+                                    axisLine={{ stroke: '#e5e7eb' }}
+                                    tickLine={{ stroke: '#e5e7eb' }}
+                                  />
+                                  <YAxis
+                                    domain={[yMin, yMax]}
+                                    tick={{ fontSize: 10 }}
+                                    axisLine={{ stroke: '#e5e7eb' }}
+                                    tickLine={{ stroke: '#e5e7eb' }}
+                                  />
+                                  <Tooltip formatter={(v: any) => `${v}L`} />
+                                  <Legend wrapperStyle={{ fontSize: 11 }} />
+                                  <Line
+                                    type="monotone"
+                                    dataKey="median"
+                                    name="Median Lexile"
+                                    stroke="#2563eb"
+                                    strokeWidth={2}
+                                    dot={{ r: 3 }}
+                                    connectNulls
+                                    isAnimationActive={false}
+                                  />
+                                  {benchmarkFloor != null && (
+                                    <Line
+                                      type="monotone"
+                                      dataKey="benchmark"
+                                      name="Benchmark floor"
+                                      stroke="#f59e0b"
+                                      strokeWidth={2}
+                                      strokeDasharray="6 4"
+                                      dot={{ r: 2 }}
+                                      connectNulls
+                                      isAnimationActive={false}
+                                    />
+                                  )}
+                                </LineChart>
+                              </ResponsiveContainer>
+                            );
+                          })()
+                        )}
+                      </div>
+                    </>
+                  );
+                })()
+              )}
+            </div>
+          </div>
+        )}
+
         {/* Reports View */}
         {activeView === 'reports' && (
           <>
@@ -2871,7 +3741,7 @@ const TeacherDashboard: React.FC = () => {
                                   if (report.student?.id && report.id) {
                                     setSelectedStudentForReport(report.student.id);
                                     setSelectedAssessment(report.id);
-                                    setActiveView('detailed-reports');
+                                    handleViewChange('detailed-reports');
                                     // Wait for state to update, then load report
                                     setTimeout(async () => {
                                       setLoadingDetailedReport(true);

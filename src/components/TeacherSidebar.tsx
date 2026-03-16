@@ -7,20 +7,24 @@ import {
   Menu,
   ArrowLeft,
   GraduationCap,
-  ChevronRight
+  ChevronRight,
+  Layers,
+  BookMarked
 } from 'lucide-react';
 
 interface TeacherSidebarProps {
-  activeView: 'overview' | 'comparison' | 'reports' | 'competencies' | 'detailed-reports';
-  onViewChange: (view: 'overview' | 'comparison' | 'reports' | 'competencies' | 'detailed-reports') => void;
+  activeView: 'overview' | 'comparison' | 'reports' | 'competencies' | 'dok' | 'lexile' | 'detailed-reports';
+  onViewChange: (view: 'overview' | 'comparison' | 'reports' | 'competencies' | 'dok' | 'lexile' | 'detailed-reports') => void;
   sidebarOpen: boolean;
   setSidebarOpen: (open: boolean) => void;
 }
 
-const navItems: { id: 'overview' | 'comparison' | 'reports' | 'competencies' | 'detailed-reports'; label: string; shortLabel: string; icon: React.ElementType; description: string }[] = [
+const navItems: { id: 'overview' | 'comparison' | 'reports' | 'competencies' | 'dok' | 'lexile' | 'detailed-reports'; label: string; shortLabel: string; icon: React.ElementType; description: string }[] = [
   { id: 'overview', label: 'Dashboard', shortLabel: 'Dashboard', icon: LayoutDashboard, description: 'Overview of your assigned grades & students' },
   { id: 'reports', label: 'Assessments', shortLabel: 'Assessments', icon: ClipboardList, description: 'View all assessment submissions' },
   { id: 'competencies', label: 'Competencies', shortLabel: 'Competencies', icon: TrendingUp, description: 'Competency health & framework insights' },
+  { id: 'dok', label: 'DOK Levels', shortLabel: 'DOK', icon: Layers, description: 'Depth of Knowledge performance across levels' },
+  { id: 'lexile', label: 'Lexile Level', shortLabel: 'Lexile', icon: BookMarked, description: 'Lexile performance vs benchmarks' },
   { id: 'comparison', label: 'Comparative Reports', shortLabel: 'Compare', icon: TrendingUp, description: 'Compare student performance across subjects' },
   { id: 'detailed-reports', label: 'Submissions & Answers', shortLabel: 'Answers', icon: FileQuestion, description: 'Question-by-question review of each submission' }
 ];

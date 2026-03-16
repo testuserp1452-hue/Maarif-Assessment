@@ -2,6 +2,8 @@ import { executeQuery } from '../config/database.js';
 import {
   getDokReport,
   getLexileDistributionReport,
+  getLexileAggregateReport,
+  getLexileGrowthOverTimeReport,
   getDifficultyBandReport,
   getCompetencyMasteryReport
 } from './adminController.js';
@@ -183,6 +185,64 @@ export const getTeacherLexileDistribution = async (req, res) => {
   } catch (error) {
     console.error('Error in getTeacherLexileDistribution:', error);
     return res.status(500).json({ error: 'Failed to fetch Lexile distribution' });
+  }
+};
+
+// Teacher-scoped wrapper around admin Lexile aggregate report (across grades for teacher's school)
+export const getTeacherLexileAggregate = async (req, res) => {
+  try {
+    const user = req.user;
+    if (!user || user.role !== 'teacher') {
+      return res.status(403).json({ error: 'Access denied', code: 'ACCESS_DENIED' });
+    }
+
+    // Force scope to teacher's school, ignore any incoming schoolIds/gradeIds
+    delete req.query.schoolIds;
+    delete req.query.gradeIds;
+    req.query.schoolId = user.school_id;
+
+    // Let subjectId flow through (defaults to English/Reading in admin controller if missing)
+    return getLexileAggregateReport(req, res);
+  } catch (error) {
+    console.error('Error in getTeacherLexileAggregate:', error);
+    return res.status(500).json({ error: 'Failed to fetch Lexile aggregate' });
+  }
+};
+
+// Teacher-scoped wrapper around admin Lexile growth over time report (single grade, teacher's school)
+export const getTeacherLexileGrowthOverTime = async (req, res) => {
+  try {
+    const user = req.user;
+    if (!user || user.role !== 'teacher') {
+      return res.status(403).json({ error: 'Access denied', code: 'ACCESS_DENIED' });
+    }
+
+    const teacherId = user.id;
+    const { gradeId } = req.query;
+
+    if (!gradeId) {
+      return res.json({ gradeLevel: null, benchmarkFloor: null, benchmarkTarget: null, periods: [] });
+    }
+
+    // Ensure teacher is assigned to this grade
+    const gradeCheck = await executeQuery(
+      'SELECT 1 FROM teacher_grade_assignments WHERE teacher_id = ? AND grade_id = ? LIMIT 1',
+      [teacherId, gradeId]
+    );
+    if (gradeCheck.length === 0) {
+      return res.status(403).json({ error: 'Access denied to this grade', code: 'ACCESS_DENIED' });
+    }
+
+    // Scope to teacher's school; ignore any incoming schoolIds/gradeIds
+    delete req.query.schoolIds;
+    delete req.query.gradeIds;
+    req.query.schoolId = user.school_id;
+    req.query.gradeId = gradeId;
+
+    return getLexileGrowthOverTimeReport(req, res);
+  } catch (error) {
+    console.error('Error in getTeacherLexileGrowthOverTime:', error);
+    return res.status(500).json({ error: 'Failed to fetch Lexile growth over time' });
   }
 };
 

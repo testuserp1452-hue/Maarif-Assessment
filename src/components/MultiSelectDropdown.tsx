@@ -75,10 +75,12 @@ const MultiSelectDropdown: React.FC<MultiSelectDropdownProps> = ({
 
   return (
     <div className="relative" ref={dropdownRef}>
-      <label className="block text-sm font-medium text-gray-700 mb-2 flex items-center space-x-2">
-        {icon}
-        <span>{label}</span>
-      </label>
+      {label && (
+        <label className="block text-sm font-medium text-gray-700 mb-2 flex items-center space-x-2">
+          {icon}
+          <span>{label}</span>
+        </label>
+      )}
       <button
         type="button"
         onClick={() => !disabled && setIsOpen(!isOpen)}

@@ -1070,6 +1070,48 @@ export const teacherDashboardAPI = {
     };
   },
 
+  getLexileAggregate: async (filters?: { subjectId?: number }) => {
+    const params = new URLSearchParams();
+    if (filters?.subjectId) params.append('subjectId', filters.subjectId.toString());
+    const q = params.toString();
+    const response = await api.get(q ? `/teacher/lexile-aggregate?${q}` : '/teacher/lexile-aggregate');
+    return response.data as {
+      grades: Array<{
+        gradeId: number | null;
+        gradeLevel: number;
+        displayName: string;
+        benchmarkMin: number;
+        benchmarkMax: number;
+        benchmarkFloor: number;
+        benchmarkTarget: number;
+        district: { n: number; median: number | null; atBenchmarkPct: number | null };
+        bySchool: Array<{ schoolId: number; schoolName: string; n: number; median: number | null; atBenchmarkPct: number }>;
+      }>;
+      totalStudentsEla: number;
+      message?: string;
+    };
+  },
+
+  getLexileGrowthOverTime: async (filters: { gradeId: number; subjectId?: number }) => {
+    const params = new URLSearchParams();
+    params.append('gradeId', filters.gradeId.toString());
+    if (filters.subjectId) params.append('subjectId', filters.subjectId.toString());
+    const q = params.toString();
+    const response = await api.get(`/teacher/lexile-growth?${q}`);
+    return response.data as {
+      gradeLevel: number | null;
+      benchmarkFloor: number | null;
+      benchmarkTarget: number | null;
+      periods: Array<{
+        year: number;
+        assessmentPeriod: string;
+        label: string;
+        district: { n: number; median: number | null };
+      }>;
+      message?: string;
+    };
+  },
+
   getDifficultyBandReport: async (filters?: { gradeId?: number; subjectId?: number }) => {
     const params = new URLSearchParams();
     if (filters?.gradeId) params.append('gradeId', filters.gradeId.toString());

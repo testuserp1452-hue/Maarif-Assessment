@@ -11,6 +11,8 @@ import {
   getTeacherCompetencyHeatmap,
   getTeacherDokOverview,
   getTeacherLexileDistribution,
+  getTeacherLexileAggregate,
+  getTeacherLexileGrowthOverTime,
   getTeacherDifficultyBandReport,
   getTeacherCompetencyMastery,
   getTeacherCompetencyFrameworks
@@ -31,6 +33,8 @@ router.get('/band-distribution-by-section', getTeacherBandDistributionBySection)
 router.get('/competency-heatmap', getTeacherCompetencyHeatmap);
 router.get('/dok-report', getTeacherDokOverview);
 router.get('/lexile-distribution', getTeacherLexileDistribution);
+router.get('/lexile-aggregate', getTeacherLexileAggregate);
+router.get('/lexile-growth', getTeacherLexileGrowthOverTime);
 router.get('/difficulty-band-report', getTeacherDifficultyBandReport);
 router.get('/competency-mastery', getTeacherCompetencyMastery);
 router.get('/competency-frameworks', getTeacherCompetencyFrameworks);
