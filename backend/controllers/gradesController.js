@@ -378,6 +378,24 @@ export const getGradeSections = async (req, res) => {
       });
     }
 
+    // Check if grade_sections table exists
+    try {
+      const tableCheck = await executeQuery(`
+        SELECT TABLE_NAME 
+        FROM INFORMATION_SCHEMA.TABLES 
+        WHERE TABLE_SCHEMA = DATABASE() 
+        AND TABLE_NAME = 'grade_sections'
+      `);
+      
+      if (tableCheck.length === 0) {
+        // Table doesn't exist, return empty array
+        return res.json([]);
+      }
+    } catch (e) {
+      // If we can't check, assume table doesn't exist
+      return res.json([]);
+    }
+
     const sections = await executeQuery(
       'SELECT id, grade_id, name, display_name, description, is_active, created_at FROM grade_sections WHERE grade_id = ? ORDER BY name ASC',
       [id]
@@ -386,6 +404,10 @@ export const getGradeSections = async (req, res) => {
     res.json(sections);
   } catch (error) {
     console.error('Error fetching grade sections:', error);
+    // If it's a table doesn't exist error, return empty array instead of error
+    if (error.code === 'ER_NO_SUCH_TABLE' || error.code === 'ER_BAD_TABLE_ERROR') {
+      return res.json([]);
+    }
     res.status(500).json({
       error: 'Failed to fetch grade sections',
       code: 'FETCH_GRADE_SECTIONS_ERROR'

@@ -3889,26 +3889,65 @@ export const createStudent = async (req, res) => {
     // Hash password
     const hashedPassword = await bcrypt.hash(password, 10);
 
-    // Insert new student
-    const result = await executeQuery(
-      'INSERT INTO users (username, password, first_name, last_name, role, school_id, grade_id, grade_section_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-      [username, hashedPassword, firstName, lastName, 'student', schoolId, gradeId, gradeSectionId || null]
-    );
+    // Check if grade_section_id column exists in users table
+    let hasGradeSectionColumn = false;
+    try {
+      const columnCheck = await executeQuery(`
+        SELECT COLUMN_NAME 
+        FROM INFORMATION_SCHEMA.COLUMNS 
+        WHERE TABLE_SCHEMA = DATABASE() 
+        AND TABLE_NAME = 'users' 
+        AND COLUMN_NAME = 'grade_section_id'
+      `);
+      hasGradeSectionColumn = columnCheck.length > 0;
+    } catch (e) {
+      // If we can't check, assume it doesn't exist
+      hasGradeSectionColumn = false;
+    }
+
+    // Insert new student - conditionally include grade_section_id if column exists
+    let result;
+    if (hasGradeSectionColumn) {
+      result = await executeQuery(
+        'INSERT INTO users (username, password, first_name, last_name, role, school_id, grade_id, grade_section_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        [username, hashedPassword, firstName, lastName, 'student', schoolId, gradeId, gradeSectionId || null]
+      );
+    } else {
+      result = await executeQuery(
+        'INSERT INTO users (username, password, first_name, last_name, role, school_id, grade_id) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        [username, hashedPassword, firstName, lastName, 'student', schoolId, gradeId]
+      );
+    }
 
     // Get the created student with school and grade info
-    const newStudents = await executeQuery(`
-      SELECT 
-        u.id, u.username, u.first_name, u.last_name, u.role, u.created_at,
-        s.name as school_name, s.id as school_id,
-        g.display_name as grade_name, g.id as grade_id, g.grade_level,
-        u.grade_section_id,
-        gs.display_name as grade_section_name
-      FROM users u
-      LEFT JOIN schools s ON u.school_id = s.id
-      LEFT JOIN grades g ON u.grade_id = g.id
-      LEFT JOIN grade_sections gs ON u.grade_section_id = gs.id
-      WHERE u.id = ?
-    `, [result.insertId]);
+    // Conditionally include grade_section_id in SELECT if column exists
+    let newStudents;
+    if (hasGradeSectionColumn) {
+      newStudents = await executeQuery(`
+        SELECT 
+          u.id, u.username, u.first_name, u.last_name, u.role, u.created_at,
+          s.name as school_name, s.id as school_id,
+          g.display_name as grade_name, g.id as grade_id, g.grade_level,
+          u.grade_section_id,
+          gs.display_name as grade_section_name
+        FROM users u
+        LEFT JOIN schools s ON u.school_id = s.id
+        LEFT JOIN grades g ON u.grade_id = g.id
+        LEFT JOIN grade_sections gs ON u.grade_section_id = gs.id
+        WHERE u.id = ?
+      `, [result.insertId]);
+    } else {
+      newStudents = await executeQuery(`
+        SELECT 
+          u.id, u.username, u.first_name, u.last_name, u.role, u.created_at,
+          s.name as school_name, s.id as school_id,
+          g.display_name as grade_name, g.id as grade_id, g.grade_level
+        FROM users u
+        LEFT JOIN schools s ON u.school_id = s.id
+        LEFT JOIN grades g ON u.grade_id = g.id
+        WHERE u.id = ?
+      `, [result.insertId]);
+    }
 
     res.status(201).json({
       message: 'Student created successfully',

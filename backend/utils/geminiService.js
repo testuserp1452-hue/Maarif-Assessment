@@ -1784,6 +1784,853 @@ function getFallbackInterpretation(competencyName, finalScore) {
  * @param {string} [params.context.subjectName] - e.g. ELA
  * @returns {Promise<string>} - 1-2 sentences: actionable recommendation or suggestion
  */
+// Generate AI analysis for overall performance
+export async function generateOverallPerformanceAnalysis({ schools }) {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey || !schools || schools.length === 0) return null;
+
+  try {
+    const genAI = new GoogleGenerativeAI(apiKey);
+    
+    // Calculate detailed statistics
+    const schoolData = schools.map(s => ({
+      name: s.schoolName,
+      averageScore: s.averageRITScore,
+      studentCount: s.studentCount,
+      assessmentCount: s.assessmentCount,
+      minScore: s.minScore,
+      maxScore: s.maxScore,
+      scoreRange: s.maxScore - s.minScore
+    }));
+
+    const topSchool = schoolData.reduce((a, b) => a.averageScore > b.averageScore ? a : b);
+    const bottomSchool = schoolData.reduce((a, b) => a.averageScore < b.averageScore ? a : b);
+    const avgScore = (schoolData.reduce((sum, s) => sum + s.averageScore, 0) / schoolData.length).toFixed(1);
+    const performanceGap = (topSchool.averageScore - bottomSchool.averageScore).toFixed(1);
+    const totalStudents = schoolData.reduce((sum, s) => sum + s.studentCount, 0);
+    const totalAssessments = schoolData.reduce((sum, s) => sum + s.assessmentCount, 0);
+    const avgAssessmentsPerStudent = (totalAssessments / totalStudents).toFixed(1);
+
+    const prompt = `You are an expert educational analyst. Analyze the following ACTUAL overall performance data for ${schools.length} schools.
+
+**CRITICAL: Use ONLY the actual numbers provided. Reference specific school names and exact scores.**
+
+**School Performance Data:**
+${schoolData.map(s => `- ${s.name}: 
+  * Average Growth Metric Score: ${s.averageScore}
+  * Total Students: ${s.studentCount}
+  * Total Assessments: ${s.assessmentCount}
+  * Score Range: ${s.minScore} - ${s.maxScore} (Range: ${s.scoreRange} points)`).join('\n\n')}
+
+**Calculated Statistics:**
+- Top Performing School: ${topSchool.name} with ${topSchool.averageScore} growth metric points
+- Lowest Performing School: ${bottomSchool.name} with ${bottomSchool.averageScore} growth metric points
+- Performance Gap: ${performanceGap} points difference
+- Average Score Across All Schools: ${avgScore} growth metric points
+- Total Students: ${totalStudents}
+- Total Assessments: ${totalAssessments}
+- Average Assessments per Student: ${avgAssessmentsPerStudent}
+
+**Your Analysis Must:**
+1. Compare schools using ACTUAL numbers (mention specific school names and their exact scores)
+2. Calculate and mention the performance gap between top and bottom schools
+3. Reference the average score and how each school compares to it
+4. Analyze score ranges and what they indicate about consistency
+5. Be specific about the differences in points
+
+Return ONLY a JSON object with:
+{
+  "analysis": "3-4 sentence detailed analysis. MUST include specific school names, exact scores, and the ${performanceGap}-point gap. Example: '${topSchool.name} leads with an average growth metric score of ${topSchool.averageScore}, ${(topSchool.averageScore - parseFloat(avgScore)).toFixed(1)} points above the overall average of ${avgScore}. ${bottomSchool.name} shows the lowest performance at ${bottomSchool.averageScore} growth metric points, ${(parseFloat(avgScore) - bottomSchool.averageScore).toFixed(1)} points below average. This creates a ${performanceGap}-point performance gap between the highest and lowest performing schools.'",
+  "keyInsight": "One specific, data-driven insight with actual numbers. Example: 'The ${performanceGap}-point performance gap between ${topSchool.name} and ${bottomSchool.name} represents a ${((performanceGap / parseFloat(avgScore)) * 100).toFixed(1)}% difference relative to the average score of ${avgScore}.'"
+}`;
+
+    let model;
+    let result;
+    let response;
+    let text;
+    
+    try {
+      model = genAI.getGenerativeModel({ model: 'gemini-2.5-flash-lite' });
+      result = await model.generateContent(prompt);
+      response = await result.response;
+      text = response.text();
+    } catch (e) {
+      if (e.message?.includes('not found') || e.message?.includes('404')) {
+        try {
+          model = genAI.getGenerativeModel({ model: 'gemini-1.5-flash' });
+          result = await model.generateContent(prompt);
+          response = await result.response;
+          text = response.text();
+        } catch (e2) {
+          throw e2;
+        }
+      } else {
+        throw e;
+      }
+    }
+
+    const jsonText = text.trim().replace(/```json\n?/g, '').replace(/```\n?/g, '').trim();
+    return JSON.parse(jsonText);
+  } catch (err) {
+    console.error('Error generating overall performance analysis:', err);
+    const topSchool = schools.reduce((a, b) => a.averageRITScore > b.averageRITScore ? a : b);
+    const bottomSchool = schools.reduce((a, b) => a.averageRITScore < b.averageRITScore ? a : b);
+    const avgScore = (schools.reduce((sum, s) => sum + s.averageRITScore, 0) / schools.length).toFixed(1);
+    const performanceGap = (topSchool.averageRITScore - bottomSchool.averageRITScore).toFixed(1);
+    const gapPercent = ((performanceGap / parseFloat(avgScore)) * 100).toFixed(1);
+    
+    return {
+      analysis: `${topSchool.schoolName} leads with an average growth metric score of ${topSchool.averageRITScore}, ${(topSchool.averageRITScore - parseFloat(avgScore)).toFixed(1)} points above the overall average of ${avgScore}. ${bottomSchool.schoolName} shows the lowest performance at ${bottomSchool.averageRITScore} growth metric points, ${(parseFloat(avgScore) - bottomSchool.averageRITScore).toFixed(1)} points below average. This creates a ${performanceGap}-point performance gap between the highest and lowest performing schools.`,
+      keyInsight: `The ${performanceGap}-point performance gap between ${topSchool.schoolName} and ${bottomSchool.schoolName} represents a ${gapPercent}% difference relative to the average score of ${avgScore}.`
+    };
+  }
+}
+
+// Generate AI analysis for growth metrics
+export async function generateGrowthMetricsAnalysis({ growthMetrics }) {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey || !growthMetrics || growthMetrics.length === 0) return null;
+
+  try {
+    const genAI = new GoogleGenerativeAI(apiKey);
+    const validGrowth = growthMetrics.filter(g => g.growth !== null && g.boyAvg !== null && g.eoyAvg !== null);
+    
+    if (validGrowth.length === 0) return null;
+
+    // Calculate detailed statistics
+    const growthData = validGrowth.map(g => {
+      const growthPercent = g.boyAvg ? ((g.growth / g.boyAvg) * 100) : 0;
+      const eoyPercentChange = g.boyAvg ? (((g.eoyAvg - g.boyAvg) / g.boyAvg) * 100) : 0;
+      return {
+        name: g.schoolName,
+        boyAvg: g.boyAvg,
+        eoyAvg: g.eoyAvg,
+        growth: g.growth,
+        growthPercent: growthPercent.toFixed(1),
+        eoyPercentChange: eoyPercentChange.toFixed(1),
+        isPositive: g.growth > 0,
+        isNegative: g.growth < 0,
+        isNeutral: g.growth === 0
+      };
+    });
+
+    // Calculate comparative statistics
+    const bestGrowth = growthData.reduce((a, b) => parseFloat(a.growthPercent) > parseFloat(b.growthPercent) ? a : b);
+    const worstGrowth = growthData.reduce((a, b) => parseFloat(a.growthPercent) < parseFloat(b.growthPercent) ? a : b);
+    const avgGrowth = (growthData.reduce((sum, g) => sum + g.growth, 0) / growthData.length).toFixed(1);
+    const avgGrowthPercent = (growthData.reduce((sum, g) => sum + parseFloat(g.growthPercent), 0) / growthData.length).toFixed(1);
+    const positiveGrowthCount = growthData.filter(g => g.isPositive).length;
+    const negativeGrowthCount = growthData.filter(g => g.isNegative).length;
+    const growthGap = (bestGrowth.growth - worstGrowth.growth).toFixed(1);
+
+    const prompt = `You are an expert educational analyst. Analyze the following ACTUAL growth metrics data (Beginning of Year to End of Year) for ${growthData.length} schools. 
+
+**CRITICAL: Use ONLY the actual numbers provided. Reference specific school names and exact values.**
+
+**Growth Metrics Data (BOY to EOY):**
+${growthData.map(g => `- ${g.name}: 
+  * Beginning of Year (BOY): ${g.boyAvg} growth metric points
+  * End of Year (EOY): ${g.eoyAvg} growth metric points
+  * Absolute Growth: ${g.growth >= 0 ? '+' : ''}${g.growth} growth metric points
+  * Growth Percentage: ${g.growthPercent}% (relative to BOY baseline)
+  * EOY Change: ${g.eoyPercentChange}% increase from BOY`).join('\n\n')}
+
+**Calculated Statistics:**
+- Average Growth Across All Schools: ${avgGrowth} growth metric points (${avgGrowthPercent}% average)
+- Best Performing School: ${bestGrowth.name} with ${bestGrowth.growth >= 0 ? '+' : ''}${bestGrowth.growth} points (${bestGrowth.growthPercent}% growth)
+- Lowest Growth School: ${worstGrowth.name} with ${worstGrowth.growth >= 0 ? '+' : ''}${worstGrowth.growth} points (${worstGrowth.growthPercent}% growth)
+- Growth Gap: ${growthGap} points difference between best and worst
+- Schools with Positive Growth: ${positiveGrowthCount} out of ${growthData.length}
+- Schools with Negative Growth: ${negativeGrowthCount} out of ${growthData.length}
+
+**Your Analysis Must:**
+1. Compare schools using ACTUAL numbers (mention specific school names and their exact growth values)
+2. Identify which school shows the strongest/weakest growth and by how many points/percentages
+3. Calculate and mention the growth gap between schools
+4. Analyze growth patterns (e.g., "School A improved by X points while School B declined by Y points")
+5. Reference the percentage changes and absolute point changes
+6. Be specific about BOY vs EOY comparisons
+
+Return ONLY a JSON object with:
+{
+  "analysis": "3-4 sentence detailed analysis comparing growth patterns. MUST include specific school names, exact growth values (points and percentages), and comparisons. Example: '${bestGrowth.name} demonstrates the strongest growth, improving from ${bestGrowth.boyAvg} to ${bestGrowth.eoyAvg} growth metric points, representing a ${bestGrowth.growthPercent}% increase. In contrast, ${worstGrowth.name} shows ${worstGrowth.growth >= 0 ? 'minimal' : 'negative'} growth of ${worstGrowth.growth >= 0 ? '+' : ''}${worstGrowth.growth} points (${worstGrowth.growthPercent}%), creating a ${growthGap}-point performance gap.'",
+  "keyInsight": "One specific, data-driven insight. MUST include actual numbers. Example: 'The ${growthGap}-point growth gap between ${bestGrowth.name} and ${worstGrowth.name} indicates significant variability in instructional effectiveness across schools.'"
+}`;
+
+    let model;
+    let result;
+    let response;
+    let text;
+    
+    try {
+      model = genAI.getGenerativeModel({ model: 'gemini-2.5-flash-lite' });
+      result = await model.generateContent(prompt);
+      response = await result.response;
+      text = response.text();
+    } catch (e) {
+      if (e.message?.includes('not found') || e.message?.includes('404')) {
+        try {
+          model = genAI.getGenerativeModel({ model: 'gemini-1.5-flash' });
+          result = await model.generateContent(prompt);
+          response = await result.response;
+          text = response.text();
+        } catch (e2) {
+          throw e2;
+        }
+      } else {
+        throw e;
+      }
+    }
+
+    const jsonText = text.trim().replace(/```json\n?/g, '').replace(/```\n?/g, '').trim();
+    const parsed = JSON.parse(jsonText);
+    return parsed;
+  } catch (err) {
+    console.error('Error generating growth metrics analysis:', err);
+    // Enhanced fallback with detailed calculations
+    const validGrowth = growthMetrics.filter(g => g.growth !== null && g.boyAvg !== null && g.eoyAvg !== null);
+    if (validGrowth.length === 0) return null;
+    
+    const bestGrowth = validGrowth.reduce((a, b) => (a.growth || 0) > (b.growth || 0) ? a : b);
+    const worstGrowth = validGrowth.reduce((a, b) => (a.growth || 0) < (b.growth || 0) ? a : b);
+    const avgGrowth = (validGrowth.reduce((sum, g) => sum + (g.growth || 0), 0) / validGrowth.length).toFixed(1);
+    const bestGrowthPercent = bestGrowth.boyAvg ? ((bestGrowth.growth / bestGrowth.boyAvg) * 100).toFixed(1) : '0';
+    const worstGrowthPercent = worstGrowth.boyAvg ? ((worstGrowth.growth / worstGrowth.boyAvg) * 100).toFixed(1) : '0';
+    const growthGap = (bestGrowth.growth - worstGrowth.growth).toFixed(1);
+    
+    return {
+      analysis: `${bestGrowth.schoolName} demonstrates the strongest growth, improving from ${bestGrowth.boyAvg} to ${bestGrowth.eoyAvg} growth metric points, representing a ${bestGrowthPercent}% increase (${bestGrowth.growth >= 0 ? '+' : ''}${bestGrowth.growth} points). In contrast, ${worstGrowth.schoolName} shows ${worstGrowth.growth >= 0 ? 'minimal' : 'negative'} growth of ${worstGrowth.growth >= 0 ? '+' : ''}${worstGrowth.growth} points (${worstGrowthPercent}%), creating a ${growthGap}-point performance gap. The average growth across all schools is ${avgGrowth} growth metric points.`,
+      keyInsight: `The ${growthGap}-point growth gap between ${bestGrowth.schoolName} (${bestGrowth.growth >= 0 ? '+' : ''}${bestGrowth.growth} points) and ${worstGrowth.schoolName} (${worstGrowth.growth >= 0 ? '+' : ''}${worstGrowth.growth} points) indicates significant variability in student progress across schools.`
+    };
+  }
+}
+
+// Generate AI analysis for DOK levels
+export async function generateDOKAnalysis({ dokLevels }) {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey || !dokLevels || dokLevels.length === 0) return null;
+
+  try {
+    const genAI = new GoogleGenerativeAI(apiKey);
+    const dokData = dokLevels.map(d => {
+      const dok1 = d.dokLevels.find(dl => dl.dokLevel === 1)?.pct || 0;
+      const dok2 = d.dokLevels.find(dl => dl.dokLevel === 2)?.pct || 0;
+      const dok3 = d.dokLevels.find(dl => dl.dokLevel === 3)?.pct || 0;
+      const dok4 = d.dokLevels.find(dl => dl.dokLevel === 4)?.pct || 0;
+      const avgDOK = ((dok1 + dok2 + dok3 + dok4) / 4).toFixed(1);
+      const highDOK = ((dok3 + dok4) / 2).toFixed(1);
+      return {
+        name: d.schoolName,
+        dok1,
+        dok2,
+        dok3,
+        dok4,
+        avgDOK,
+        highDOK
+      };
+    });
+
+    // Calculate comparative statistics
+    const bestDOK3 = dokData.reduce((a, b) => a.dok3 > b.dok3 ? a : b);
+    const worstDOK3 = dokData.reduce((a, b) => a.dok3 < b.dok3 ? a : b);
+    const bestDOK4 = dokData.reduce((a, b) => a.dok4 > b.dok4 ? a : b);
+    const worstDOK4 = dokData.reduce((a, b) => a.dok4 < b.dok4 ? a : b);
+    const avgDOK3 = (dokData.reduce((sum, d) => sum + d.dok3, 0) / dokData.length).toFixed(1);
+    const avgDOK4 = (dokData.reduce((sum, d) => sum + d.dok4, 0) / dokData.length).toFixed(1);
+    const avgHighDOK = (dokData.reduce((sum, d) => sum + parseFloat(d.highDOK), 0) / dokData.length).toFixed(1);
+    const dok3Gap = (bestDOK3.dok3 - worstDOK3.dok3).toFixed(1);
+    const dok4Gap = (bestDOK4.dok4 - worstDOK4.dok4).toFixed(1);
+
+    const prompt = `You are an expert educational analyst. Analyze the following ACTUAL DOK (Depth of Knowledge) level performance data for ${dokData.length} schools.
+
+**CRITICAL: Use ONLY the actual percentages provided. Reference specific school names and exact values.**
+
+**DOK Level Performance (% Correct Answers):**
+${dokData.map(d => `- ${d.name}: 
+  * DOK Level 1 (Recall): ${d.dok1}%
+  * DOK Level 2 (Skills/Concepts): ${d.dok2}%
+  * DOK Level 3 (Strategic Thinking): ${d.dok3}%
+  * DOK Level 4 (Extended Thinking): ${d.dok4}%
+  * Average DOK Performance: ${d.avgDOK}%
+  * Higher-Order Thinking (DOK 3-4 Average): ${d.highDOK}%`).join('\n\n')}
+
+**Calculated Statistics:**
+- Average DOK Level 3 Performance: ${avgDOK3}% across all schools
+- Average DOK Level 4 Performance: ${avgDOK4}% across all schools
+- Average Higher-Order Thinking (DOK 3-4): ${avgHighDOK}%
+- Best DOK Level 3: ${bestDOK3.name} with ${bestDOK3.dok3}%
+- Worst DOK Level 3: ${worstDOK3.name} with ${worstDOK3.dok3}%
+- Best DOK Level 4: ${bestDOK4.name} with ${bestDOK4.dok4}%
+- Worst DOK Level 4: ${worstDOK4.name} with ${worstDOK4.dok4}%
+- DOK Level 3 Gap: ${dok3Gap} percentage points
+- DOK Level 4 Gap: ${dok4Gap} percentage points
+
+**Your Analysis Must:**
+1. Compare schools using ACTUAL percentages (mention specific school names and exact values)
+2. Identify which school performs best/worst at higher-order thinking (DOK 3-4) and by how many percentage points
+3. Analyze the gap between schools at DOK 3 and DOK 4 levels
+4. Compare lower-order (DOK 1-2) vs higher-order (DOK 3-4) thinking performance
+5. Reference specific percentages and gaps
+
+Return ONLY a JSON object with:
+{
+  "analysis": "3-4 sentence detailed analysis. MUST include specific school names, exact percentages, and gaps. Example: '${bestDOK3.name} demonstrates the strongest performance in strategic thinking (DOK Level 3) at ${bestDOK3.dok3}%, ${(bestDOK3.dok3 - parseFloat(avgDOK3)).toFixed(1)} percentage points above the average of ${avgDOK3}%. In contrast, ${worstDOK3.name} shows ${worstDOK3.dok3}% at DOK Level 3, creating a ${dok3Gap}-point gap. Higher-order thinking skills (DOK 3-4) average ${avgHighDOK}% across all schools, indicating ${parseFloat(avgHighDOK) >= 50 ? 'strong' : 'room for improvement in'} critical thinking and problem-solving capabilities.'",
+  "keyInsight": "One specific, data-driven insight with actual percentages. Example: 'The ${dok4Gap}-point gap in DOK Level 4 performance between ${bestDOK4.name} (${bestDOK4.dok4}%) and ${worstDOK4.name} (${worstDOK4.dok4}%) highlights significant differences in extended thinking capabilities across schools.'"
+}`;
+
+    let model;
+    let result;
+    let response;
+    let text;
+    
+    try {
+      model = genAI.getGenerativeModel({ model: 'gemini-2.5-flash-lite' });
+      result = await model.generateContent(prompt);
+      response = await result.response;
+      text = response.text();
+    } catch (e) {
+      if (e.message?.includes('not found') || e.message?.includes('404')) {
+        try {
+          model = genAI.getGenerativeModel({ model: 'gemini-1.5-flash' });
+          result = await model.generateContent(prompt);
+          response = await result.response;
+          text = response.text();
+        } catch (e2) {
+          throw e2;
+        }
+      } else {
+        throw e;
+      }
+    }
+
+    const jsonText = text.trim().replace(/```json\n?/g, '').replace(/```\n?/g, '').trim();
+    return JSON.parse(jsonText);
+  } catch (err) {
+    console.error('Error generating DOK analysis:', err);
+    const dokData = dokLevels.map(d => {
+      const dok3 = d.dokLevels.find(dl => dl.dokLevel === 3)?.pct || 0;
+      const dok4 = d.dokLevels.find(dl => dl.dokLevel === 4)?.pct || 0;
+      return { name: d.schoolName, dok3, dok4, highDOK: (dok3 + dok4) / 2 };
+    });
+    const bestDOK3 = dokData.reduce((a, b) => a.dok3 > b.dok3 ? a : b);
+    const worstDOK3 = dokData.reduce((a, b) => a.dok3 < b.dok3 ? a : b);
+    const avgHighDOK = (dokData.reduce((sum, d) => sum + d.highDOK, 0) / dokData.length).toFixed(1);
+    const dok3Gap = (bestDOK3.dok3 - worstDOK3.dok3).toFixed(1);
+    
+    return {
+      analysis: `${bestDOK3.name} demonstrates the strongest performance in strategic thinking (DOK Level 3) at ${bestDOK3.dok3}%, while ${worstDOK3.name} shows ${worstDOK3.dok3}% at DOK Level 3, creating a ${dok3Gap}-point gap. Higher-order thinking skills (DOK 3-4) average ${avgHighDOK}% across all schools, indicating ${parseFloat(avgHighDOK) >= 50 ? 'strong' : 'room for improvement in'} critical thinking and problem-solving capabilities.`,
+      keyInsight: `The ${dok3Gap}-point gap in DOK Level 3 performance between ${bestDOK3.name} and ${worstDOK3.name} highlights significant differences in strategic thinking capabilities across schools.`
+    };
+  }
+}
+
+// Generate AI analysis for a single school's DOK performance
+export async function generateSingleSchoolDOKAnalysis({ schoolName, dokLevels, totalQuestions, totalCorrect, overallPercentage }) {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey || !dokLevels || dokLevels.length === 0) return null;
+
+  try {
+    const genAI = new GoogleGenerativeAI(apiKey);
+    
+    const dok1 = dokLevels.find(d => d.dokLevel === 1)?.pct || 0;
+    const dok2 = dokLevels.find(d => d.dokLevel === 2)?.pct || 0;
+    const dok3 = dokLevels.find(d => d.dokLevel === 3)?.pct || 0;
+    const dok4 = dokLevels.find(d => d.dokLevel === 4)?.pct || 0;
+    
+    const dok1Data = dokLevels.find(d => d.dokLevel === 1) || { total: 0, correct: 0 };
+    const dok2Data = dokLevels.find(d => d.dokLevel === 2) || { total: 0, correct: 0 };
+    const dok3Data = dokLevels.find(d => d.dokLevel === 3) || { total: 0, correct: 0 };
+    const dok4Data = dokLevels.find(d => d.dokLevel === 4) || { total: 0, correct: 0 };
+    
+    const lowerOrderAvg = ((dok1 + dok2) / 2).toFixed(1);
+    const higherOrderAvg = ((dok3 + dok4) / 2).toFixed(1);
+    const dokGap = (Math.max(dok1, dok2, dok3, dok4) - Math.min(dok1, dok2, dok3, dok4)).toFixed(1);
+    const higherOrderGap = dok4 > 0 ? (dok3 - dok4).toFixed(1) : 'N/A';
+
+    const prompt = `You are an expert educational analyst. Analyze the following ACTUAL DOK (Depth of Knowledge) level performance data for ${schoolName || 'this school'}.
+
+**CRITICAL: Use ONLY the actual percentages and numbers provided. Reference exact values.**
+
+**DOK Level Performance (% Correct Answers):**
+- DOK Level 1 (Recall and Reproduction): ${dok1}% (${dok1Data.correct}/${dok1Data.total} questions)
+- DOK Level 2 (Skills and Concepts): ${dok2}% (${dok2Data.correct}/${dok2Data.total} questions)
+- DOK Level 3 (Strategic Thinking): ${dok3}% (${dok3Data.correct}/${dok3Data.total} questions)
+- DOK Level 4 (Extended Thinking): ${dok4}% (${dok4Data.correct}/${dok4Data.total} questions)
+
+**Overall Performance:**
+- Overall Accuracy: ${overallPercentage}%
+- Total Questions: ${totalQuestions}
+- Total Correct: ${totalCorrect}
+
+**Calculated Metrics:**
+- Lower-Order Thinking (DOK 1-2 Average): ${lowerOrderAvg}%
+- Higher-Order Thinking (DOK 3-4 Average): ${higherOrderAvg}%
+- Performance Gap (Highest - Lowest DOK): ${dokGap} percentage points
+- Higher-Order Gap (DOK 3 - DOK 4): ${higherOrderGap} percentage points
+
+**Your Analysis Must:**
+1. Analyze the school's performance at each DOK level using ACTUAL percentages
+2. Compare lower-order thinking (DOK 1-2) vs higher-order thinking (DOK 3-4) performance
+3. Identify strengths and areas for improvement with specific percentages
+4. Discuss the ${dokGap}-point gap between the highest and lowest DOK levels
+5. Provide actionable recommendations based on the actual data
+6. Reference specific DOK levels and their exact percentages
+
+Return ONLY a JSON object with:
+{
+  "analysis": "4-5 sentence detailed analysis. MUST include specific DOK level percentages, the ${lowerOrderAvg}% vs ${higherOrderAvg}% comparison between lower and higher-order thinking, and the ${dokGap}-point performance gap. Example: '${schoolName || 'This school'} demonstrates ${dok3 >= 70 ? 'strong' : dok3 >= 50 ? 'moderate' : 'weak'} performance in strategic thinking (DOK Level 3) at ${dok3}%, while showing ${dok4 >= 50 ? 'solid' : 'limited'} extended thinking capabilities (DOK Level 4) at ${dok4}%. Lower-order thinking skills (DOK 1-2) average ${lowerOrderAvg}%, ${parseFloat(lowerOrderAvg) > parseFloat(higherOrderAvg) ? 'exceeding' : 'below'} higher-order thinking (DOK 3-4) at ${higherOrderAvg}%. The ${dokGap}-point gap between the highest and lowest DOK levels indicates ${parseFloat(dokGap) > 30 ? 'significant variability' : 'relatively consistent'} performance across cognitive complexity levels.'",
+  "keyInsight": "One specific, data-driven insight with actual percentages. Example: 'The school's higher-order thinking performance (${higherOrderAvg}%) ${parseFloat(higherOrderAvg) >= 60 ? 'exceeds' : parseFloat(higherOrderAvg) >= 40 ? 'approaches' : 'falls below'} the lower-order thinking average (${lowerOrderAvg}%), ${parseFloat(higherOrderAvg) >= 60 ? 'demonstrating strong critical thinking capabilities' : 'suggesting a need for enhanced problem-solving instruction'}. The ${dok3}% performance at DOK Level 3 ${dok3 >= 70 ? 'indicates' : dok3 >= 50 ? 'suggests' : 'reveals challenges in'} strategic thinking skills.'",
+  "recommendations": "2-3 actionable recommendations based on the data. Example: 'Focus on enhancing DOK Level ${dok4 < dok3 ? '4' : dok3 < dok2 ? '3' : '2'} instruction, as performance at ${dok4 < dok3 ? dok4 : dok3 < dok2 ? dok3 : dok2}% is below the school average. Implement project-based learning activities to strengthen higher-order thinking skills, particularly in extended thinking (DOK Level 4) where current performance is ${dok4}%.'"
+}`;
+
+    let model;
+    let result;
+    let response;
+    let text;
+    
+    try {
+      model = genAI.getGenerativeModel({ model: 'gemini-2.5-flash-lite' });
+      result = await model.generateContent(prompt);
+      response = await result.response;
+      text = response.text();
+    } catch (e) {
+      if (e.message?.includes('not found') || e.message?.includes('404')) {
+        try {
+          model = genAI.getGenerativeModel({ model: 'gemini-1.5-flash' });
+          result = await model.generateContent(prompt);
+          response = await result.response;
+          text = response.text();
+        } catch (e2) {
+          throw e2;
+        }
+      } else {
+        throw e;
+      }
+    }
+
+    const jsonText = text.trim().replace(/```json\n?/g, '').replace(/```\n?/g, '').trim();
+    return JSON.parse(jsonText);
+  } catch (err) {
+    console.error('Error generating single school DOK analysis:', err);
+    const dok1 = dokLevels.find(d => d.dokLevel === 1)?.pct || 0;
+    const dok2 = dokLevels.find(d => d.dokLevel === 2)?.pct || 0;
+    const dok3 = dokLevels.find(d => d.dokLevel === 3)?.pct || 0;
+    const dok4 = dokLevels.find(d => d.dokLevel === 4)?.pct || 0;
+    const lowerOrderAvg = ((dok1 + dok2) / 2).toFixed(1);
+    const higherOrderAvg = ((dok3 + dok4) / 2).toFixed(1);
+    
+    return {
+      analysis: `${schoolName || 'This school'} shows ${dok3 >= 70 ? 'strong' : dok3 >= 50 ? 'moderate' : 'weak'} performance in strategic thinking (DOK Level 3) at ${dok3}%, with extended thinking (DOK Level 4) at ${dok4}%. Lower-order thinking (DOK 1-2) averages ${lowerOrderAvg}%, while higher-order thinking (DOK 3-4) averages ${higherOrderAvg}%. Overall accuracy is ${overallPercentage}% across ${totalQuestions} questions.`,
+      keyInsight: `The school's higher-order thinking performance (${higherOrderAvg}%) ${parseFloat(higherOrderAvg) >= 60 ? 'demonstrates strong critical thinking' : 'indicates areas for improvement in problem-solving skills'}.`,
+      recommendations: `Focus on enhancing DOK Level ${dok4 < dok3 ? '4' : dok3 < dok2 ? '3' : '2'} instruction and implement project-based learning to strengthen higher-order thinking skills.`
+    };
+  }
+}
+
+// Generate AI analysis for Lexile levels
+export async function generateLexileAnalysis({ lexileData }) {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey || !lexileData || lexileData.length === 0) return null;
+
+  try {
+    const genAI = new GoogleGenerativeAI(apiKey);
+    const validLexile = lexileData.filter(l => l.median !== null && l.median !== undefined);
+    if (validLexile.length === 0) return null;
+
+    const lexileInfo = validLexile.map(l => ({
+      name: l.schoolName,
+      median: l.median,
+      p25: l.p25,
+      p75: l.p75,
+      min: l.min,
+      max: l.max,
+      range: l.max - l.min,
+      iqr: (l.p75 - l.p25),
+      studentCount: l.studentCount
+    }));
+
+    // Calculate comparative statistics
+    const topLexile = lexileInfo.reduce((a, b) => a.median > b.median ? a : b);
+    const bottomLexile = lexileInfo.reduce((a, b) => a.median < b.median ? a : b);
+    const avgMedian = (lexileInfo.reduce((sum, l) => sum + l.median, 0) / lexileInfo.length).toFixed(0);
+    const lexileGap = (topLexile.median - bottomLexile.median).toFixed(0);
+    const avgRange = (lexileInfo.reduce((sum, l) => sum + l.range, 0) / lexileInfo.length).toFixed(0);
+    const avgIQR = (lexileInfo.reduce((sum, l) => sum + l.iqr, 0) / lexileInfo.length).toFixed(0);
+    const totalStudents = lexileInfo.reduce((sum, l) => sum + l.studentCount, 0);
+
+    const prompt = `You are an expert educational analyst. Analyze the following ACTUAL Lexile reading level data (English) for ${lexileInfo.length} schools.
+
+**CRITICAL: Use ONLY the actual Lexile values provided. Reference specific school names and exact values.**
+
+**Lexile Level Data:**
+${lexileInfo.map(l => `- ${l.name}: 
+  * Median Lexile: ${l.median}L
+  * 25th Percentile: ${l.p25}L
+  * 75th Percentile: ${l.p75}L
+  * Interquartile Range (IQR): ${l.iqr}L
+  * Full Range: ${l.min}L - ${l.max}L (Spread: ${l.range}L)
+  * Students with Data: ${l.studentCount}`).join('\n\n')}
+
+**Calculated Statistics:**
+- Highest Median Lexile: ${topLexile.name} with ${topLexile.median}L
+- Lowest Median Lexile: ${bottomLexile.name} with ${bottomLexile.median}L
+- Lexile Gap: ${lexileGap}L difference between highest and lowest
+- Average Median Lexile: ${avgMedian}L across all schools
+- Average Range Spread: ${avgRange}L
+- Average IQR: ${avgIQR}L
+- Total Students: ${totalStudents}
+
+**Your Analysis Must:**
+1. Compare schools using ACTUAL Lexile values (mention specific school names and exact values in L)
+2. Identify which school has the highest/lowest reading comprehension and by how many Lexile points
+3. Calculate and mention the Lexile gap between schools
+4. Analyze the range and IQR to discuss reading level consistency/variability
+5. Reference specific Lexile values and gaps
+
+Return ONLY a JSON object with:
+{
+  "analysis": "3-4 sentence detailed analysis. MUST include specific school names, exact Lexile values, and the ${lexileGap}L gap. Example: '${topLexile.name} demonstrates the highest reading comprehension with a median Lexile level of ${topLexile.median}L, ${(topLexile.median - parseFloat(avgMedian)).toFixed(0)}L above the average of ${avgMedian}L. ${bottomLexile.name} shows the lowest median at ${bottomLexile.median}L, creating a ${lexileGap}L reading comprehension gap. The average interquartile range of ${avgIQR}L indicates ${parseFloat(avgIQR) < 200 ? 'relatively consistent' : 'varied'} reading levels within schools.'",
+  "keyInsight": "One specific, data-driven insight with actual Lexile values. Example: 'The ${lexileGap}L gap between ${topLexile.name} (${topLexile.median}L) and ${bottomLexile.name} (${bottomLexile.median}L) represents approximately ${(lexileGap / parseFloat(avgMedian) * 100).toFixed(1)}% difference in reading comprehension levels, indicating significant variability in English reading proficiency across schools.'"
+}`;
+
+    let model;
+    let result;
+    let response;
+    let text;
+    
+    try {
+      model = genAI.getGenerativeModel({ model: 'gemini-2.5-flash-lite' });
+      result = await model.generateContent(prompt);
+      response = await result.response;
+      text = response.text();
+    } catch (e) {
+      if (e.message?.includes('not found') || e.message?.includes('404')) {
+        try {
+          model = genAI.getGenerativeModel({ model: 'gemini-1.5-flash' });
+          result = await model.generateContent(prompt);
+          response = await result.response;
+          text = response.text();
+        } catch (e2) {
+          throw e2;
+        }
+      } else {
+        throw e;
+      }
+    }
+
+    const jsonText = text.trim().replace(/```json\n?/g, '').replace(/```\n?/g, '').trim();
+    return JSON.parse(jsonText);
+  } catch (err) {
+    console.error('Error generating Lexile analysis:', err);
+    const validLexile = lexileData.filter(l => l.median !== null && l.median !== undefined);
+    if (validLexile.length === 0) return null;
+    
+    const topLexile = validLexile.reduce((a, b) => (a.median || 0) > (b.median || 0) ? a : b);
+    const bottomLexile = validLexile.reduce((a, b) => (a.median || 0) < (b.median || 0) ? a : b);
+    const avgMedian = (validLexile.reduce((sum, l) => sum + (l.median || 0), 0) / validLexile.length).toFixed(0);
+    const lexileGap = ((topLexile.median || 0) - (bottomLexile.median || 0)).toFixed(0);
+    const gapPercent = ((lexileGap / parseFloat(avgMedian)) * 100).toFixed(1);
+    
+    return {
+      analysis: `${topLexile.schoolName} demonstrates the highest reading comprehension with a median Lexile level of ${topLexile.median}L, ${((topLexile.median || 0) - parseFloat(avgMedian)).toFixed(0)}L above the average of ${avgMedian}L. ${bottomLexile.schoolName} shows the lowest median at ${bottomLexile.median}L, creating a ${lexileGap}L reading comprehension gap between schools.`,
+      keyInsight: `The ${lexileGap}L gap between ${topLexile.schoolName} (${topLexile.median}L) and ${bottomLexile.schoolName} (${bottomLexile.median}L) represents approximately ${gapPercent}% difference in reading comprehension levels, indicating significant variability in English reading proficiency.`
+    };
+  }
+}
+
+// Generate AI insights for school comparison (overall insights)
+export async function generateSchoolComparisonInsights({ schools, growthMetrics, dokLevels, lexileData }) {
+  const apiKey = process.env.GEMINI_API_KEY;
+  
+  if (!apiKey) {
+    return getFallbackComparisonInsights({ schools, growthMetrics, dokLevels, lexileData });
+  }
+
+  try {
+    const genAI = new GoogleGenerativeAI(apiKey);
+    
+    // Build detailed data structure for AI analysis
+    const schoolDetails = schools.map(s => {
+      const growth = growthMetrics.find(g => g.schoolId === s.schoolId);
+      const dok = dokLevels.find(d => d.schoolId === s.schoolId);
+      const lexile = lexileData && lexileData.length > 0 ? lexileData.find(l => l.schoolId === s.schoolId) : null;
+      
+      return {
+        name: s.schoolName,
+        overall: {
+          averageRITScore: s.averageRITScore,
+          studentCount: s.studentCount,
+          assessmentCount: s.assessmentCount,
+          minScore: s.minScore,
+          maxScore: s.maxScore,
+          scoreRange: s.maxScore - s.minScore
+        },
+        growth: growth ? {
+          boyAvg: growth.boyAvg,
+          eoyAvg: growth.eoyAvg,
+          growth: growth.growth,
+          hasData: growth.growth !== null
+        } : { hasData: false },
+        dok: dok ? {
+          dok1: dok.dokLevels.find(d => d.dokLevel === 1)?.pct || 0,
+          dok2: dok.dokLevels.find(d => d.dokLevel === 2)?.pct || 0,
+          dok3: dok.dokLevels.find(d => d.dokLevel === 3)?.pct || 0,
+          dok4: dok.dokLevels.find(d => d.dokLevel === 4)?.pct || 0,
+          averageDOK: (dok.dokLevels.reduce((sum, d) => sum + d.pct, 0) / dok.dokLevels.length).toFixed(1)
+        } : null,
+        lexile: lexile ? {
+          median: lexile.median,
+          p25: lexile.p25,
+          p75: lexile.p75,
+          min: lexile.min,
+          max: lexile.max,
+          range: lexile.max - lexile.min,
+          studentCount: lexile.studentCount
+        } : null
+      };
+    });
+
+    const prompt = `You are an expert educational analyst. Analyze the following ACTUAL school comparison data with REAL scores and metrics. Base ALL your insights, findings, and recommendations ONLY on the actual numbers provided below.
+
+**CRITICAL: Use ONLY the actual scores and metrics provided. Do NOT make assumptions or use placeholder data.**
+
+**School Comparison Data (Actual Scores):**
+
+${schoolDetails.map((school, idx) => `
+**${school.name}:**
+- Overall Performance:
+  * Average Growth Metric Score: ${school.overall.averageRITScore}
+  * Total Students: ${school.overall.studentCount}
+  * Total Assessments: ${school.overall.assessmentCount}
+  * Score Range: ${school.overall.minScore} - ${school.overall.maxScore} (Range: ${school.overall.scoreRange})
+${school.growth.hasData ? `
+- Growth Metrics (BOY to EOY):
+  * Beginning of Year (BOY) Average: ${school.growth.boyAvg}
+  * End of Year (EOY) Average: ${school.growth.eoyAvg}
+  * Growth: ${school.growth.growth >= 0 ? '+' : ''}${school.growth.growth} growth metric points
+  * Growth Percentage: ${school.growth.boyAvg ? ((school.growth.growth / school.growth.boyAvg) * 100).toFixed(1) : 'N/A'}%` : `
+- Growth Metrics: No data available`}
+${school.dok ? `
+- DOK Level Performance (% Correct):
+  * DOK Level 1: ${school.dok.dok1}%
+  * DOK Level 2: ${school.dok.dok2}%
+  * DOK Level 3: ${school.dok.dok3}%
+  * DOK Level 4: ${school.dok.dok4}%
+  * Average DOK Performance: ${school.dok.averageDOK}%` : `
+- DOK Level Performance: No data available`}
+${school.lexile ? `
+- Lexile Levels (English Reading):
+  * Median Lexile: ${school.lexile.median}L
+  * 25th Percentile: ${school.lexile.p25}L
+  * 75th Percentile: ${school.lexile.p75}L
+  * Range: ${school.lexile.min}L - ${school.lexile.max}L (Spread: ${school.lexile.range}L)
+  * Students with Lexile Data: ${school.lexile.studentCount}` : `
+- Lexile Levels: No data available`}
+`).join('\n---\n')}
+
+**Analysis Requirements:**
+1. Compare schools using ACTUAL numbers (growth metric scores, percentages, growth values)
+2. Calculate and reference specific differences (e.g., "School A scores 15 growth metric points higher than School B")
+3. Identify patterns based on REAL data (e.g., "School A shows 12% higher DOK Level 3 performance")
+4. Provide recommendations based on ACTUAL performance gaps
+5. Reference specific metrics in all insights (use exact numbers from the data above)
+
+**Your Task:**
+Provide a comprehensive JSON response analyzing the ACTUAL data above:
+
+1. **executiveSummary**: 2-3 sentences comparing schools using actual growth metric scores, growth numbers, and key metrics
+2. **keyFindings**: 3-5 findings, each referencing specific numbers (e.g., "School A's average growth metric score of ${schoolDetails[0]?.overall.averageRITScore} is X points higher than School B's ${schoolDetails[1]?.overall.averageRITScore}")
+3. **strengths**: For each school, list strengths with actual metrics (e.g., "Achieved ${schoolDetails[0]?.growth.growth} growth metric point growth from BOY to EOY")
+4. **areasForImprovement**: For each school, list improvement areas with actual gaps (e.g., "DOK Level 4 performance at ${schoolDetails[0]?.dok?.dok4}% is below target of 60%")
+5. **growthAnalysis**: 2-3 sentences comparing actual growth numbers, BOY/EOY scores, and growth rates
+6. **dokAnalysis**: 2-3 sentences comparing actual DOK percentages across levels, identifying which school performs better at which DOK levels
+7. **lexileAnalysis**: 2-3 sentences comparing actual Lexile medians, ranges, and percentiles (or null if no data)
+8. **recommendations**: 5-7 actionable recommendations based on actual performance gaps and scores
+9. **priorityActions**: 3-5 high-priority actions addressing the largest actual performance gaps
+
+**IMPORTANT:** Every insight must reference actual numbers from the data above. Do not use generic statements. Use "growth metric score" instead of "RIT score" throughout.
+
+Return ONLY valid JSON in this format:
+{
+  "executiveSummary": "...",
+  "keyFindings": ["...", "..."],
+  "strengths": {"${schoolDetails[0]?.name || 'School 1'}": ["...", "..."], ...},
+  "areasForImprovement": {"${schoolDetails[0]?.name || 'School 1'}": ["...", "..."], ...},
+  "growthAnalysis": "...",
+  "dokAnalysis": "...",
+  "lexileAnalysis": "...",
+  "recommendations": ["...", "..."],
+  "priorityActions": ["...", "..."]
+}`;
+
+    let model;
+    let result;
+    let response;
+    let text;
+    
+    try {
+      model = genAI.getGenerativeModel({ model: 'gemini-2.5-flash-lite' });
+      result = await model.generateContent(prompt);
+      response = await result.response;
+      text = response.text();
+    } catch (e) {
+      if (e.message?.includes('not found') || e.message?.includes('404')) {
+        try {
+          model = genAI.getGenerativeModel({ model: 'gemini-1.5-flash' });
+          result = await model.generateContent(prompt);
+          response = await result.response;
+          text = response.text();
+        } catch (e2) {
+          return getFallbackComparisonInsights({ schools, growthMetrics, dokLevels, lexileData });
+        }
+      } else {
+        throw e;
+      }
+    }
+
+    // Parse JSON response
+    let jsonText = text.trim();
+    if (jsonText.startsWith('```json')) {
+      jsonText = jsonText.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim();
+    } else if (jsonText.startsWith('```')) {
+      jsonText = jsonText.replace(/```\n?/g, '').trim();
+    }
+    
+    const insights = JSON.parse(jsonText);
+    return insights;
+  } catch (err) {
+    console.error('Error generating school comparison insights:', err);
+    return getFallbackComparisonInsights({ schools, growthMetrics, dokLevels, lexileData });
+  }
+}
+
+function getFallbackComparisonInsights({ schools, growthMetrics, dokLevels, lexileData }) {
+  if (!schools || schools.length === 0) {
+    return {
+      executiveSummary: 'No school data available for comparison.',
+      keyFindings: [],
+      strengths: {},
+      areasForImprovement: {},
+      growthAnalysis: 'No growth data available.',
+      dokAnalysis: 'No DOK data available.',
+      lexileAnalysis: null,
+      recommendations: [],
+      priorityActions: []
+    };
+  }
+
+  const topSchool = schools.reduce((a, b) => a.averageRITScore > b.averageRITScore ? a : b);
+  const bottomSchool = schools.reduce((a, b) => a.averageRITScore < b.averageRITScore ? a : b);
+  const avgRIT = Math.round(schools.reduce((sum, s) => sum + s.averageRITScore, 0) / schools.length);
+  const totalStudents = schools.reduce((sum, s) => sum + s.studentCount, 0);
+  const performanceGap = topSchool.averageRITScore - bottomSchool.averageRITScore;
+  
+  // Analyze growth metrics
+  const growthAnalysis = [];
+  growthMetrics.forEach(g => {
+    if (g.growth !== null) {
+      growthAnalysis.push(`${g.schoolName}: ${g.growth >= 0 ? '+' : ''}${g.growth} growth metric points (BOY: ${g.boyAvg || 'N/A'}, EOY: ${g.eoyAvg || 'N/A'})`);
+    }
+  });
+  
+  // Analyze DOK levels
+  const dokAnalysis = [];
+  dokLevels.forEach(d => {
+    const dokStr = d.dokLevels.map(dl => `DOK ${dl.dokLevel}: ${dl.pct}%`).join(', ');
+    dokAnalysis.push(`${d.schoolName}: ${dokStr}`);
+  });
+  
+  // Analyze Lexile
+  const lexileAnalysis = [];
+  if (lexileData && lexileData.length > 0) {
+    lexileData.forEach(l => {
+      if (l.median) {
+        lexileAnalysis.push(`${l.schoolName}: Median ${l.median}L (Range: ${l.min || 'N/A'}-${l.max || 'N/A'}L)`);
+      }
+    });
+  }
+  
+  const strengths = {};
+  const areasForImprovement = {};
+  
+  schools.forEach(school => {
+    const growth = growthMetrics.find(g => g.schoolId === school.schoolId);
+    const dok = dokLevels.find(d => d.schoolId === school.schoolId);
+    
+    strengths[school.schoolName] = [];
+    areasForImprovement[school.schoolName] = [];
+    
+    // Strengths based on actual scores
+    if (school.averageRITScore >= avgRIT) {
+      strengths[school.schoolName].push(`Above-average growth metric score of ${school.averageRITScore} (average: ${avgRIT})`);
+    }
+    if (growth && growth.growth !== null && growth.growth > 0) {
+      strengths[school.schoolName].push(`Positive growth of ${growth.growth} growth metric points from BOY (${growth.boyAvg}) to EOY (${growth.eoyAvg})`);
+    }
+    if (dok) {
+      const highDOK = dok.dokLevels.filter(d => d.dokLevel >= 3 && d.pct >= 50);
+      if (highDOK.length > 0) {
+        strengths[school.schoolName].push(`Strong performance in higher-order thinking: ${highDOK.map(d => `DOK ${d.dokLevel} at ${d.pct}%`).join(', ')}`);
+      }
+    }
+    if (lexileData && lexileData.length > 0) {
+      const lexile = lexileData.find(l => l.schoolId === school.schoolId);
+      if (lexile && lexile.median) {
+        strengths[school.schoolName].push(`Median Lexile level of ${lexile.median}L for English reading`);
+      }
+    }
+    
+    // Areas for improvement based on actual scores
+    if (school.averageRITScore < avgRIT) {
+      areasForImprovement[school.schoolName].push(`Growth metric score of ${school.averageRITScore} is below average of ${avgRIT} (gap: ${avgRIT - school.averageRITScore} points)`);
+    }
+    if (growth && (growth.growth === null || growth.growth < 0)) {
+      areasForImprovement[school.schoolName].push(`Growth needs attention: ${growth.growth === null ? 'No growth data' : `Negative growth of ${growth.growth} growth metric points`}`);
+    }
+    if (dok) {
+      const lowDOK = dok.dokLevels.filter(d => d.dokLevel >= 3 && d.pct < 50);
+      if (lowDOK.length > 0) {
+        areasForImprovement[school.schoolName].push(`Lower performance in higher-order thinking: ${lowDOK.map(d => `DOK ${d.dokLevel} at ${d.pct}%`).join(', ')}`);
+      }
+    }
+  });
+  
+  return {
+    executiveSummary: `Comparison of ${schools.length} schools shows ${topSchool.schoolName} leading with an average growth metric score of ${topSchool.averageRITScore}, while ${bottomSchool.schoolName} shows room for improvement at ${bottomSchool.averageRITScore}. The performance gap is ${performanceGap} growth metric points.`,
+    keyFindings: [
+      `Performance gap of ${performanceGap} growth metric points between ${topSchool.schoolName} (${topSchool.averageRITScore}) and ${bottomSchool.schoolName} (${bottomSchool.averageRITScore})`,
+      `Total of ${totalStudents} students across all schools with an average growth metric score of ${avgRIT}`,
+      growthAnalysis.length > 0 ? `Growth patterns: ${growthAnalysis.join('; ')}` : 'Limited growth data available',
+      dokAnalysis.length > 0 ? `DOK performance: ${dokAnalysis.join('; ')}` : 'Limited DOK data available',
+      lexileAnalysis.length > 0 ? `Lexile levels: ${lexileAnalysis.join('; ')}` : 'No Lexile data available'
+    ].filter(Boolean),
+    strengths,
+    areasForImprovement,
+    growthAnalysis: growthAnalysis.length > 0 
+      ? `Growth analysis: ${growthAnalysis.join('. ')}. ${topSchool.schoolName} shows the highest overall performance at ${topSchool.averageRITScore} growth metric score.`
+      : 'Insufficient growth data available for detailed analysis.',
+    dokAnalysis: dokAnalysis.length > 0
+      ? `DOK level analysis: ${dokAnalysis.join('. ')}. Schools show varying strengths across different depth of knowledge levels.`
+      : 'Insufficient DOK data available for detailed analysis.',
+    lexileAnalysis: lexileAnalysis.length > 0
+      ? `Lexile analysis: ${lexileAnalysis.join('. ')}. Reading comprehension levels vary across schools.`
+      : null,
+    recommendations: [
+      `Address the ${performanceGap}-point growth metric gap between top and bottom performing schools`,
+      'Implement targeted interventions for schools below average growth metric score',
+      'Focus on improving DOK Level 3 and 4 performance for higher-order thinking',
+      'Monitor and support growth trajectories, especially for schools with negative or minimal growth',
+      'Share best practices from higher-performing schools',
+      lexileAnalysis.length > 0 ? 'Enhance reading comprehension strategies based on Lexile data' : null
+    ].filter(Boolean),
+    priorityActions: [
+      `Close the ${performanceGap}-point performance gap between ${topSchool.schoolName} and ${bottomSchool.schoolName}`,
+      'Improve average growth metric scores across all schools',
+      'Enhance higher-order thinking skills (DOK 3-4)'
+    ]
+  };
+}
+
 export async function generateAdminCompetencyInterpretation({ competencyCode, competencyName, scorePct, context = {} }) {
   const apiKey = process.env.GEMINI_API_KEY;
   const schoolNames = context.schoolNames || [];
