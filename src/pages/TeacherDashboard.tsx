@@ -18,6 +18,7 @@ import {
   RadarChart, Radar, PolarGrid, PolarAngleAxis, PolarRadiusAxis,
   PieChart, Pie, Cell
 } from 'recharts';
+import GrowthOverTimeChart from '../components/GrowthOverTimeChart';
 import MultiSelectDropdown from '../components/MultiSelectDropdown';
 
 interface Student {
@@ -79,8 +80,8 @@ const TeacherDashboard: React.FC = () => {
   const [comparisonData, setComparisonData] = useState<ComparisonData[]>([]);
   const [selectedStudents, setSelectedStudents] = useState<number[]>([]);
   const [studentReports, setStudentReports] = useState<Record<number, any[]>>({});
-  const initialTab = (searchParams.get('tab') as 'overview' | 'comparison' | 'reports' | 'competencies' | 'dok' | 'lexile' | 'detailed-reports' | null) || 'overview';
-  const [activeView, setActiveView] = useState<'overview' | 'comparison' | 'reports' | 'competencies' | 'dok' | 'lexile' | 'detailed-reports'>(initialTab);
+  const initialTab = (searchParams.get('tab') as 'overview' | 'comparison' | 'reports' | 'competencies' | 'dok' | 'lexile' | 'growth' | 'detailed-reports' | null) || 'overview';
+  const [activeView, setActiveView] = useState<'overview' | 'comparison' | 'reports' | 'competencies' | 'dok' | 'lexile' | 'growth' | 'detailed-reports'>(initialTab);
   const [searchTerm, setSearchTerm] = useState('');
   const [sidebarOpen, setSidebarOpen] = useState(true);
   
@@ -140,6 +141,8 @@ const TeacherDashboard: React.FC = () => {
   } | null>(null);
   const [competencyMasteryLoading, setCompetencyMasteryLoading] = useState(false);
   const [allCompetencies, setAllCompetencies] = useState<Array<{ id: number; parent_id?: number | null; code: string; name: string }>>([]);
+  const [growthData, setGrowthData] = useState<any | null>(null);
+  const [growthLoading, setGrowthLoading] = useState(false);
   const [selectedFrameworkId, setSelectedFrameworkId] = useState<number | null>(null);
   const [competencyCompareSections, setCompetencyCompareSections] = useState<number[]>([]);
 
@@ -162,13 +165,13 @@ const TeacherDashboard: React.FC = () => {
 
   // Keep activeView in sync with ?tab= URL parameter
   useEffect(() => {
-    const tab = searchParams.get('tab') as 'overview' | 'comparison' | 'reports' | 'competencies' | 'dok' | 'lexile' | 'detailed-reports' | null;
+    const tab = searchParams.get('tab') as 'overview' | 'comparison' | 'reports' | 'competencies' | 'dok' | 'lexile' | 'growth' | 'detailed-reports' | null;
     if (tab && tab !== activeView) {
       setActiveView(tab);
     }
   }, [searchParams]);
 
-  const handleViewChange = (view: 'overview' | 'comparison' | 'reports' | 'competencies' | 'dok' | 'lexile' | 'detailed-reports') => {
+  const handleViewChange = (view: 'overview' | 'comparison' | 'reports' | 'competencies' | 'dok' | 'lexile' | 'growth' | 'detailed-reports') => {
     setActiveView(view);
     const next = new URLSearchParams(searchParams);
     next.set('tab', view);
@@ -354,6 +357,36 @@ const TeacherDashboard: React.FC = () => {
       .catch(() => setCompetencyMasteryData(null))
       .finally(() => setCompetencyMasteryLoading(false));
   }, [selectedGrade, selectedSubject]);
+
+  // Load growth metric data (teacher-scoped) when Growth tab is active
+  useEffect(() => {
+    if (activeView !== 'growth') return;
+    const gradeId = selectedGrade ?? undefined;
+    const subjectId = selectedSubject ?? undefined;
+    setGrowthLoading(true);
+    teacherDashboardAPI
+      .getGrowthData({ gradeId, subjectId })
+      .then((data) => setGrowthData(data || null))
+      .catch(() => setGrowthData(null))
+      .finally(() => setGrowthLoading(false));
+  }, [activeView, selectedGrade, selectedSubject]);
+
+  const filteredGrowthData = useMemo(() => {
+    if (!growthData) return null;
+    const selectedSectionIds = competencyCompareSections.length ? competencyCompareSections : null;
+    if (!selectedSectionIds) {
+      return growthData;
+    }
+    const allowed = new Set(selectedSectionIds.map((id) => Number(id)));
+    const schoolAverages =
+      growthData.schoolAverages?.filter(
+        (row: any) => row.schoolId != null && allowed.has(Number(row.schoolId))
+      ) ?? [];
+    return {
+      ...growthData,
+      schoolAverages
+    };
+  }, [growthData, competencyCompareSections]);
 
   const masteryForFramework = useMemo(() => {
     if (!competencyMasteryData || selectedFrameworkId == null || !allCompetencies.length) return [] as any[];
@@ -1272,9 +1305,8 @@ const TeacherDashboard: React.FC = () => {
                     options={sections}
                     selectedIds={competencyCompareSections}
                     onChange={(ids) => {
-                      const limited = ids.slice(0, 2);
-                      setCompetencyCompareSections(limited);
-                      setSelectedSection(limited.length ? limited[0] : null);
+                      setCompetencyCompareSections(ids);
+                      setSelectedSection(ids.length ? ids[0] : null);
                       setSelectedStudents([]);
                     }}
                     placeholder="All Sections"
@@ -2377,6 +2409,63 @@ const TeacherDashboard: React.FC = () => {
             </div>
           </div>
           </>
+        )}
+
+        {/* Growth Metric View */}
+        {activeView === 'growth' && (
+          <div className="space-y-6">
+            <div className="bg-white rounded-lg shadow p-6">
+              <div className="flex items-center justify-between mb-4">
+                <div>
+                  <h2 className="text-xl font-bold text-gray-900">Growth Over Time</h2>
+                  <p className="text-sm text-gray-600 mt-1">
+                    Growth Metric Score progression across assessment periods for your assigned grades.
+                  </p>
+                </div>
+              </div>
+
+              {growthLoading ? (
+                <div className="h-64 flex items-center justify-center text-gray-500 text-sm">
+                  Loading growth data…
+                </div>
+              ) : !filteredGrowthData ? (
+                <div className="h-64 flex items-center justify-center text-gray-500 text-sm">
+                  No growth data available yet for the selected filters.
+                </div>
+              ) : (
+                <GrowthOverTimeChart
+                  data={filteredGrowthData}
+                  userRole="admin"
+                  filters={{
+                    schoolName: dashboardData?.school_name || null,
+                    gradeName:
+                      selectedGrade != null
+                        ? dashboardData?.assigned_grades?.find((g: any) => g.id === selectedGrade)?.name ??
+                          null
+                        : null,
+                    subjectName:
+                      selectedSubject != null
+                        ? subjects.find((s) => s.id === selectedSubject)?.name ?? null
+                        : null,
+                  }}
+                  schoolNamesMap={
+                    filteredGrowthData?.schoolAverages
+                      ? filteredGrowthData.schoolAverages.reduce(
+                          (acc: Record<number, string>, row: any) => {
+                            const sid = row.schoolId;
+                            if (sid != null && row.sectionName) {
+                              acc[Number(sid)] = String(row.sectionName);
+                            }
+                            return acc;
+                          },
+                          {} as Record<number, string>
+                        )
+                      : {}
+                  }
+                />
+              )}
+            </div>
+          </div>
         )}
 
         {/* Comparison View */}

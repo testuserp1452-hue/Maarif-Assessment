@@ -1147,6 +1147,11 @@ export const teacherDashboardAPI = {
   getCompetencyFrameworks: async () => {
     const response = await api.get('/teacher/competency-frameworks');
     return response.data as { competencies: any[] };
+  },
+
+  getGrowthData: async (filters?: { gradeId?: number; subjectId?: number }) => {
+    const response = await api.post('/teacher/growth-data', filters || {});
+    return response.data;
   }
 };
 
