@@ -1,7 +1,8 @@
 /**
  * Legacy RIT Score Calculator
- * Preserves the original RIT calculation logic for backward compatibility.
- * This is the existing calculation that should remain unchanged.
+ * Implements the RIT formula per Advanced Growth Metric Report:
+ * Standard mode: (AvgDifficultyOfCorrectQuestions × Accuracy) + (100 × (1 - Accuracy))
+ * This keeps the displayed score aligned with item difficulties and accuracy.
  */
 
 /**
@@ -20,7 +21,7 @@ function calculateLegacyRIT(responses, assessmentMode) {
   const correctAnswers = correctResponses.length;
 
   if (assessmentMode === 'Standard' && totalResponses > 0) {
-    // Standard mode: (AvgDifficultyOfCorrectQuestions × Accuracy) + (100 × (1 - Accuracy))
+    // Standard: RIT = (avg difficulty of correct items × accuracy) + (100 × (1 − accuracy))
     const accuracy = correctAnswers / totalResponses;
     
     // Calculate average difficulty of CORRECT questions only

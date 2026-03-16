@@ -12,3 +12,8 @@ CREATE TABLE IF NOT EXISTS `region_admins` (
   CONSTRAINT `fk_region_admins_region` FOREIGN KEY (`region_id`) REFERENCES `regions` (`id`) ON DELETE CASCADE
 ) ENGINE=MyISAM DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
+ALTER TABLE `users`
+  MODIFY `role` ENUM('admin','student','reviewer','school','teacher','regional')
+  COLLATE utf8mb4_general_ci
+  NOT NULL
+  DEFAULT 'student';

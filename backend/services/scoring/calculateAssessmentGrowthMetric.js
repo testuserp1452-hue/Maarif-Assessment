@@ -200,9 +200,25 @@ async function calculateAssessmentGrowthMetric(executeQuery, assessmentId) {
     };
     
     // Step 11: Save all scores to database
+    // Primary RIT (display) is a blend of Rasch and Legacy RIT:
+    //   RIT_final = alpha * Rasch_scaled + (1 - alpha) * Legacy_RIT
+    // This keeps Rasch ability in play while anchoring the score to item difficulty + accuracy.
+    const alpha = 0.4; // weight on Rasch; 0.6 on Legacy
+    let displayRit;
+    if (legacyRIT != null && raschResult.scaledScore != null) {
+      const blended = alpha * raschResult.scaledScore + (1 - alpha) * legacyRIT;
+      displayRit = Math.round(Math.max(100, Math.min(350, blended)));
+    } else if (legacyRIT != null) {
+      displayRit = Math.round(Math.max(100, Math.min(350, legacyRIT)));
+    } else if (raschResult.scaledScore != null) {
+      displayRit = Math.round(Math.max(100, Math.min(350, raschResult.scaledScore)));
+    } else {
+      displayRit = Math.round(Math.max(100, Math.min(350, compositeResult.scaledScore)));
+    }
     const updateQuery = `
       UPDATE assessments
       SET
+        rit_score = ?,
         legacy_rit_score = ?,
         rasch_theta = ?,
         rasch_scaled_score = ?,
@@ -228,6 +244,7 @@ async function calculateAssessmentGrowthMetric(executeQuery, assessmentId) {
     `;
     
     await executeQuery(updateQuery, [
+      displayRit,
       legacyRIT,
       raschResult.theta,
       raschResult.scaledScore,

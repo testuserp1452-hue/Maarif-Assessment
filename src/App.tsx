@@ -191,7 +191,7 @@ const AppContent: React.FC = () => {
         } 
       />
       <Route 
-        path="/regional_admin_dashbord" 
+        path="/regional_admin_dashboard" 
         element={
           <ProtectedRoute requiredRole="regional">
             <RegionalAdminDashboard />
@@ -247,7 +247,7 @@ const AppContent: React.FC = () => {
               : user.role === 'reviewer' ? '/reviewer'
               : user.role === 'school' ? '/school'
               : user.role === 'teacher' ? '/teacher'
-              : user.role === 'regional' ? '/regional_admin_dashbord'
+              : user.role === 'regional' ? '/regional_admin_dashboard'
               : '/dashboard'
             } replace />
           ) : (
