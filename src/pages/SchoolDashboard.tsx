@@ -4,9 +4,10 @@ import { useAuth } from '../contexts/AuthContext';
 import { schoolDashboardAPI, teachersAPI, gradesAPI, subjectsAPI } from '../services/api';
 import { Grade, Subject, Teacher } from '../types';
 import Navigation from '../components/Navigation';
+import UnifiedReportsDashboard from '../components/UnifiedReportsDashboard';
 import { 
   Building2, Users, TrendingUp, BarChart3, 
-  GraduationCap, FileText, Edit, Trash2, UserPlus, Eye, EyeOff, AlertCircle, Loader2, X
+  GraduationCap, FileText, Edit, Trash2, UserPlus, Eye, EyeOff, AlertCircle, Loader2, X, Search
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -61,17 +62,34 @@ const SchoolDashboard: React.FC = () => {
   const [reportsCurrentPage, setReportsCurrentPage] = useState(1);
   const reportsPerPage = 10;
 
-  // Determine initial tab from URL (?tab=overview|reports|teachers|students)
-  const getInitialTab = (): 'overview' | 'reports' | 'teachers' | 'students' => {
+  // Full student list for this school (including those without assessments)
+  const [schoolStudents, setSchoolStudents] = useState<any[]>([]);
+
+  // Students tab filters & pagination
+  const [studentSearch, setStudentSearch] = useState('');
+  const [studentGradeFilter, setStudentGradeFilter] = useState<string>('All');
+  const [studentsCurrentPage, setStudentsCurrentPage] = useState(1);
+  const studentsPerPage = 10;
+
+  // Assessments list (assignments) for this school
+  const [schoolAssignments, setSchoolAssignments] = useState<any[]>([]);
+  const [assignmentSearch, setAssignmentSearch] = useState('');
+  const [assignmentGradeFilter, setAssignmentGradeFilter] = useState<string>('All');
+  const [assignmentSubjectFilter, setAssignmentSubjectFilter] = useState<string>('All');
+  const [assignmentsCurrentPage, setAssignmentsCurrentPage] = useState(1);
+  const assignmentsPerPage = 10;
+
+  // Determine initial tab from URL (?tab=overview|assessments|assessmentList|teachers|students|reports)
+  const getInitialTab = (): 'overview' | 'assessments' | 'assessmentList' | 'teachers' | 'students' | 'reports' => {
     const tabFromUrl = searchParams.get('tab');
-    const validTabs = ['overview', 'reports', 'teachers', 'students'];
+    const validTabs = ['overview', 'assessments', 'assessmentList', 'teachers', 'students', 'reports'];
     if (tabFromUrl && validTabs.includes(tabFromUrl)) {
       return tabFromUrl as any;
     }
     return 'overview';
   };
 
-  const [activeTab, setActiveTab] = useState<'overview' | 'reports' | 'teachers' | 'students'>(getInitialTab());
+  const [activeTab, setActiveTab] = useState<'overview' | 'assessments' | 'assessmentList' | 'teachers' | 'students' | 'reports'>(getInitialTab());
   const [growthSnapshot, setGrowthSnapshot] = useState<any>(null);
   const [loadingSnapshot, setLoadingSnapshot] = useState(false);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
@@ -86,6 +104,8 @@ const SchoolDashboard: React.FC = () => {
     loadGrades();
     loadSubjects();
     loadGrowthSnapshot();
+    loadSchoolStudents();
+    loadSchoolAssignments();
   }, [user, navigate]);
 
   // Sync URL when activeTab changes so each tab has its own URL (?tab=...)
@@ -131,6 +151,35 @@ const SchoolDashboard: React.FC = () => {
     } finally {
       setLoading(false);
     }
+  };
+
+  const loadSchoolStudents = async () => {
+    try {
+      const data = await schoolDashboardAPI.getStudents();
+      setSchoolStudents(data.students || []);
+    } catch (error) {
+      console.error('Error loading school students:', error);
+      setSchoolStudents([]);
+    }
+  };
+
+  const loadSchoolAssignments = async () => {
+    try {
+      const data = await schoolDashboardAPI.getAssignments();
+      setSchoolAssignments(data.assignments || []);
+    } catch (error) {
+      console.error('Error loading school assignments:', error);
+      setSchoolAssignments([]);
+    }
+  };
+
+  const openAssignmentStudentsModal = (assignment: any) => {
+    // Navigate to a dedicated page that shows the students list for this assignment
+    navigate(`/school/assignments/${assignment.id}/students`, {
+      state: {
+        assignment
+      }
+    });
   };
 
   // Helper functions to manage passwords in localStorage
@@ -704,31 +753,115 @@ const SchoolDashboard: React.FC = () => {
   }, [reports]);
 
   const studentComparisons = useMemo(() => {
-    const map: Record<string, { name: string; total: number; count: number }> = {};
-    reports.forEach((r: any) => {
-      const id = r.student?.id ?? `${r.student?.firstName}-${r.student?.lastName}`;
-      const name = `${r.student?.firstName || ''} ${r.student?.lastName || ''}`.trim() || 'Unknown';
-      if (!map[id]) {
-        map[id] = { name, total: 0, count: 0 };
-      }
-      if (typeof r.ritScore === 'number') {
-        map[id].total += r.ritScore;
-        map[id].count += 1;
-      }
+    const list = (schoolStudents || []).map((s: any) => {
+      const firstName = s.firstName || '';
+      const lastName = s.lastName || '';
+      const fullName = `${firstName} ${lastName}`.trim() || 'Unknown';
+      return {
+        id: s.id,
+        name: fullName,
+        firstName,
+        lastName,
+        grade: s.gradeName || 'Unknown',
+        assignedAssessments: s.assessmentsAssigned ?? 0,
+        attendedAssessments: s.assessmentsAttended ?? 0,
+        averageRit: s.averageRit ?? 0
+      };
     });
-    const list = Object.entries(map).map(([id, { name, total, count }]) => ({
-      id,
-      name,
-      averageRit: count ? total / count : 0,
-      assessments: count
-    }));
-    const sorted = list.sort((a, b) => b.averageRit - a.averageRit);
+
+    const sorted = list.sort((a, b) => (b.averageRit || 0) - (a.averageRit || 0));
     return {
       topStudents: sorted.slice(0, 5),
       bottomStudents: sorted.slice(-5).reverse(),
       allStudents: sorted
     };
-  }, [reports]);
+  }, [schoolStudents]);
+
+  // Derived data for assessments list tab
+  const assignmentGradeOptions = useMemo(() => {
+    const gradesSet = new Set<string>();
+    schoolAssignments.forEach((a: any) => {
+      if (a.gradeName) gradesSet.add(a.gradeName);
+    });
+    return ['All', ...Array.from(gradesSet).sort()];
+  }, [schoolAssignments]);
+
+  const assignmentSubjectOptions = useMemo(() => {
+    const subjectsSet = new Set<string>();
+    schoolAssignments.forEach((a: any) => {
+      if (a.subjectName) subjectsSet.add(a.subjectName);
+    });
+    return ['All', ...Array.from(subjectsSet).sort()];
+  }, [schoolAssignments]);
+
+  const filteredAssignments = useMemo(() => {
+    let list = [...schoolAssignments];
+
+    if (assignmentSearch.trim()) {
+      const q = assignmentSearch.toLowerCase();
+      list = list.filter(
+        (a) =>
+          a.name?.toLowerCase().includes(q) ||
+          a.subjectName?.toLowerCase().includes(q) ||
+          a.gradeName?.toLowerCase().includes(q)
+      );
+    }
+
+    if (assignmentGradeFilter !== 'All') {
+      list = list.filter((a) => a.gradeName === assignmentGradeFilter);
+    }
+
+    if (assignmentSubjectFilter !== 'All') {
+      list = list.filter((a) => a.subjectName === assignmentSubjectFilter);
+    }
+
+    return list;
+  }, [schoolAssignments, assignmentSearch, assignmentGradeFilter, assignmentSubjectFilter]);
+
+  const assignmentsTotalPages = Math.max(
+    1,
+    Math.ceil(filteredAssignments.length / assignmentsPerPage)
+  );
+  const assignmentsStartIndex = (assignmentsCurrentPage - 1) * assignmentsPerPage;
+  const assignmentsEndIndex = assignmentsStartIndex + assignmentsPerPage;
+  const paginatedAssignments = filteredAssignments.slice(
+    assignmentsStartIndex,
+    assignmentsEndIndex
+  );
+
+  // Student list filtering & pagination (students tab)
+  const studentGradeOptions = useMemo(() => {
+    const grades = new Set<string>();
+    studentComparisons.allStudents.forEach((s) => {
+      if (s.grade) grades.add(s.grade);
+    });
+    return Array.from(grades).sort();
+  }, [studentComparisons.allStudents]);
+
+  const filteredStudents = useMemo(() => {
+    let list = [...studentComparisons.allStudents];
+
+    if (studentGradeFilter !== 'All') {
+      list = list.filter((s) => s.grade === studentGradeFilter);
+    }
+
+    if (studentSearch.trim()) {
+      const q = studentSearch.toLowerCase();
+      list = list.filter(
+        (s) =>
+          s.firstName.toLowerCase().includes(q) ||
+          s.lastName.toLowerCase().includes(q) ||
+          s.name.toLowerCase().includes(q)
+      );
+    }
+
+    return list;
+  }, [studentComparisons.allStudents, studentGradeFilter, studentSearch]);
+
+  const studentsTotalPages = Math.max(1, Math.ceil(filteredStudents.length / studentsPerPage));
+  const studentsStartIndex = (studentsCurrentPage - 1) * studentsPerPage;
+  const studentsEndIndex = studentsStartIndex + studentsPerPage;
+  const paginatedStudents = filteredStudents.slice(studentsStartIndex, studentsEndIndex);
 
   // Early return for loading state - must come AFTER all hooks
   if (loading) {
@@ -847,20 +980,40 @@ const SchoolDashboard: React.FC = () => {
               </button>
               <button
                 className={`w-full flex items-center ${isSidebarCollapsed ? 'justify-center' : 'justify-start gap-2.5'} px-2.5 py-2 rounded-lg text-[13.5px] transition-all mb-0.5 ${
-                activeTab === 'reports'
+                  activeTab === 'assessments'
                     ? 'bg-white/12 text-white'
                     : 'text-white/60 hover:bg-white/7 hover:text-white/90'
-              }`}
-              onClick={() => setActiveTab('reports')}
-            >
-                <FileText className="h-4 w-4 flex-shrink-0" style={{ opacity: activeTab === 'reports' ? 1 : 0.8 }} />
-                {!isSidebarCollapsed && <span>Assessments</span>}
+                }`}
+                onClick={() => setActiveTab('assessments')}
+              >
+                <FileText
+                  className="h-4 w-4 flex-shrink-0"
+                  style={{ opacity: activeTab === 'assessments' ? 1 : 0.8 }}
+                />
+                {!isSidebarCollapsed && <span>Assessment Reports</span>}
                 {!isSidebarCollapsed && reports.length > 0 && (
-                  <span className="ml-auto px-1.5 py-0.5 rounded-full text-[10px] font-semibold text-white" style={{ background: 'var(--gold)' }}>
+                  <span
+                    className="ml-auto px-1.5 py-0.5 rounded-full text-[10px] font-semibold text-white"
+                    style={{ background: 'var(--gold)' }}
+                  >
                     {reports.length}
                   </span>
                 )}
-            </button>
+              </button>
+              <button
+                className={`w-full flex items-center ${isSidebarCollapsed ? 'justify-center' : 'justify-start gap-2.5'} px-2.5 py-2 rounded-lg text-[13.5px] transition-all mb-0.5 ${
+                  activeTab === 'assessmentList'
+                    ? 'bg-white/12 text-white'
+                    : 'text-white/60 hover:bg-white/7 hover:text-white/90'
+                }`}
+                onClick={() => setActiveTab('assessmentList')}
+              >
+                <BarChart3
+                  className="h-4 w-4 flex-shrink-0"
+                  style={{ opacity: activeTab === 'assessmentList' ? 1 : 0.8 }}
+                />
+                {!isSidebarCollapsed && <span>Assessments</span>}
+              </button>
             </div>
             <div className="mb-6">
               <div className="text-[10px] text-white/30 uppercase tracking-widest px-2 mb-2">Administration</div>
@@ -877,12 +1030,13 @@ const SchoolDashboard: React.FC = () => {
             </button>
             <button
                 className={`w-full flex items-center ${isSidebarCollapsed ? 'justify-center' : 'justify-start gap-2.5'} px-2.5 py-2 rounded-lg text-[13.5px] transition-all mb-0.5 ${
-                  false
+                activeTab === 'reports'
                     ? 'bg-white/12 text-white'
                     : 'text-white/60 hover:bg-white/7 hover:text-white/90'
-                }`}
-              >
-                <TrendingUp className="h-4 w-4 flex-shrink-0" style={{ opacity: 0.8 }} />
+              }`}
+              onClick={() => setActiveTab('reports')}
+            >
+                <TrendingUp className="h-4 w-4 flex-shrink-0" style={{ opacity: activeTab === 'reports' ? 1 : 0.8 }} />
                 {!isSidebarCollapsed && <span>Reports</span>}
             </button>
             </div>
@@ -909,13 +1063,28 @@ const SchoolDashboard: React.FC = () => {
             <div className="flex items-center justify-between h-full">
             <div>
                 <div className="font-serif text-lg" style={{ color: 'var(--text-primary)' }}>
-                  {activeTab === 'overview' ? 'School Overview' : 
-                   activeTab === 'reports' ? 'Comparative Reports' :
-                   activeTab === 'teachers' ? 'Teacher Management' :
-                   'My Students'}
+                  {activeTab === 'overview'
+                    ? 'School Overview'
+                    : activeTab === 'assessments'
+                    ? 'Comparative Reports'
+                    : activeTab === 'assessmentList'
+                    ? 'Assessments'
+                    : activeTab === 'teachers'
+                    ? 'Teacher Management'
+                    : activeTab === 'reports'
+                    ? 'Reports Dashboard'
+                    : 'My Students'}
             </div>
                 <div className="text-[11.5px]" style={{ color: 'var(--text-muted)' }}>
-                  {user?.school?.name || 'School'} &rsaquo; {activeTab === 'overview' ? 'Dashboard' : activeTab}
+                  {user?.school?.name || 'School'} &rsaquo; {activeTab === 'overview'
+                    ? 'Dashboard'
+                    : activeTab === 'assessments'
+                    ? 'Assessment Reports'
+                    : activeTab === 'assessmentList'
+                    ? 'Assessments'
+                    : activeTab === 'reports'
+                    ? 'Reports'
+                    : activeTab}
           </div>
               </div>
               <div className="flex items-center gap-3">
@@ -1080,15 +1249,16 @@ const SchoolDashboard: React.FC = () => {
                               fontSize: '12px',
                               padding: '8px 12px'
                             }}
-                            formatter={(value: any, name: string) => {
-                              if (name === 'Avg Growth Metric') {
-                                return [`${value} pts`, name];
-                              }
-                              if (name === 'Students') {
-                                return [value, name];
-                              }
-                              return [value, name];
-                            }}
+                             formatter={(value: any, name?: string | number) => {
+                               const nameStr = String(name || '');
+                               if (nameStr === 'Avg Growth Metric') {
+                                 return [`${value} pts`, nameStr];
+                               }
+                               if (nameStr === 'Students') {
+                                 return [value, nameStr];
+                               }
+                               return [value, nameStr];
+                             }}
                           />
                           <Bar
                             dataKey="avgGrowthMetric"
@@ -1449,8 +1619,8 @@ const SchoolDashboard: React.FC = () => {
             </>
           )}
 
-          {/* Reports Tab */}
-          {activeTab === 'reports' && (
+          {/* Assessment Reports Tab (Comparative Reports) */}
+          {activeTab === 'assessments' && (
             <div className="space-y-5">
               {/* Header Section */}
               <div className="bg-white border-b border-gray-200 pb-4">
@@ -1673,6 +1843,204 @@ const SchoolDashboard: React.FC = () => {
                   )}
                   </>
                 )}
+            </div>
+          )}
+
+          {/* Assessments Tab - detailed assignment list for this school */}
+          {activeTab === 'assessmentList' && (
+            <div className="bg-white rounded-[14px] p-6 border" style={{ borderColor: 'var(--border)', boxShadow: 'var(--shadow-sm)' }}>
+              <div className="flex flex-col gap-4 mb-4">
+                <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+                  <div>
+                    <h2 className="text-xl font-semibold text-gray-900 mb-1">Assessments</h2>
+                    <p className="text-sm text-gray-600">
+                      All assessments (assignments) that have been assigned to students in this school.
+                    </p>
+                  </div>
+                  <div className="w-full md:w-64 relative">
+                    <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-gray-400" />
+                    <input
+                      type="text"
+                      value={assignmentSearch}
+                      onChange={(e) => {
+                        setAssignmentSearch(e.target.value);
+                        setAssignmentsCurrentPage(1);
+                      }}
+                      placeholder="Search by name, subject, grade..."
+                      className="w-full pl-9 pr-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-col sm:flex-row gap-3">
+                  <div className="w-full sm:w-48">
+                    <label className="block text-xs font-medium text-gray-600 mb-1">
+                      Grade
+                    </label>
+                    <select
+                      value={assignmentGradeFilter}
+                      onChange={(e) => {
+                        setAssignmentGradeFilter(e.target.value);
+                        setAssignmentsCurrentPage(1);
+                      }}
+                      className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    >
+                      {assignmentGradeOptions.map((grade) => (
+                        <option key={grade} value={grade}>
+                          {grade}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="w-full sm:w-48">
+                    <label className="block text-xs font-medium text-gray-600 mb-1">
+                      Subject
+                    </label>
+                    <select
+                      value={assignmentSubjectFilter}
+                      onChange={(e) => {
+                        setAssignmentSubjectFilter(e.target.value);
+                        setAssignmentsCurrentPage(1);
+                      }}
+                      className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    >
+                      {assignmentSubjectOptions.map((subject) => (
+                        <option key={subject} value={subject}>
+                          {subject}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              </div>
+
+              {paginatedAssignments.length === 0 ? (
+                <div className="border border-dashed border-gray-300 rounded-lg p-8 text-center text-sm text-gray-500">
+                  No assessments have been assigned to students in this school yet.
+                </div>
+              ) : (
+                <>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-sm">
+                      <thead className="bg-gray-50">
+                        <tr className="border-b border-gray-200">
+                          <th className="px-4 py-3 text-left font-semibold text-gray-700">Name</th>
+                          <th className="px-4 py-3 text-left font-semibold text-gray-700">Subject</th>
+                          <th className="px-4 py-3 text-left font-semibold text-gray-700">Grade</th>
+                          <th className="px-4 py-3 text-center font-semibold text-gray-700">Mode</th>
+                          <th className="px-4 py-3 text-center font-semibold text-gray-700">Assigned Students</th>
+                          <th className="px-4 py-3 text-center font-semibold text-gray-700">Submitted</th>
+                          <th className="px-4 py-3 text-center font-semibold text-gray-700">Status</th>
+                          <th className="px-4 py-3 text-center font-semibold text-gray-700">Start Date</th>
+                          <th className="px-4 py-3 text-center font-semibold text-gray-700">End Date</th>
+                          <th className="px-4 py-3 text-center font-semibold text-gray-700">View</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {paginatedAssignments.map((a) => (
+                          <tr key={a.id} className="border-b border-gray-100 hover:bg-gray-50">
+                            <td className="px-4 py-3 text-gray-900 font-medium">{a.name}</td>
+                            <td className="px-4 py-3 text-gray-700">{a.subjectName}</td>
+                            <td className="px-4 py-3 text-gray-700">{a.gradeName}</td>
+                            <td className="px-4 py-3 text-center text-gray-700">
+                              {a.mode || 'Adaptive'}
+                            </td>
+                            <td className="px-4 py-3 text-center text-gray-900 font-semibold">
+                              {a.assignedStudents || 0}
+                            </td>
+                            <td className="px-4 py-3 text-center text-gray-900 font-semibold">
+                              {a.submittedStudents || 0}
+                            </td>
+                            <td className="px-4 py-3 text-center">
+                              <span
+                                className={`inline-flex px-2 py-0.5 rounded-full text-xs font-medium ${
+                                  a.isActive
+                                    ? 'bg-green-100 text-green-700'
+                                    : 'bg-gray-100 text-gray-600'
+                                }`}
+                              >
+                                {a.isActive ? 'Active' : 'Inactive'}
+                              </span>
+                            </td>
+                            <td className="px-4 py-3 text-center text-gray-700">
+                              {a.startDate ? new Date(a.startDate).toLocaleDateString() : '—'}
+                            </td>
+                            <td className="px-4 py-3 text-center text-gray-700">
+                              {a.endDate ? new Date(a.endDate).toLocaleDateString() : '—'}
+                            </td>
+                            <td className="px-4 py-3 text-center">
+                              <button
+                                type="button"
+                                onClick={() => openAssignmentStudentsModal(a)}
+                                className="inline-flex items-center justify-center rounded-full p-1.5 text-gray-500 hover:text-blue-600 hover:bg-blue-50 transition"
+                                title="View students"
+                              >
+                                <Eye className="h-4 w-4" />
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {assignmentsTotalPages > 1 && (
+                    <div className="flex items-center justify-between mt-4 pt-4 border-t border-gray-200">
+                      <div className="text-sm text-gray-600">
+                        Showing {assignmentsStartIndex + 1}–
+                        {Math.min(assignmentsEndIndex, filteredAssignments.length)} of{' '}
+                        {filteredAssignments.length} assessments
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setAssignmentsCurrentPage((p) => Math.max(1, p - 1))
+                          }
+                          disabled={assignmentsCurrentPage === 1}
+                          className="px-3 py-1.5 text-sm border border-gray-300 rounded-md disabled:opacity-50 disabled:cursor-not-allowed hover:bg-gray-50"
+                        >
+                          Previous
+                        </button>
+                        <div className="flex items-center gap-1">
+                          {Array.from({ length: assignmentsTotalPages }, (_, i) => i + 1)
+                            .slice(
+                              Math.max(0, assignmentsCurrentPage - 3),
+                              Math.max(0, assignmentsCurrentPage - 3) + 5
+                            )
+                            .map((page) => (
+                              <button
+                                key={page}
+                                type="button"
+                                onClick={() => setAssignmentsCurrentPage(page)}
+                                className={`px-3 py-1.5 text-sm border rounded-md ${
+                                  assignmentsCurrentPage === page
+                                    ? 'bg-blue-600 text-white border-blue-600'
+                                    : 'border-gray-300 hover:bg-gray-50'
+                                }`}
+                              >
+                                {page}
+                              </button>
+                            ))}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setAssignmentsCurrentPage((p) =>
+                              Math.min(assignmentsTotalPages, p + 1)
+                            )
+                          }
+                          disabled={assignmentsCurrentPage === assignmentsTotalPages}
+                          className="px-3 py-1.5 text-sm border border-gray-300 rounded-md disabled:opacity-50 disabled:cursor-not-allowed hover:bg-gray-50"
+                        >
+                          Next
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
             </div>
           )}
 
@@ -1979,33 +2347,142 @@ const SchoolDashboard: React.FC = () => {
           {/* Students Tab */}
           {activeTab === 'students' && (
             <div className="bg-white rounded-[14px] p-5 border" style={{ borderColor: 'var(--border)', boxShadow: 'var(--shadow-sm)' }}>
-              <h2 className="text-lg font-semibold text-gray-900 mb-4">My Students (summary from recent reports)</h2>
-              {studentComparisons.allStudents.length === 0 ? (
+              <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 mb-4">
+                <div>
+                  <h2 className="text-lg font-semibold text-gray-900">My Students (summary from recent reports)</h2>
+                  <p className="text-sm text-gray-600 mt-1">
+                    View recent assessment performance for each student in your school.
+                  </p>
+                </div>
+                <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center">
+                  <div>
+                    <label className="block text-xs font-medium text-gray-600 mb-1">Filter by Grade</label>
+                    <select
+                      value={studentGradeFilter}
+                      onChange={(e) => {
+                        setStudentGradeFilter(e.target.value);
+                        setStudentsCurrentPage(1);
+                      }}
+                      className="px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    >
+                      <option value="All">All Grades</option>
+                      {studentGradeOptions.map((grade) => (
+                        <option key={grade} value={grade}>
+                          {grade}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="relative">
+                    <label className="block text-xs font-medium text-gray-600 mb-1">Search</label>
+                    <div className="relative">
+                      <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-gray-400" />
+                      <input
+                        type="text"
+                        value={studentSearch}
+                        onChange={(e) => {
+                          setStudentSearch(e.target.value);
+                          setStudentsCurrentPage(1);
+                        }}
+                        placeholder="Search by student name..."
+                        className="pl-9 pr-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 w-full"
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {paginatedStudents.length === 0 ? (
                 <p className="text-gray-500 text-center py-8">
                   Student list will appear once assessment data is available for this school.
                 </p>
               ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-sm">
-                    <thead className="bg-gray-50">
-                      <tr className="border-b">
-                        <th className="text-left py-3 px-4 font-semibold text-gray-700">Student</th>
-                        <th className="text-center py-3 px-4 font-semibold text-gray-700">Assessments</th>
-                        <th className="text-center py-3 px-4 font-semibold text-gray-700">Average RIT</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {studentComparisons.allStudents.map((s) => (
-                        <tr key={s.id} className="border-b hover:bg-gray-50">
-                          <td className="py-3 px-4">{s.name}</td>
-                          <td className="py-3 px-4 text-center">{s.assessments}</td>
-                          <td className="py-3 px-4 text-center font-semibold">{Math.round(s.averageRit)}</td>
+                <>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-sm">
+                      <thead className="bg-gray-50">
+                        <tr className="border-b">
+                          <th className="text-left py-3 px-4 font-semibold text-gray-700">First Name</th>
+                          <th className="text-left py-3 px-4 font-semibold text-gray-700">Last Name</th>
+                          <th className="text-left py-3 px-4 font-semibold text-gray-700">Grade</th>
+                          <th className="text-center py-3 px-4 font-semibold text-gray-700">Assessments Assigned</th>
+                          <th className="text-center py-3 px-4 font-semibold text-gray-700">Assessments Attended</th>
+                          <th className="text-center py-3 px-4 font-semibold text-gray-700">Average RIT</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                      </thead>
+                      <tbody>
+                        {paginatedStudents.map((s) => (
+                          <tr key={s.id} className="border-b hover:bg-gray-50">
+                            <td className="py-3 px-4">{s.firstName || '-'}</td>
+                            <td className="py-3 px-4">{s.lastName || '-'}</td>
+                            <td className="py-3 px-4">{s.grade || '-'}</td>
+                            <td className="py-3 px-4 text-center">{s.assignedAssessments}</td>
+                            <td className="py-3 px-4 text-center">{s.attendedAssessments}</td>
+                            <td className="py-3 px-4 text-center font-semibold">
+                              {Math.round(s.averageRit)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {studentsTotalPages > 1 && (
+                    <div className="flex items-center justify-between mt-4 pt-4 border-t border-gray-200">
+                      <div className="text-sm text-gray-600">
+                        Showing {studentsStartIndex + 1}–
+                        {Math.min(studentsEndIndex, filteredStudents.length)} of {filteredStudents.length} students
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => setStudentsCurrentPage((p) => Math.max(1, p - 1))}
+                          disabled={studentsCurrentPage === 1}
+                          className="px-3 py-1.5 text-sm border border-gray-300 rounded-md disabled:opacity-50 disabled:cursor-not-allowed hover:bg-gray-50"
+                        >
+                          Previous
+                        </button>
+                        <div className="flex items-center gap-1">
+                          {Array.from({ length: studentsTotalPages }, (_, i) => i + 1)
+                            .slice(
+                              Math.max(0, studentsCurrentPage - 3),
+                              Math.max(0, studentsCurrentPage - 3) + 5
+                            )
+                            .map((page) => (
+                              <button
+                                key={page}
+                                type="button"
+                                onClick={() => setStudentsCurrentPage(page)}
+                                className={`px-3 py-1.5 text-sm border rounded-md ${
+                                  studentsCurrentPage === page
+                                    ? 'bg-blue-600 text-white border-blue-600'
+                                    : 'border-gray-300 hover:bg-gray-50'
+                                }`}
+                              >
+                                {page}
+                              </button>
+                            ))}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setStudentsCurrentPage((p) => Math.min(studentsTotalPages, p + 1))}
+                          disabled={studentsCurrentPage === studentsTotalPages}
+                          className="px-3 py-1.5 text-sm border border-gray-300 rounded-md disabled:opacity-50 disabled:cursor-not-allowed hover:bg-gray-50"
+                        >
+                          Next
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </>
               )}
+            </div>
+          )}
+
+          {/* Reports Tab - Unified Reports Dashboard */}
+          {activeTab === 'reports' && (
+            <div className="h-full overflow-y-auto">
+              <UnifiedReportsDashboard />
             </div>
           )}
           </div>

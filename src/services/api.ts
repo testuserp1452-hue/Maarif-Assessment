@@ -991,6 +991,21 @@ export const schoolDashboardAPI = {
   getGrowthSnapshot: async () => {
     const response = await api.get('/school/growth-snapshot');
     return response.data;
+  },
+
+  getStudents: async () => {
+    const response = await api.get('/school/students');
+    return response.data;
+  },
+
+  getAssignments: async () => {
+    const response = await api.get('/school/assignments');
+    return response.data;
+  },
+
+  getAssignmentStudents: async (assignmentId: number) => {
+    const response = await api.get(`/school/assignments/${assignmentId}/students`);
+    return response.data;
   }
 };
 
