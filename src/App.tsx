@@ -17,6 +17,7 @@ import SubjectReportPage from './pages/SubjectReportPage';
 import ReviewerDashboard from './pages/ReviewerDashboard';
 import QuestionReviewDetail from './pages/QuestionReviewDetail';
 import SchoolDashboard from './pages/SchoolDashboard';
+import SchoolAssignmentStudentsPage from './pages/SchoolAssignmentStudentsPage';
 import TeacherDashboard from './pages/TeacherDashboard';
 import RegionalAdminDashboard from './pages/RegionalAdminDashboard';
 import RegionalAdminSchools from './pages/RegionalAdminSchools';
@@ -181,6 +182,14 @@ const AppContent: React.FC = () => {
             <SchoolDashboard />
           </ProtectedRoute>
         } 
+      />
+      <Route
+        path="/school/assignments/:assignmentId/students"
+        element={
+          <ProtectedRoute requiredRole="school">
+            <SchoolAssignmentStudentsPage />
+          </ProtectedRoute>
+        }
       />
       <Route 
         path="/teacher" 
