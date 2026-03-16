@@ -1083,7 +1083,8 @@ export const submitAnswer = async (req, res) => {
         await calculateAssessmentGrowthMetric(executeQuery, assessmentId);
         console.log(`[GROWTH-METRIC] Successfully calculated growth metric for assessment ${assessmentId}`);
       } catch (growthMetricErr) {
-        console.error(`[GROWTH-METRIC] Error calculating growth metric for assessment ${assessmentId}:`, growthMetricErr);
+        console.error(`[GROWTH-METRIC] Error calculating growth metric for assessment ${assessmentId}:`, growthMetricErr?.message || growthMetricErr);
+        if (growthMetricErr?.stack) console.error('[GROWTH-METRIC] Stack:', growthMetricErr.stack);
         // Non-critical: continue even if growth metric calculation fails
       }
 
@@ -1183,11 +1184,23 @@ export const submitAnswer = async (req, res) => {
         console.log(`[DYNAMIC-SCORE-Adaptive] Assessment ${assessmentId}: avgDifficulty=${avgResult[0].avg_difficulty}, score=${ritScore}`);
       }
 
-      // Update assessment with Growth Metric score
+      // Update assessment with legacy RIT (will be blended with Rasch when growth metric runs)
       await executeQuery(
         'UPDATE assessments SET rit_score = ?, correct_answers = ?, duration_minutes = ? WHERE id = ?',
         [ritScore, correctAnswers, duration, assessmentId]
       );
+
+      // Calculate and save advanced growth metric (includes Rasch + DOK + competency + Lexile)
+      // This will also update rit_score using the blended RIT formula.
+      try {
+        console.log(`[GROWTH-METRIC] Calculating advanced growth metric (dynamic completion) for assessment ${assessmentId}`);
+        await calculateAssessmentGrowthMetric(executeQuery, assessmentId);
+        console.log(`[GROWTH-METRIC] Successfully calculated growth metric for assessment ${assessmentId}`);
+      } catch (growthMetricErr) {
+        console.error(`[GROWTH-METRIC] Error calculating growth metric for assessment ${assessmentId}:`, growthMetricErr?.message || growthMetricErr);
+        if (growthMetricErr?.stack) console.error('[GROWTH-METRIC] Stack:', growthMetricErr.stack);
+        // Non-critical: if this fails, rit_score remains the legacy value
+      }
 
       // Lexile estimation (English only, IRT)
       try {
@@ -1239,11 +1252,15 @@ export const submitAnswer = async (req, res) => {
         activeSessions.delete(sessionId);
       }
 
+      // Re-fetch final blended score for response message (may differ from legacy RIT)
+      const finalScoreResult2 = await executeQuery('SELECT rit_score FROM assessments WHERE id = ?', [assessmentId]);
+      const displayScore2 = finalScoreResult2[0]?.rit_score ?? ritScore;
+
       return res.json({
         completed: true,
         isCorrect,
         assessmentId: assessmentId,
-        message: `Assessment completed! Your Growth Metric score is ${ritScore}`
+        message: `Assessment completed! Your Growth Metric score is ${displayScore2}`
       });
     }
 
@@ -1290,11 +1307,22 @@ export const submitAnswer = async (req, res) => {
         
         console.log(`[STANDARD-SCORE] Assessment ${assessmentId}: avgCorrect=${avgCorrectDifficulty}, accuracy=${accuracy}, score=${ritScore}`);
         
-        // Update assessment with Growth Metric score
+        // Update assessment with legacy RIT (will be overwritten by Rasch composite when growth metric runs)
         await executeQuery(
           'UPDATE assessments SET rit_score = ?, correct_answers = ?, duration_minutes = ? WHERE id = ?',
           [ritScore, correctAnswers, duration, assessmentId]
         );
+
+        // Calculate and save Rasch-based growth metric; also updates rit_score to composite for display
+        try {
+          console.log(`[GROWTH-METRIC] Calculating Rasch growth metric for Standard assessment ${assessmentId}`);
+          await calculateAssessmentGrowthMetric(executeQuery, assessmentId);
+          console.log(`[GROWTH-METRIC] Successfully calculated growth metric for assessment ${assessmentId}`);
+        } catch (growthMetricErr) {
+          console.error(`[GROWTH-METRIC] Error calculating growth metric for assessment ${assessmentId}:`, growthMetricErr?.message || growthMetricErr);
+          if (growthMetricErr?.stack) console.error('[GROWTH-METRIC] Stack:', growthMetricErr.stack);
+          // Non-critical: rit_score remains legacy value if this fails
+        }
 
         // Lexile estimation (English only, IRT)
         try {
@@ -1341,11 +1369,13 @@ export const submitAnswer = async (req, res) => {
           }
         }
         
+        const finalScoreResult = await executeQuery('SELECT rit_score FROM assessments WHERE id = ?', [assessmentId]);
+        const displayScore = finalScoreResult[0]?.rit_score ?? ritScore;
         return res.json({
           completed: true,
           isCorrect,
           assessmentId: assessmentId,
-          message: `Assessment completed! Your Growth Metric score is ${ritScore}`
+          message: `Assessment completed! Your Growth Metric score is ${displayScore}`
         });
       }
       
@@ -1392,7 +1422,8 @@ export const submitAnswer = async (req, res) => {
         await calculateAssessmentGrowthMetric(executeQuery, assessmentId);
         console.log(`[GROWTH-METRIC] Successfully calculated growth metric for assessment ${assessmentId}`);
       } catch (growthMetricErr) {
-        console.error(`[GROWTH-METRIC] Error calculating growth metric for assessment ${assessmentId}:`, growthMetricErr);
+        console.error(`[GROWTH-METRIC] Error calculating growth metric for assessment ${assessmentId}:`, growthMetricErr?.message || growthMetricErr);
+        if (growthMetricErr?.stack) console.error('[GROWTH-METRIC] Stack:', growthMetricErr.stack);
         // Non-critical: continue even if growth metric calculation fails
       }
 

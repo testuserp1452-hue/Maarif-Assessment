@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { teacherDashboardAPI, subjectsAPI, gradesAPI } from '../services/api';
 import { Subject } from '../types';
@@ -60,6 +60,7 @@ const BAND_COLORS: Record<(typeof BAND_LABELS)[number], string> = {
 const TeacherDashboard: React.FC = () => {
   const { user } = useAuth();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [loading, setLoading] = useState(true);
   const [dashboardData, setDashboardData] = useState<any>(null);
   const [subjects, setSubjects] = useState<Subject[]>([]);
@@ -78,7 +79,8 @@ const TeacherDashboard: React.FC = () => {
   const [comparisonData, setComparisonData] = useState<ComparisonData[]>([]);
   const [selectedStudents, setSelectedStudents] = useState<number[]>([]);
   const [studentReports, setStudentReports] = useState<Record<number, any[]>>({});
-  const [activeView, setActiveView] = useState<'overview' | 'comparison' | 'reports' | 'competencies' | 'detailed-reports'>('overview');
+  const initialTab = (searchParams.get('tab') as 'overview' | 'comparison' | 'reports' | 'competencies' | 'detailed-reports' | null) || 'overview';
+  const [activeView, setActiveView] = useState<'overview' | 'comparison' | 'reports' | 'competencies' | 'detailed-reports'>(initialTab);
   const [searchTerm, setSearchTerm] = useState('');
   const [sidebarOpen, setSidebarOpen] = useState(true);
   
@@ -116,6 +118,21 @@ const TeacherDashboard: React.FC = () => {
   const [allCompetencies, setAllCompetencies] = useState<Array<{ id: number; parent_id?: number | null; code: string; name: string }>>([]);
   const [selectedFrameworkId, setSelectedFrameworkId] = useState<number | null>(null);
   const [competencyCompareSections, setCompetencyCompareSections] = useState<number[]>([]);
+
+  // Keep activeView in sync with ?tab= URL parameter
+  useEffect(() => {
+    const tab = searchParams.get('tab') as 'overview' | 'comparison' | 'reports' | 'competencies' | 'detailed-reports' | null;
+    if (tab && tab !== activeView) {
+      setActiveView(tab);
+    }
+  }, [searchParams, activeView]);
+
+  const handleViewChange = (view: 'overview' | 'comparison' | 'reports' | 'competencies' | 'detailed-reports') => {
+    setActiveView(view);
+    const next = new URLSearchParams(searchParams);
+    next.set('tab', view);
+    setSearchParams(next, { replace: true });
+  };
 
   useEffect(() => {
     if (user?.role !== 'teacher') {
@@ -1140,7 +1157,7 @@ const TeacherDashboard: React.FC = () => {
         {/* Sidebar */}
         <TeacherSidebar
           activeView={activeView}
-          onViewChange={setActiveView}
+          onViewChange={handleViewChange}
           sidebarOpen={sidebarOpen}
           setSidebarOpen={setSidebarOpen}
         />

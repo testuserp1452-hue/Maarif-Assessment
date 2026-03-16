@@ -81,13 +81,13 @@ function calculateCompositeGrowthMetric(components, isEnglish = false) {
     rawScore += lexileNormalized * weights.lexile;
   }
   
-  // Normalize to 0-100 scale (in case weights don't sum to 1.0)
+  // rawScore is already on 0-100 scale (weighted sum of normalized components); do not multiply by 100 again
   const totalWeight = isEnglish
     ? (weights.rasch + weights.dok + weights.competency + weights.lexile)
     : (weights.rasch + weights.dok + weights.competency);
   
   const normalizedScore = totalWeight > 0
-    ? Math.round((rawScore / totalWeight) * 100 * 100) / 100
+    ? Math.round((rawScore / totalWeight) * 100) / 100
     : 0;
   
   // Ensure normalized score is in valid range (0-100)

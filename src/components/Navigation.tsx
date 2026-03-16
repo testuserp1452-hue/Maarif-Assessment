@@ -27,7 +27,12 @@ const Navigation: React.FC = () => {
                   navigate('/reviewer');
                 } else if (user?.role === 'regional') {
                   navigate('/regional_admin_dashboard');
+                } else if (user?.role === 'school') {
+                  navigate('/school');
+                } else if (user?.role === 'teacher') {
+                  navigate('/teacher?tab=overview');
                 } else {
+                  // default student
                   navigate('/dashboard');
                 }
               }}
