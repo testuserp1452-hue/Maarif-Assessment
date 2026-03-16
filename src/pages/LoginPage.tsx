@@ -32,6 +32,7 @@ const LoginPage: React.FC = () => {
         : user.role === 'reviewer' ? '/reviewer' 
         : user.role === 'school' ? '/school'
         : user.role === 'teacher' ? '/teacher'
+        : user.role === 'regional' ? '/regional_admin_dashbord'
         : '/dashboard';
       navigate(redirectPath, { replace: true });
     }
@@ -55,6 +56,7 @@ const LoginPage: React.FC = () => {
         : userData.role === 'reviewer' ? '/reviewer'
         : userData.role === 'school' ? '/school'
         : userData.role === 'teacher' ? '/teacher'
+        : userData.role === 'regional' ? '/regional_admin_dashbord'
         : '/dashboard';
       window.location.href = redirectPath;
     } catch (error: any) {
@@ -74,23 +76,10 @@ const LoginPage: React.FC = () => {
     try {
       // Simulate network delay for UX
       await new Promise(resolve => setTimeout(resolve, 500));
-      const userData = await login(username, password);
-
-      // Route based on role so each user lands on the correct dashboard
-      if (userData?.role === 'admin') {
-        navigate('/admin', { replace: true });
-      } else if (userData?.role === 'reviewer') {
-        navigate('/reviewer', { replace: true });
-      } else if (userData?.role === 'school') {
-        navigate('/school', { replace: true });
-      } else if (userData?.role === 'teacher') {
-        navigate('/teacher', { replace: true });
-      } else if (userData?.role === 'regional') {
-        navigate('/regional_admin_dashbord', { replace: true });
-      } else {
-        // Default: student dashboard
-        navigate('/dashboard', { replace: true });
-      }
+      await login(username, password);
+      
+      // The user state will be updated by the login function
+      // The useEffect hook will handle the redirect based on user.role
     } catch (error: any) {
       console.error('Login error:', error.message);
       setError(error.response?.data?.error || error.message || 'Invalid username or password.');

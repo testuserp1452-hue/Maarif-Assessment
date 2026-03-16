@@ -26,8 +26,31 @@ export const getAllSchools = async (req, res) => {
        ORDER BY s.name LIMIT ${validatedLimit} OFFSET ${validatedOffset}`
     );
 
+    // Get regions for each school
+    const schoolsWithRegions = await Promise.all(
+      schools.map(async (school) => {
+        const regions = await executeQuery(
+          `SELECT r.id, r.name, r.code, r.description
+           FROM regions r
+           INNER JOIN school_regions sr ON r.id = sr.region_id
+           WHERE sr.school_id = ?
+           ORDER BY r.name`,
+          [school.id]
+        );
+        return {
+          ...school,
+          regions: regions.map(r => ({
+            id: r.id,
+            name: r.name,
+            code: r.code,
+            description: r.description
+          }))
+        };
+      })
+    );
+
     res.json({
-      schools,
+      schools: schoolsWithRegions,
       pagination: {
         currentPage: page,
         totalPages: Math.ceil(total / limit),

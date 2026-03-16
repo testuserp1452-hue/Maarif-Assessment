@@ -134,8 +134,8 @@ const CSVImportModal: React.FC<CSVImportModalProps> = ({ isOpen, onClose, onImpo
 
   const downloadTemplate = () => {
     const template = `firstName,lastName,username,password,school,grade
-John,Doe,john.doe,password123,Springfield Elementary,Grade 1
-Jane,Smith,jane.smith,password456,Springfield Elementary,Grade 2`;
+John,Doe,john_doe,password123,Springfield Elementary,Grade 1
+Jane,Smith,jane_smith,password456,Springfield Elementary,Grade 2`;
     
     const blob = new Blob([template], { type: 'text/csv' });
     const url = window.URL.createObjectURL(blob);
