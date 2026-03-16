@@ -18,7 +18,9 @@ import {
   getMyRegionStudents,
   getMyRegionSchoolReports,
   getMyRegionSchoolStudents,
+  getMyRegionSchoolTopPerformers,
   getMyRegionStudentAssessments,
+  getMyRegionStudentAssessmentResult,
   getMyRegionDokReport,
   getMyRegionLexileDistribution,
   getMyRegionLexileAggregate,
@@ -38,7 +40,9 @@ router.get('/me', authenticateToken, getMyRegion); // Get current user's region
 router.get('/me/students', authenticateToken, getMyRegionStudents); // Get students from user's region
 router.get('/me/reports', authenticateToken, getMyRegionSchoolReports); // Get reports for schools in user's region
 router.get('/me/schools/:schoolId/students', authenticateToken, getMyRegionSchoolStudents); // Get students list for a specific school
+router.get('/me/schools/:schoolId/top-performers', authenticateToken, getMyRegionSchoolTopPerformers); // Get top performing students for a specific school
 router.get('/me/students/:studentId/assessments', authenticateToken, getMyRegionStudentAssessments); // Get all assessments for a specific student
+router.get('/me/students/:studentId/assessments/:assessmentId/results', authenticateToken, getMyRegionStudentAssessmentResult); // Detailed assessment result for a specific student
 router.get('/me/reports/dok', authenticateToken, getMyRegionDokReport); // Get DOK report for region
 router.get('/me/reports/lexile/distribution', authenticateToken, getMyRegionLexileDistribution); // Get Lexile distribution for region
 router.get('/me/reports/lexile/aggregate', authenticateToken, getMyRegionLexileAggregate); // Get Lexile aggregate for region

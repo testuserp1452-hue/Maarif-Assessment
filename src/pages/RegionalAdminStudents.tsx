@@ -3,7 +3,7 @@ import Navigation from '../components/Navigation';
 import RegionalAdminSidebar from '../components/RegionalAdminSidebar';
 import { regionsAPI, schoolsAPI, gradesAPI } from '../services/api';
 import { Region, School } from '../types';
-import { Users, Building, MapPin, Shield, Search, X, GraduationCap, ArrowLeft, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Users, Building, MapPin, Shield, Search, X, GraduationCap, ArrowLeft, ChevronLeft, ChevronRight, TrendingUp } from 'lucide-react';
 
 const RegionalAdminStudents: React.FC = () => {
   const [myRegion, setMyRegion] = useState<Region | null>(null);
@@ -15,6 +15,8 @@ const RegionalAdminStudents: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [loadingStudents, setLoadingStudents] = useState(false);
+  const [topPerformers, setTopPerformers] = useState<any[]>([]);
+  const [loadingTopPerformers, setLoadingTopPerformers] = useState(false);
   
   // Filter states
   const [selectedGradeId, setSelectedGradeId] = useState<string>('');
@@ -117,6 +119,33 @@ const RegionalAdminStudents: React.FC = () => {
 
     fetchStudentsForSchool();
   }, [selectedSchoolId]);
+
+  // Load top performing students for the selected school (and optional grade)
+  useEffect(() => {
+    const fetchTopPerformers = async () => {
+      if (!selectedSchoolId) {
+        setTopPerformers([]);
+        return;
+      }
+
+      try {
+        setLoadingTopPerformers(true);
+        const gradeIdNum = selectedGradeId ? parseInt(selectedGradeId, 10) : undefined;
+        const data = await regionsAPI.getMyRegionSchoolTopPerformers(selectedSchoolId, {
+          gradeId: gradeIdNum,
+          limit: 5,
+        });
+        setTopPerformers(Array.isArray(data) ? data : []);
+      } catch (error) {
+        console.error('Error fetching top performers:', error);
+        setTopPerformers([]);
+      } finally {
+        setLoadingTopPerformers(false);
+      }
+    };
+
+    fetchTopPerformers();
+  }, [selectedSchoolId, selectedGradeId]);
 
   // Filter students by search term and grade
   const filteredStudents = useMemo(() => {
@@ -307,6 +336,66 @@ const RegionalAdminStudents: React.FC = () => {
                           )}
                         </div>
                       </div>
+                    </div>
+
+                    {/* Top Performing Students */}
+                    <div className="mt-4 bg-white rounded-xl shadow-sm border border-gray-200 p-6">
+                      <div className="flex items-center justify-between mb-3">
+                        <h3 className="text-lg font-semibold text-gray-900 flex items-center gap-2">
+                          <TrendingUp className="h-5 w-5 text-blue-600" />
+                          Top performing students
+                        </h3>
+                        {selectedGradeId && (
+                          <span className="text-xs text-gray-500">
+                            Filtered by selected grade
+                          </span>
+                        )}
+                      </div>
+                      {loadingTopPerformers ? (
+                        <div className="flex items-center gap-2 text-gray-500 text-sm">
+                          <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-blue-600" />
+                          <span>Loading top students…</span>
+                        </div>
+                      ) : topPerformers.length === 0 ? (
+                        <p className="text-sm text-gray-500">
+                          No performance data available for this school yet.
+                        </p>
+                      ) : (
+                        <div className="space-y-3">
+                          {topPerformers.map((student, index) => (
+                            <div
+                              key={student.studentId || index}
+                              className="flex items-center justify-between text-sm"
+                            >
+                              <div className="flex items-center gap-3">
+                                <div className="w-8 h-8 rounded-full bg-blue-50 flex items-center justify-center">
+                                  <span className="text-xs font-semibold text-blue-700">
+                                    {index + 1}
+                                  </span>
+                                </div>
+                                <div>
+                                  <p className="font-medium text-gray-900">
+                                    {student.studentName}
+                                  </p>
+                                  {student.gradeName && (
+                                    <p className="text-xs text-gray-500">
+                                      {student.gradeName}
+                                    </p>
+                                  )}
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-1 text-xs text-gray-700">
+                                <TrendingUp className="h-3 w-3 text-green-600" />
+                                <span className="font-semibold">
+                                  {student.highestScore?.toFixed
+                                    ? student.highestScore.toFixed(1)
+                                    : student.highestScore}
+                                </span>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </div>
 
                     {/* Search and Filter Bar */}

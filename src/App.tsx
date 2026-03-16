@@ -23,7 +23,10 @@ import RegionalAdminSchools from './pages/RegionalAdminSchools';
 import RegionalAdminRegions from './pages/RegionalAdminRegions';
 import RegionalAdminStudents from './pages/RegionalAdminStudents';
 import RegionalAdminReports from './pages/RegionalAdminReports';
+import RegionalAdminAnalytics from './pages/RegionalAdminAnalytics';
+import RegionalAdminSettings from './pages/RegionalAdminSettings';
 import RegionalAdminStudentAssessments from './pages/RegionalAdminStudentAssessments';
+import RegionalAdminStudentAssessmentDetails from './pages/RegionalAdminStudentAssessmentDetails';
 
 // Component to redirect users to their appropriate dashboard
 const DashboardRedirect: React.FC = () => {
@@ -231,10 +234,34 @@ const AppContent: React.FC = () => {
         } 
       />
       <Route 
+        path="/regional_admin_dashbord/analytics" 
+        element={
+          <ProtectedRoute requiredRole="regional">
+            <RegionalAdminAnalytics />
+          </ProtectedRoute>
+        } 
+      />
+      <Route 
+        path="/regional_admin_dashbord/settings" 
+        element={
+          <ProtectedRoute requiredRole="regional">
+            <RegionalAdminSettings />
+          </ProtectedRoute>
+        } 
+      />
+      <Route 
         path="/regional_admin_dashbord/student/:studentId/assessments" 
         element={
           <ProtectedRoute requiredRole="regional">
             <RegionalAdminStudentAssessments />
+          </ProtectedRoute>
+        } 
+      />
+      <Route 
+        path="/regional_admin_dashbord/student/:studentId/assessment/:assessmentId" 
+        element={
+          <ProtectedRoute requiredRole="regional">
+            <RegionalAdminStudentAssessmentDetails />
           </ProtectedRoute>
         } 
       />

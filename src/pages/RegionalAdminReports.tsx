@@ -284,8 +284,29 @@ const RegionalAdminReports: React.FC = () => {
   ];
 
   const handleSchoolToggle = (schoolId: number) => {
+    // Special behavior on School Comparison tab:
+    // - First selected school becomes the "primary" school to compare
+    // - That primary school is hidden from the list below; remaining schools are comparison targets
+    if (activeTab === 'school-comparison') {
+      // If no primary is set yet, make this the primary school
+      if (!primarySchoolId) {
+        setPrimarySchoolId(schoolId);
+        setSelectedSchoolIds([]); // clear any stray selections
+        return;
+      }
+
+      // Otherwise, toggle it in the comparison list
+      if (selectedSchoolIds.includes(schoolId)) {
+        setSelectedSchoolIds(selectedSchoolIds.filter((id) => id !== schoolId));
+      } else {
+        setSelectedSchoolIds([...selectedSchoolIds, schoolId]);
+      }
+      return;
+    }
+
+    // Default behavior for other tabs (simple multi-select)
     if (selectedSchoolIds.includes(schoolId)) {
-      setSelectedSchoolIds(selectedSchoolIds.filter(id => id !== schoolId));
+      setSelectedSchoolIds(selectedSchoolIds.filter((id) => id !== schoolId));
     } else {
       setSelectedSchoolIds([...selectedSchoolIds, schoolId]);
     }
@@ -311,11 +332,11 @@ const RegionalAdminReports: React.FC = () => {
     }
   };
 
-  // Fetch comparison data when schools are selected or primary school is set
+  // Fetch comparison data when schools are selected or when viewing school-comparison tab
   useEffect(() => {
     const fetchComparisonData = async () => {
-      // Need either primary school or selected schools, and must be on comparison tab
-      if ((!primarySchoolId && selectedSchoolIds.length === 0) || activeTab !== 'school-comparison') {
+      // Only load when on School Comparison tab
+      if (activeTab !== 'school-comparison') {
         setComparisonData(null);
         return;
       }
@@ -323,12 +344,20 @@ const RegionalAdminReports: React.FC = () => {
       try {
         setComparisonLoading(true);
         setError(null);
-        
-        // Combine primary school with selected schools (if primary school exists, always include it)
-        const allSchoolIds = primarySchoolId 
-          ? [primarySchoolId, ...selectedSchoolIds.filter(id => id !== primarySchoolId)]
-          : selectedSchoolIds;
-        
+
+        // Decide which schools to compare:
+        // - If user picked a primary and/or specific schools, use those
+        // - Otherwise, compare ALL schools in the region (auto mode)
+        let allSchoolIds: number[] = [];
+
+        if (primarySchoolId || selectedSchoolIds.length > 0) {
+          allSchoolIds = primarySchoolId
+            ? [primarySchoolId, ...selectedSchoolIds.filter(id => id !== primarySchoolId)]
+            : [...selectedSchoolIds];
+        } else {
+          allSchoolIds = regionSchools.map((s) => s.id);
+        }
+
         if (allSchoolIds.length === 0) {
           setComparisonData(null);
           setComparisonLoading(false);
@@ -687,18 +716,26 @@ const RegionalAdminReports: React.FC = () => {
                                       key={student.id}
                                       className="px-6 py-4 hover:bg-gray-50 transition-colors"
                                     >
-                                      <div className="flex items-center justify-between">
+                                      <div className="flex items-center justify-between gap-4">
                                         <div className="flex items-center gap-3">
                                           <div className="w-10 h-10 rounded-full bg-blue-100 flex items-center justify-center">
                                             <Users className="h-5 w-5 text-blue-600" />
                                           </div>
                                           <div>
                                             <button
-                                              onClick={() => navigate(`/regional_admin_dashbord/student/${student.id}/assessments`)}
+                                              onClick={() =>
+                                                navigate(
+                                                  `/regional_admin_dashbord/student/${student.id}/assessments`
+                                                )
+                                              }
                                               className="text-sm font-semibold text-gray-900 hover:text-blue-600 transition-colors text-left"
                                             >
-                                              {student.first_name || student.firstName || ''} {student.last_name || student.lastName || ''}
-                                              {(!student.first_name && !student.firstName && !student.last_name && !student.lastName) && (
+                                              {student.first_name || student.firstName || ''}{' '}
+                                              {student.last_name || student.lastName || ''}
+                                              {(!student.first_name &&
+                                                !student.firstName &&
+                                                !student.last_name &&
+                                                !student.lastName) && (
                                                 <span className="text-gray-400">No name</span>
                                               )}
                                             </button>
@@ -714,6 +751,17 @@ const RegionalAdminReports: React.FC = () => {
                                               {student.grade_name}
                                             </span>
                                           )}
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              navigate(
+                                                `/regional_admin_dashbord/student/${student.id}/assessments`
+                                              )
+                                            }
+                                            className="inline-flex items-center px-3 py-1.5 text-xs font-medium rounded-full border border-blue-500 text-blue-600 hover:bg-blue-50 transition-colors"
+                                          >
+                                            View assessments
+                                          </button>
                                         </div>
                                       </div>
                                     </div>
@@ -816,7 +864,7 @@ const RegionalAdminReports: React.FC = () => {
                                   ) : comparisonData ? (
                                     <div className="space-y-6">
                                       {/* Overall Performance - Radar Chart */}
-                                      {comparisonData.schools && comparisonData.schools.length > 0 && (
+                                      {comparisonData.schools && comparisonData.schools.length > 1 ? (
                                         <div className="bg-white rounded-xl p-6 shadow-sm border border-gray-200">
                                           <h3 className="text-lg font-semibold text-gray-900 mb-4">Overall Performance Comparison</h3>
                                           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -917,7 +965,18 @@ const RegionalAdminReports: React.FC = () => {
                                             </div>
                                           )}
                                         </div>
-                                      )}
+                                      ) : comparisonData.schools && comparisonData.schools.length === 1 ? (
+                                        <div className="bg-yellow-50 border border-yellow-200 rounded-xl p-6 text-center">
+                                          <h3 className="text-lg font-semibold text-yellow-800 mb-2">
+                                            Not enough data for a comparison
+                                          </h3>
+                                          <p className="text-sm text-yellow-700">
+                                            We only found assessment data for{' '}
+                                            {comparisonData.schools[0].schoolName}. To see comparison graphs,
+                                            select at least one more school that has assessment results.
+                                          </p>
+                                        </div>
+                                      ) : null}
 
                                       {/* Growth Metrics - Area Chart */}
                                       {comparisonData.growthMetrics && comparisonData.growthMetrics.length > 0 && (
