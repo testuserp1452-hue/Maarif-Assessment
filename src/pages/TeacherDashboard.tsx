@@ -146,6 +146,10 @@ const TeacherDashboard: React.FC = () => {
   const [selectedFrameworkId, setSelectedFrameworkId] = useState<number | null>(null);
   const [competencyCompareSections, setCompetencyCompareSections] = useState<number[]>([]);
 
+  // Single-student profile summary (used in Students tab when exactly one student is selected)
+  const [studentProfileReport, setStudentProfileReport] = useState<any | null>(null);
+  const [studentProfileLoading, setStudentProfileLoading] = useState(false);
+
   const dokLabels: Record<number, string> = {
     1: 'DOK 1 — Recall & Reproduction',
     2: 'DOK 2 — Skills & Concepts',
@@ -162,6 +166,55 @@ const TeacherDashboard: React.FC = () => {
     const worstLabel = dokLabels[worst.dokLevel] || `DOK ${worst.dokLevel}`;
     return `Overall, performance is strongest in ${bestLabel} (${best.pct}%), indicating a solid foundation. Focus is needed to increase proficiency in ${worstLabel} (${worst.pct}%).`;
   }, [dokOverview]);
+
+  // Load single-student profile report (latest assessment) for Students tab
+  useEffect(() => {
+    if (activeView !== 'students') {
+      setStudentProfileReport(null);
+      setStudentProfileLoading(false);
+      return;
+    }
+    if (selectedStudents.length !== 1) {
+      setStudentProfileReport(null);
+      setStudentProfileLoading(false);
+      return;
+    }
+    const studentId = selectedStudents[0];
+    const reportsForStudent = studentReports[studentId] || [];
+    if (!reportsForStudent.length) {
+      setStudentProfileReport(null);
+      setStudentProfileLoading(false);
+      return;
+    }
+
+    // Sort by dateTaken (fallback to year/assessmentPeriod if needed)
+    const sorted = [...reportsForStudent].sort((a: any, b: any) => {
+      const da = a.dateTaken ? new Date(a.dateTaken).getTime() : 0;
+      const db = b.dateTaken ? new Date(b.dateTaken).getTime() : 0;
+      if (da && db && da !== db) return da - db;
+      const ya = Number(a.year) || 0;
+      const yb = Number(b.year) || 0;
+      if (ya !== yb) return ya - yb;
+      const order = { BOY: 1, MOY: 2, EOY: 3 } as Record<string, number>;
+      const pa = String(a.assessmentPeriod || a.assessment_period || '').toUpperCase();
+      const pb = String(b.assessmentPeriod || b.assessment_period || '').toUpperCase();
+      return (order[pa] || 0) - (order[pb] || 0);
+    });
+
+    const latest = sorted[sorted.length - 1];
+    if (!latest?.id) {
+      setStudentProfileReport(null);
+      setStudentProfileLoading(false);
+      return;
+    }
+
+    setStudentProfileLoading(true);
+    teacherDashboardAPI
+      .getDetailedReport(latest.id, studentId)
+      .then((data) => setStudentProfileReport(data))
+      .catch(() => setStudentProfileReport(null))
+      .finally(() => setStudentProfileLoading(false));
+  }, [activeView, selectedStudents, studentReports]);
 
   // Keep activeView in sync with ?tab= URL parameter
   useEffect(() => {
@@ -667,6 +720,23 @@ const TeacherDashboard: React.FC = () => {
     const profPlusPct = scoreRows.length ? Math.round((proficientPlus / scoreRows.length) * 100) : 0;
     return { beginning, advanced, profPlusPct, withScores: scoreRows.length };
   }, [students]);
+
+  const studentBandCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const s of students) {
+      const raw = s.averageGrowthMetricScore;
+      const score = raw != null ? Number(raw) : null;
+      if (score == null || Number.isNaN(score)) continue;
+      const band = getScoreInterpretation(score).label;
+      counts[band] = (counts[band] || 0) + 1;
+    }
+    return counts;
+  }, [students]);
+
+  const selectedStudentObjects = useMemo(
+    () => selectedStudents.map((id) => students.find((s) => s.id === id)).filter(Boolean) as Student[],
+    [selectedStudents, students]
+  );
 
   const bandShift = useMemo(() => {
     if (!reports?.length) return null;
@@ -2472,6 +2542,161 @@ const TeacherDashboard: React.FC = () => {
         {activeView === 'students' && (
           <>
           <div className="space-y-6">
+            {(() => {
+              const saMode =
+                selectedStudents.length === 0
+                  ? 'roster'
+                  : selectedStudents.length === 1
+                  ? 'profile'
+                  : 'compare';
+              const totalStudents = students.length;
+              const totalWithScores = Object.values(studentBandCounts).reduce(
+                (acc, n) => acc + n,
+                0
+              );
+              return (
+                <div className="bg-white rounded-lg shadow p-6 border border-sky-100">
+                  <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 mb-3">
+                    <div>
+                      <h2 className="text-xl font-bold text-gray-900">Student Analysis</h2>
+                      <p className="text-sm text-gray-600 mt-1">
+                        Individual student performance for your current filters. Select students to
+                        view profiles or compare side by side.
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`text-xs font-semibold px-2 py-1 rounded-lg ${
+                          saMode === 'roster'
+                            ? 'bg-sky-100 text-sky-700'
+                            : saMode === 'profile'
+                            ? 'bg-emerald-100 text-emerald-700'
+                            : 'bg-violet-100 text-violet-700'
+                        }`}
+                      >
+                        {saMode === 'roster'
+                          ? 'Roster View'
+                          : saMode === 'profile'
+                          ? 'Student Profile'
+                          : `Comparing ${selectedStudents.length} Students`}
+                      </span>
+                      {selectedStudents.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={clearSelection}
+                          className="text-xs text-gray-500 hover:text-gray-700 border border-gray-300 rounded-lg px-2 py-1"
+                        >
+                          ✕ Deselect all
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <div className="bg-sky-50 border border-sky-200 rounded-lg p-3 mb-3 text-sm text-gray-700">
+                    <strong className="text-sky-700">Key takeaway:</strong>{' '}
+                    {saMode === 'roster' && (
+                      <>
+                        {totalStudents
+                          ? `${totalWithScores} student${
+                              totalWithScores === 1 ? '' : 's'
+                            } with Growth Metric scores · ${bandKpis.beginning} in Beginning · ${
+                              bandKpis.profPlusPct
+                            }% Proficient+.`
+                          : 'Insights will appear as students complete assessments.'}
+                      </>
+                    )}
+                    {saMode === 'profile' && selectedStudentObjects[0] && (
+                      <>
+                        {selectedStudentObjects[0].firstName}{' '}
+                        {selectedStudentObjects[0].lastName} — focus on this learner’s trends and
+                        assessments below.
+                      </>
+                    )}
+                    {saMode === 'compare' && selectedStudentObjects.length > 0 && (
+                      <>
+                        Comparing{' '}
+                        {selectedStudentObjects
+                          .map((s) => `${s.firstName} ${s.lastName}`)
+                          .join(' · ')}{' '}
+                        across Growth Metric and assessment history below.
+                      </>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-sm">
+                    <div className="bg-white rounded-lg border border-gray-100 p-3">
+                      <div className="text-xs font-semibold text-gray-500 mb-1">
+                        Band Health Snapshot
+                      </div>
+                      <div className="space-y-1">
+                        {BAND_LABELS.map((b) => {
+                          const n = studentBandCounts[b] || 0;
+                          const pct =
+                            totalWithScores > 0 ? Math.round((n / totalWithScores) * 100) : 0;
+                          return (
+                            <div key={b} className="flex items-center gap-2">
+                              <span
+                                className="text-[11px] w-20 shrink-0"
+                                style={{ color: BAND_COLORS[b] }}
+                              >
+                                {b}
+                              </span>
+                              <div className="flex-1 h-1.5 bg-gray-100 rounded overflow-hidden">
+                                <div
+                                  className="h-full rounded"
+                                  style={{
+                                    width: `${pct}%`,
+                                    backgroundColor: BAND_COLORS[b],
+                                  }}
+                                />
+                              </div>
+                              <span
+                                className="text-[11px] font-mono w-10 text-right"
+                                style={{ color: BAND_COLORS[b] }}
+                              >
+                                {n}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                    <div className="bg-white rounded-lg border border-gray-100 p-3">
+                      <div className="text-xs font-semibold text-gray-500 mb-1">
+                        At a Glance
+                      </div>
+                      <div className="space-y-1">
+                        <div className="flex items-baseline justify-between">
+                          <span className="text-xs text-gray-500">Beginning</span>
+                          <span className="text-sm font-semibold text-rose-600">
+                            {bandKpis.beginning}
+                          </span>
+                        </div>
+                        <div className="flex items-baseline justify-between">
+                          <span className="text-xs text-gray-500">Advanced</span>
+                          <span className="text-sm font-semibold text-emerald-600">
+                            {bandKpis.advanced}
+                          </span>
+                        </div>
+                        <div className="flex items-baseline justify-between">
+                          <span className="text-xs text-gray-500">Proficient+</span>
+                          <span className="text-sm font-semibold text-sky-700">
+                            {bandKpis.profPlusPct}%
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                    <div className="bg-white rounded-lg border border-amber-100 p-3">
+                      <div className="text-xs font-semibold text-amber-700 mb-1">
+                        Suggested Next Step
+                      </div>
+                      <p className="text-xs text-amber-800">
+                        Use the student selector below to pull up individual profiles or compare a
+                        small group for targeted instruction planning.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
             {selectedStudents.length === 0 ? (
               <div className="bg-white rounded-lg shadow p-8">
                 <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
@@ -2521,112 +2746,342 @@ const TeacherDashboard: React.FC = () => {
               </div>
             ) : (
               <>
-                {/* Selected Students Header */}
-                <div className="bg-white rounded-lg shadow p-6">
-                  <div className="flex items-center justify-between mb-4">
-                    <h2 className="text-xl font-bold text-gray-900">
-                      Comparing {selectedStudents.length} Student{selectedStudents.length !== 1 ? 's' : ''}
-                    </h2>
-                    <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
-                      <div className="min-w-[220px]">
-                        <label className="block text-xs font-medium text-gray-700 mb-1">
-                          Students
-                        </label>
-                        <MultiSelectDropdown
-                          label=""
-                          options={students.map((s) => ({
-                            id: s.id,
-                            name: s.username,
-                            display_name:
-                              [s.firstName, s.lastName].filter(Boolean).join(' ') || s.username,
-                          }))}
-                          selectedIds={selectedStudents}
-                          onChange={(ids) => {
-                            const limited = ids.slice(0, 4);
-                            setSelectedStudents(limited);
-                          }}
-                          placeholder="Select students"
-                          getLabel={(o: any) => o.display_name || o.name || `Student ${o.id}`}
-                        />
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <label
-                          htmlFor="comparison-subject-select"
-                          className="text-xs font-medium text-gray-700"
-                        >
-                          Subject
-                        </label>
-                        <select
-                          id="comparison-subject-select"
-                          value={selectedSubject || ''}
-                          onChange={(e) =>
-                            setSelectedSubject(
-                              e.target.value ? parseInt(e.target.value) : null
-                            )
-                          }
-                          className="px-4 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-                        >
-                          <option value="">All Subjects</option>
-                          {subjects.map((subject) => (
-                            <option key={subject.id} value={subject.id}>
-                              {subject.name}
-                            </option>
-                          ))}
-                        </select>
-                        <button
-                          onClick={clearSelection}
-                          className="px-4 py-2 text-sm border border-gray-300 rounded-lg hover:bg-gray-50 text-gray-700 flex items-center gap-2"
-                        >
-                          <X className="h-4 w-4" />
-                          Clear Selection
-                        </button>
-                      </div>
-                    </div>
-                  </div>
+                {(() => {
+                  const isSingle = selectedStudents.length === 1;
+                  const headerStudent = isSingle
+                    ? students.find((s) => s.id === selectedStudents[0]) || null
+                    : null;
+                  const headerTitle = isSingle
+                    ? 'Student Profile'
+                    : `Comparing ${selectedStudents.length} Students`;
+                  const headerSubtitle = isSingle && headerStudent
+                    ? 'Profile view · use the selector to switch or add more students to compare.'
+                    : 'Use the selector to adjust which students are included in this comparison.';
 
-                  {/* Selected Students Tags */}
-                  <div className="flex flex-wrap gap-2">
-                    {selectedStudents.map(studentId => {
-                      const student = students.find(s => s.id === studentId);
-                      if (!student) return null;
-                      return (
-                        <div
-                          key={studentId}
-                          className="px-3 py-1 bg-blue-100 text-blue-800 rounded-full text-sm font-medium flex items-center gap-2"
-                        >
-                          {student.firstName} {student.lastName}
-                          <button
-                            onClick={() => toggleStudentSelection(studentId)}
-                            className="hover:bg-blue-200 rounded-full p-0.5"
-                          >
-                            <X className="h-3 w-3" />
-                          </button>
+                  return (
+                    <div className="bg-white rounded-lg shadow p-6">
+                      <div className="flex items-center justify-between mb-4">
+                        <div>
+                          <h2 className="text-xl font-bold text-gray-900">
+                            {headerTitle}
+                          </h2>
+                          {isSingle && headerStudent && (
+                            <p className="text-sm text-gray-600 mt-1">
+                              {headerStudent.firstName} {headerStudent.lastName}{' '}
+                              {headerStudent.grade?.name
+                                ? `· ${headerStudent.grade.name}`
+                                : null}
+                            </p>
+                          )}
+                          {!isSingle && (
+                            <p className="text-sm text-gray-600 mt-1">
+                              {headerSubtitle}
+                            </p>
+                          )}
                         </div>
-                      );
-                    })}
-                  </div>
-                </div>
+                        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+                          <div className="min-w-[220px]">
+                            <label className="block text-xs font-medium text-gray-700 mb-1">
+                              Students
+                            </label>
+                            <MultiSelectDropdown
+                              label=""
+                              options={students.map((s) => ({
+                                id: s.id,
+                                name: s.username,
+                                display_name:
+                                  [s.firstName, s.lastName].filter(Boolean).join(' ') ||
+                                  s.username,
+                              }))}
+                              selectedIds={selectedStudents}
+                              onChange={(ids) => {
+                                const limited = ids.slice(0, 4);
+                                setSelectedStudents(limited);
+                              }}
+                              placeholder="Select students"
+                              getLabel={(o: any) =>
+                                o.display_name || o.name || `Student ${o.id}`
+                              }
+                            />
+                          </div>
+                          {!isSingle && (
+                            <div className="flex items-center gap-2">
+                              <label
+                                htmlFor="comparison-subject-select"
+                                className="text-xs font-medium text-gray-700"
+                              >
+                                Subject
+                              </label>
+                              <select
+                                id="comparison-subject-select"
+                                value={selectedSubject || ''}
+                                onChange={(e) =>
+                                  setSelectedSubject(
+                                    e.target.value ? parseInt(e.target.value) : null
+                                  )
+                                }
+                                className="px-4 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                              >
+                                <option value="">All Subjects</option>
+                                {subjects.map((subject) => (
+                                  <option key={subject.id} value={subject.id}>
+                                    {subject.name}
+                                  </option>
+                                ))}
+                              </select>
+                              <button
+                                onClick={clearSelection}
+                                className="px-4 py-2 text-sm border border-gray-300 rounded-lg hover:bg-gray-50 text-gray-700 flex items-center gap-2"
+                              >
+                                <X className="h-4 w-4" />
+                                Clear Selection
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </div>
 
-                {/* Comparison Charts */}
-                {selectedSubject && getComparisonChartData().length > 0 && (
-                  <div className="bg-white rounded-lg shadow p-6">
-                    <h3 className="text-lg font-semibold text-gray-900 mb-4">Average Growth Metric Score Comparison</h3>
-                    <div className="h-80">
-                      <ResponsiveContainer width="100%" height="100%">
-                        <BarChart data={getComparisonChartData()}>
-                          <CartesianGrid strokeDasharray="3 3" />
-                          <XAxis dataKey="name" />
-                          <YAxis />
-                          <Tooltip />
-                          <Legend />
-                          <Bar dataKey="averageRit" fill="#3B82F6" name="Average Growth Metric" />
-                          <Bar dataKey="maxRit" fill="#10B981" name="Max Growth Metric" />
-                          <Bar dataKey="minRit" fill="#EF4444" name="Min Growth Metric" />
-                        </BarChart>
-                      </ResponsiveContainer>
+                      {/* Selected Students Tags */}
+                      <div className="flex flex-wrap gap-2">
+                        {selectedStudents.map((studentId) => {
+                          const student = students.find((s) => s.id === studentId);
+                          if (!student) return null;
+                          return (
+                            <div
+                              key={studentId}
+                              className="px-3 py-1 bg-blue-100 text-blue-800 rounded-full text-sm font-medium flex items-center gap-2"
+                            >
+                              {student.firstName} {student.lastName}
+                              <button
+                                onClick={() => toggleStudentSelection(studentId)}
+                                className="hover:bg-blue-200 rounded-full p-0.5"
+                              >
+                                <X className="h-3 w-3" />
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      {isSingle && headerStudent && (() => {
+                        const studentComps = comparisonData.filter(
+                          (c) => c.student.id === headerStudent.id
+                        );
+                        const studentReportsForHeader = studentReports[headerStudent.id] || [];
+                        const sortedByTime = [...studentReportsForHeader].sort((a: any, b: any) => {
+                          const da = a.dateTaken ? new Date(a.dateTaken).getTime() : 0;
+                          const db = b.dateTaken ? new Date(b.dateTaken).getTime() : 0;
+                          if (da && db && da !== db) return da - db;
+                          const ya = Number(a.year) || 0;
+                          const yb = Number(b.year) || 0;
+                          if (ya !== yb) return ya - yb;
+                          const order = { BOY: 1, MOY: 2, EOY: 3 } as Record<string, number>;
+                          const pa = String(a.assessmentPeriod || a.assessment_period || '').toUpperCase();
+                          const pb = String(b.assessmentPeriod || b.assessment_period || '').toUpperCase();
+                          return (order[pa] || 0) - (order[pb] || 0);
+                        });
+                        const latestReport = sortedByTime[sortedByTime.length - 1];
+                        const prevReport = sortedByTime.length > 1 ? sortedByTime[sortedByTime.length - 2] : null;
+                        const latestScore =
+                          latestReport?.ritScore != null
+                            ? Math.round(Number(latestReport.ritScore))
+                            : headerStudent.averageGrowthMetricScore != null
+                            ? Math.round(Number(headerStudent.averageGrowthMetricScore))
+                            : null;
+                        const prevScore =
+                          prevReport?.ritScore != null
+                            ? Math.round(Number(prevReport.ritScore))
+                            : null;
+                        const deltaScore =
+                          latestScore != null && prevScore != null ? latestScore - prevScore : null;
+                        const overallAvg = latestScore;
+                        const best = studentComps.reduce(
+                          (bestSoFar: any, c: any) =>
+                            !bestSoFar ||
+                            Number(c.averageGrowthMetric) >
+                              Number(bestSoFar.averageGrowthMetric)
+                              ? c
+                              : bestSoFar,
+                          null
+                        );
+                        const band =
+                          overallAvg != null
+                            ? getScoreInterpretation(overallAvg).label
+                            : null;
+                        const dokDist: any[] =
+                          studentProfileReport?.distributions?.dok || [];
+                        const competencyDist: any[] =
+                          studentProfileReport?.distributions?.competency || [];
+                        const lexileScore =
+                          studentProfileReport?.assessment?.lexile ?? null;
+
+                        return (
+                          <div className="mt-4 space-y-3">
+                            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-sm">
+                              <div className="bg-blue-50 border border-blue-100 rounded-lg p-3">
+                                <div className="text-xs font-semibold text-blue-800 mb-1">
+                                  Current Growth Metric (latest test)
+                                </div>
+                                <div className="text-2xl font-semibold text-blue-900">
+                                  {overallAvg != null ? overallAvg : '—'}
+                                </div>
+                                {deltaScore != null && (
+                                  <div className="mt-1 text-xs text-blue-800">
+                                    {deltaScore >= 0 ? '↑' : '↓'} {Math.abs(deltaScore)} vs previous test
+                                  </div>
+                                )}
+                                {band && (
+                                  <div className="mt-1 inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-white text-blue-800 border border-blue-100">
+                                    {band}
+                                  </div>
+                                )}
+                              </div>
+                              <div className="bg-emerald-50 border border-emerald-100 rounded-lg p-3">
+                                <div className="text-xs font-semibold text-emerald-800 mb-1">
+                                  Strength Area
+                                </div>
+                                <p className="text-xs text-emerald-900">
+                                  {best
+                                    ? `${best.subject.name}: avg ${Math.round(
+                                        best.averageGrowthMetric
+                                      )} across ${best.assessmentCount} assessment${
+                                        best.assessmentCount === 1 ? '' : 's'
+                                      }.`
+                                    : 'Strength subjects will appear once this student has completed assessments.'}
+                                </p>
+                              </div>
+                              <div className="bg-amber-50 border border-amber-100 rounded-lg p-3">
+                                <div className="text-xs font-semibold text-amber-800 mb-1">
+                                  Planning Note
+                                </div>
+                                <p className="text-xs text-amber-900">
+                                  Use the chart and table below to check this learner’s trajectory and
+                                  identify which subjects require extra practice.
+                                </p>
+                              </div>
+                            </div>
+
+                            {studentProfileLoading && (
+                              <div className="text-xs text-gray-500">
+                                Loading latest competency, DOK, and Lexile details…
+                              </div>
+                            )}
+
+                            {!studentProfileLoading && studentProfileReport && (
+                              <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+                                <div className="bg-white border border-gray-100 rounded-lg p-3">
+                                  <div className="text-[11px] font-semibold text-gray-600 mb-1">
+                                    DOK Performance (latest test)
+                                  </div>
+                                  {dokDist && dokDist.length > 0 ? (
+                                    <div className="space-y-1">
+                                      {dokDist.map((d) => (
+                                        <div
+                                          key={d.label}
+                                          className="flex items-center justify-between"
+                                        >
+                                          <span className="text-[11px] text-gray-500">
+                                            {d.label}
+                                          </span>
+                                          <span className="text-[11px] font-mono text-emerald-700">
+                                            {d.accuracy ?? d.pct ?? 0}%
+                                          </span>
+                                        </div>
+                                      ))}
+                                    </div>
+                                  ) : (
+                                    <p className="text-[11px] text-gray-500">
+                                      DOK breakdown will appear once this assessment has question-level
+                                      data.
+                                    </p>
+                                  )}
+                                </div>
+
+                                <div className="bg-white border border-gray-100 rounded-lg p-3">
+                                  <div className="text-[11px] font-semibold text-gray-600 mb-1">
+                                    Competency Snapshot
+                                  </div>
+                                  {competencyDist && competencyDist.length > 0 ? (
+                                    <div className="space-y-1 max-h-32 overflow-y-auto">
+                                      {competencyDist.slice(0, 4).map((c) => (
+                                        <div
+                                          key={c.competencyCode || c.competencyName}
+                                          className="flex items-center justify-between"
+                                        >
+                                          <span className="text-[11px] text-gray-500 truncate max-w-[60%]">
+                                            {c.competencyCode || c.competencyName}
+                                          </span>
+                                          <span className="text-[11px] font-mono text-emerald-700">
+                                            {c.accuracy ?? c.pct ?? 0}%
+                                          </span>
+                                        </div>
+                                      ))}
+                                    </div>
+                                  ) : (
+                                    <p className="text-[11px] text-gray-500">
+                                      Competency performance will appear for assessments with mapped
+                                      competencies.
+                                    </p>
+                                  )}
+                                </div>
+
+                                <div className="bg-white border border-gray-100 rounded-lg p-3">
+                                  <div className="text-[11px] font-semibold text-gray-600 mb-1">
+                                    Lexile Progress (latest reading test)
+                                  </div>
+                                  {lexileScore ? (
+                                    <>
+                                      <div className="text-lg font-semibold text-blue-700">
+                                        {lexileScore}L
+                                      </div>
+                                      <p className="mt-1 text-[11px] text-gray-600">
+                                        Based on the most recent assessment with Lexile scoring. Use the
+                                        detailed report to see question-level reading performance.
+                                      </p>
+                                    </>
+                                  ) : (
+                                    <p className="text-[11px] text-gray-500">
+                                      Lexile scores are only available for English/Reading assessments.
+                                    </p>
+                                  )}
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </div>
-                  </div>
-                )}
+                  );
+                })()}
+
+                {/* Comparison Charts (multi-student only) */}
+                {selectedStudents.length > 1 &&
+                  selectedSubject &&
+                  getComparisonChartData().length > 0 && (
+                    <div className="bg-white rounded-lg shadow p-6">
+                      <h3 className="text-lg font-semibold text-gray-900 mb-4">
+                        Average Growth Metric Score Comparison
+                      </h3>
+                      <div className="h-80">
+                        <ResponsiveContainer width="100%" height="100%">
+                          <BarChart data={getComparisonChartData()}>
+                            <CartesianGrid strokeDasharray="3 3" />
+                            <XAxis dataKey="name" />
+                            <YAxis />
+                            <Tooltip />
+                            <Legend />
+                            <Bar
+                              dataKey="averageRit"
+                              fill="#3B82F6"
+                              name="Average Growth Metric"
+                            />
+                            <Bar dataKey="maxRit" fill="#10B981" name="Max Growth Metric" />
+                            <Bar dataKey="minRit" fill="#EF4444" name="Min Growth Metric" />
+                          </BarChart>
+                        </ResponsiveContainer>
+                      </div>
+                    </div>
+                  )}
 
                 {/* Performance Over Time */}
                 {getPerformanceOverTimeData().length > 0 && (
