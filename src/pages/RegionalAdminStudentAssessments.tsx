@@ -4,7 +4,7 @@ import Navigation from '../components/Navigation';
 import RegionalAdminSidebar from '../components/RegionalAdminSidebar';
 import { regionsAPI } from '../services/api';
 import { 
-  FileText, ArrowLeft, Calendar, BookOpen, GraduationCap, TrendingUp, 
+  FileText, ArrowLeft, Calendar, GraduationCap, TrendingUp, 
   Search, X, Shield, Eye
 } from 'lucide-react';
 
@@ -17,7 +17,7 @@ const RegionalAdminStudentAssessments: React.FC = () => {
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
-  const [selectedSubjectId, setSelectedSubjectId] = useState<string>('');
+  const [selectedSubject, setSelectedSubject] = useState<string>('all');
   const [selectedPeriod, setSelectedPeriod] = useState<string>('');
 
   useEffect(() => {
@@ -49,12 +49,17 @@ const RegionalAdminStudentAssessments: React.FC = () => {
 
   // Filter assessments
   const filteredAssessments = assessments.filter((assessment) => {
-    const matchesSearch = !searchTerm || 
-      `${assessment.student?.firstName || ''} ${assessment.student?.lastName || ''}`.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      (assessment.subject?.name || '').toLowerCase().includes(searchTerm.toLowerCase());
-    
-    const matchesSubject = !selectedSubjectId || assessment.subject_id === parseInt(selectedSubjectId);
-    const matchesPeriod = !selectedPeriod || assessment.assessment_period === selectedPeriod;
+    const subjectName = (assessment.subject?.name || '').toLowerCase();
+
+    const matchesSearch =
+      !searchTerm || subjectName.includes(searchTerm.toLowerCase());
+
+    const matchesSubject =
+      selectedSubject === 'all' ||
+      subjectName === selectedSubject.toLowerCase();
+
+    const matchesPeriod =
+      !selectedPeriod || assessment.assessment_period === selectedPeriod;
 
     return matchesSearch && matchesSubject && matchesPeriod;
   });
@@ -150,7 +155,7 @@ const RegionalAdminStudentAssessments: React.FC = () => {
                     <Search className="h-5 w-5 text-blue-600" />
                     Filters
                   </h3>
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
                     <div>
                       <label className="block text-sm font-medium text-gray-700 mb-2">
                         Search
@@ -188,12 +193,36 @@ const RegionalAdminStudentAssessments: React.FC = () => {
                         <option value="EOY">EOY</option>
                       </select>
                     </div>
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 mb-2">
+                        Subject
+                      </label>
+                      <select
+                        value={selectedSubject}
+                        onChange={(e) => setSelectedSubject(e.target.value)}
+                        className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent text-sm"
+                      >
+                        <option value="all">All Subjects</option>
+                        {Array.from(
+                          new Set(
+                            assessments
+                              .map((a: any) => a.subject?.name)
+                              .filter(Boolean)
+                          )
+                        ).map((name: any) => (
+                          <option key={name} value={name}>
+                            {name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
                     <div className="flex items-end">
-                      {(searchTerm || selectedPeriod) && (
+                      {(searchTerm || selectedPeriod || selectedSubject !== 'all') && (
                         <button
                           onClick={() => {
                             setSearchTerm('');
                             setSelectedPeriod('');
+                            setSelectedSubject('all');
                           }}
                           className="w-full px-4 py-2 border border-gray-300 rounded-lg hover:bg-gray-50 text-sm font-medium text-gray-700"
                         >
@@ -219,92 +248,100 @@ const RegionalAdminStudentAssessments: React.FC = () => {
                   </div>
                 ) : (
                   <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
-                    <div className="px-6 py-4 border-b border-gray-200 bg-gray-50">
+                    <div className="px-6 py-4 border-b border-gray-200 bg-gray-50 flex items-center justify-between">
                       <h2 className="text-lg font-semibold text-gray-900 flex items-center gap-2">
                         <FileText className="h-5 w-5 text-blue-600" />
                         Assessments ({filteredAssessments.length})
                       </h2>
                     </div>
-                    <div className="divide-y divide-gray-200">
-                      {filteredAssessments.map((assessment) => (
-                        <div
-                          key={assessment.id}
-                          className="px-6 py-4 hover:bg-gray-50 transition-colors"
-                        >
-                          <div className="flex items-start justify-between">
-                            <div className="flex-1">
-                              <div className="flex items-center gap-3 mb-2">
-                                <div className="w-10 h-10 rounded-full bg-blue-100 flex items-center justify-center">
-                                  <FileText className="h-5 w-5 text-blue-600" />
+                    <div className="overflow-x-auto">
+                      <table className="min-w-full divide-y divide-gray-200 text-sm">
+                        <thead className="bg-gray-50">
+                          <tr>
+                            <th className="px-6 py-3 text-left font-semibold text-gray-700">
+                              Assessment
+                            </th>
+                            <th className="px-6 py-3 text-left font-semibold text-gray-700">
+                              Growth Metric Score
+                            </th>
+                            <th className="px-6 py-3 text-left font-semibold text-gray-700">Period</th>
+                            <th className="px-6 py-3 text-left font-semibold text-gray-700">Date</th>
+                            <th className="px-6 py-3 text-right font-semibold text-gray-700">
+                              Actions
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-gray-100">
+                          {filteredAssessments.map((assessment) => (
+                            <tr
+                              key={assessment.id}
+                              className="hover:bg-gray-50 transition-colors"
+                            >
+                              <td className="px-6 py-3 align-top">
+                                <div className="flex items-center gap-3">
+                                  <div className="w-9 h-9 rounded-full bg-blue-100 flex items-center justify-center flex-shrink-0">
+                                    <FileText className="h-4 w-4 text-blue-600" />
+                                  </div>
+                                  <div>
+                                    <div className="font-semibold text-gray-900">
+                                      {assessment.subject?.name || 'N/A'}
+                                    </div>
+                                    <div className="text-xs text-gray-500">
+                                      Assessment #{assessment.id}
+                                    </div>
+                                  </div>
                                 </div>
-                                <div>
-                                  <p className="text-sm font-semibold text-gray-900">
-                                    {assessment.subject?.name || 'N/A'}
-                                  </p>
-                                  <p className="text-xs text-gray-500">
-                                    Assessment #{assessment.id}
-                                  </p>
-                                </div>
-                              </div>
-                              <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mt-3">
-                                <div className="flex items-center gap-2">
+                              </td>
+                              <td className="px-6 py-3 align-top">
+                                <div className="flex items-center gap-2 text-gray-800">
                                   <TrendingUp className="h-4 w-4 text-gray-400" />
-                                  <div>
-                                    <p className="text-xs text-gray-500">RIT Score</p>
-                                    <p className="text-sm font-medium text-gray-900">
-                                      {assessment.ritScore?.toFixed(1) || assessment.rit_score?.toFixed(1) || 'N/A'}
-                                    </p>
-                                  </div>
+                                  <span>
+                                    {assessment.ritScore?.toFixed(1) ||
+                                      assessment.rit_score?.toFixed(1) ||
+                                      'N/A'}
+                                  </span>
                                 </div>
-                                <div className="flex items-center gap-2">
-                                  <Calendar className="h-4 w-4 text-gray-400" />
-                                  <div>
-                                    <p className="text-xs text-gray-500">Date</p>
-                                    <p className="text-sm font-medium text-gray-900">
-                                      {assessment.dateTaken 
-                                        ? new Date(assessment.dateTaken).toLocaleDateString()
-                                        : assessment.date_taken
-                                        ? new Date(assessment.date_taken).toLocaleDateString()
-                                        : 'N/A'}
-                                    </p>
-                                  </div>
-                                </div>
-                                <div className="flex items-center gap-2">
-                                  <BookOpen className="h-4 w-4 text-gray-400" />
-                                  <div>
-                                    <p className="text-xs text-gray-500">Score</p>
-                                    <p className="text-sm font-medium text-gray-900">
-                                      {assessment.correctAnswers !== undefined && assessment.totalQuestions !== undefined
-                                        ? `${assessment.correctAnswers}/${assessment.totalQuestions}`
-                                        : assessment.correct_answers !== undefined && assessment.total_questions !== undefined
-                                        ? `${assessment.correct_answers}/${assessment.total_questions}`
-                                        : 'N/A'}
-                                    </p>
-                                  </div>
-                                </div>
-                                <div className="flex items-center gap-2">
+                              </td>
+                              <td className="px-6 py-3 align-top">
+                                <div className="flex items-center gap-2 text-gray-800">
                                   <GraduationCap className="h-4 w-4 text-gray-400" />
-                                  <div>
-                                    <p className="text-xs text-gray-500">Period</p>
-                                    <p className="text-sm font-medium text-gray-900">
-                                      {assessment.assessmentPeriod || assessment.assessment_period || 'N/A'} {assessment.year || ''}
-                                    </p>
-                                  </div>
+                                  <span>
+                                    {assessment.assessmentPeriod ||
+                                      assessment.assessment_period ||
+                                      'N/A'}{' '}
+                                    {assessment.year || ''}
+                                  </span>
                                 </div>
-                              </div>
-                            </div>
-                            <div className="ml-4">
-                              <button
-                                onClick={() => viewAssessmentDetails(assessment.id)}
-                                className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-medium flex items-center gap-2 transition-colors"
-                              >
-                                <Eye className="h-4 w-4" />
-                                View Details
-                              </button>
-                            </div>
-                          </div>
-                        </div>
-                      ))}
+                              </td>
+                              <td className="px-6 py-3 align-top">
+                                <div className="flex items-center gap-2 text-gray-800">
+                                  <Calendar className="h-4 w-4 text-gray-400" />
+                                  <span>
+                                    {assessment.dateTaken
+                                      ? new Date(
+                                          assessment.dateTaken
+                                        ).toLocaleDateString()
+                                      : assessment.date_taken
+                                      ? new Date(
+                                          assessment.date_taken
+                                        ).toLocaleDateString()
+                                      : 'N/A'}
+                                  </span>
+                                </div>
+                              </td>
+                              <td className="px-6 py-3 align-top text-right">
+                                <button
+                                  onClick={() => viewAssessmentDetails(assessment.id)}
+                                  className="inline-flex items-center px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-medium shadow-sm transition-colors"
+                                >
+                                  <Eye className="h-3.5 w-3.5 mr-1.5" />
+                                  View Details
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
                     </div>
                   </div>
                 )}

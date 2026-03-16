@@ -737,8 +737,29 @@ export const regionsAPI = {
     return response.data;
   },
 
+  getMyRegionSchoolTopPerformers: async (
+    schoolId: number,
+    options?: { gradeId?: number; limit?: number }
+  ) => {
+    const params = new URLSearchParams();
+    if (options?.gradeId) params.append('gradeId', options.gradeId.toString());
+    if (options?.limit) params.append('limit', options.limit.toString());
+    const queryString = params.toString();
+    const response = await api.get(
+      `/regions/me/schools/${schoolId}/top-performers${queryString ? `?${queryString}` : ''}`
+    );
+    return response.data;
+  },
+
   getMyRegionStudentAssessments: async (studentId: number) => {
     const response = await api.get(`/regions/me/students/${studentId}/assessments`);
+    return response.data;
+  },
+
+  getMyRegionStudentAssessmentResult: async (studentId: number, assessmentId: number) => {
+    const response = await api.get(
+      `/regions/me/students/${studentId}/assessments/${assessmentId}/results`
+    );
     return response.data;
   },
 
@@ -969,6 +990,21 @@ export const schoolDashboardAPI = {
 
   getGrowthSnapshot: async () => {
     const response = await api.get('/school/growth-snapshot');
+    return response.data;
+  },
+
+  getStudents: async () => {
+    const response = await api.get('/school/students');
+    return response.data;
+  },
+
+  getAssignments: async () => {
+    const response = await api.get('/school/assignments');
+    return response.data;
+  },
+
+  getAssignmentStudents: async (assignmentId: number) => {
+    const response = await api.get(`/school/assignments/${assignmentId}/students`);
     return response.data;
   }
 };

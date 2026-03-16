@@ -1,5 +1,5 @@
-import React from 'react';
-import { useNavigate, useLocation } from 'react-router-dom';
+import React, { useState } from 'react';
+import { Link, useLocation } from 'react-router-dom';
 import { 
   BarChart3,
   Building,
@@ -9,121 +9,152 @@ import {
   TrendingUp,
   Settings
 } from 'lucide-react';
+import '../pages/regionalAdminDashboard.css';
 
 interface RegionalAdminSidebarProps {
   sidebarOpen: boolean;
   setSidebarOpen: (open: boolean) => void;
 }
 
-const RegionalAdminSidebar: React.FC<RegionalAdminSidebarProps> = ({
-  sidebarOpen,
-  setSidebarOpen
-}) => {
-  const navigate = useNavigate();
+const RegionalAdminSidebar: React.FC<RegionalAdminSidebarProps> = () => {
   const location = useLocation();
 
   const menuItems = [
     {
-      icon: BarChart3,
-      label: 'Dashboard',
-      path: '/regional_admin_dashbord',
-      active: location.pathname === '/regional_admin_dashbord'
+      section: 'Overview',
+      items: [
+        {
+          icon: BarChart3,
+          label: 'Dashboard',
+          path: '/regional_admin_dashbord',
+          badge: null,
+        },
+        {
+          icon: Building,
+          label: 'Schools',
+          path: '/regional_admin_dashbord/schools',
+          badge: '10',
+        },
+        {
+          icon: MapPin,
+          label: 'Regions',
+          path: '/regional_admin_dashbord/regions',
+          badge: null,
+        },
+        {
+          icon: Users,
+          label: 'Students',
+          path: '/regional_admin_dashbord/students',
+          badge: '188',
+        },
+      ],
     },
     {
-      icon: Building,
-      label: 'Schools',
-      path: '/regional_admin_dashbord/schools',
-      active: location.pathname === '/regional_admin_dashbord/schools'
+      section: 'Insights',
+      items: [
+        {
+          icon: FileText,
+          label: 'Reports',
+          path: '/regional_admin_dashbord/reports',
+          badge: null,
+        },
+        {
+          icon: TrendingUp,
+          label: 'Analytics',
+          path: '/regional_admin_dashbord/analytics',
+          badge: null,
+        },
+      ],
     },
     {
-      icon: MapPin,
-      label: 'Regions',
-      path: '/regional_admin_dashbord/regions',
-      active: location.pathname === '/regional_admin_dashbord/regions'
+      section: 'System',
+      items: [
+        {
+          icon: Settings,
+          label: 'Settings',
+          path: '/regional_admin_dashbord/settings',
+          badge: null,
+        },
+      ],
     },
-    {
-      icon: Users,
-      label: 'Students',
-      path: '/regional_admin_dashbord/students',
-      active: location.pathname === '/regional_admin_dashbord/students'
-    },
-    {
-      icon: FileText,
-      label: 'Reports',
-      path: '/regional_admin_dashbord/reports',
-      active: location.pathname === '/regional_admin_dashbord/reports'
-    },
-    {
-      icon: TrendingUp,
-      label: 'Analytics',
-      path: '/regional_admin_dashbord',
-      active: false
-    },
-    {
-      icon: Settings,
-      label: 'Settings',
-      path: '/regional_admin_dashbord',
-      active: false
-    }
   ];
 
-  return (
-    <aside className={`${sidebarOpen ? 'w-64' : 'w-20'} bg-white border-r border-gray-200 fixed left-0 top-16 h-[calc(100vh-4rem)] transition-all duration-300 z-40 shadow-sm overflow-y-auto`}>
-      <div className="p-4">
-        {/* Sidebar Header */}
-        <div className={`mb-6 ${!sidebarOpen && 'flex justify-center'}`}>
-          {sidebarOpen ? (
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-gray-700 uppercase tracking-wider">
-                Regional Admin
-              </h2>
-              <button
-                onClick={() => setSidebarOpen(false)}
-                className="p-1.5 text-gray-500 hover:text-gray-700 hover:bg-gray-100 rounded transition-colors"
-              >
-                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                </svg>
-              </button>
-            </div>
-          ) : (
-            <button
-              onClick={() => setSidebarOpen(true)}
-              className="w-full flex justify-center p-2 text-gray-500 hover:text-gray-700 hover:bg-gray-100 rounded transition-colors"
-            >
-              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" />
-              </svg>
-            </button>
-          )}
-        </div>
+  const [isOpen, setIsOpen] = useState(true);
+  const sidebarClass = `ra-sidebar ${isOpen ? 'ra-sidebar-open' : 'ra-sidebar-collapsed'}`;
 
-        {/* Navigation Items */}
-        <nav className="space-y-1">
-          {menuItems.map((item) => {
-            const Icon = item.icon;
-            return (
-              <button
-                key={item.label}
-                onClick={() => {
-                  navigate(item.path);
-                  if (!sidebarOpen) setSidebarOpen(true);
-                }}
-                className={`w-full flex items-center ${sidebarOpen ? 'space-x-3 px-4' : 'justify-center px-2'} py-3 rounded-lg transition-colors group ${
-                  item.active
-                    ? 'bg-yellow-50 text-yellow-700 border-l-4 border-yellow-500'
-                    : 'text-gray-700 hover:bg-yellow-50 hover:text-yellow-700'
-                }`}
-                title={!sidebarOpen ? item.label : undefined}
-              >
-                <Icon className={`h-5 w-5 flex-shrink-0 ${item.active ? 'text-yellow-600' : 'text-gray-500 group-hover:text-yellow-600'}`} />
-                {sidebarOpen && (
-                  <span className="text-sm font-medium">{item.label}</span>
-                )}
-              </button>
-            );
-          })}
-        </nav>
+  return (
+    <aside className={sidebarClass}>
+      {/* Logo / brand */}
+      <div className="ra-logo-area">
+        <div className="ra-logo-mark" style={{ justifyContent: 'space-between' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <div className="ra-logo-icon">
+              <BarChart3 className="w-3 h-3" />
+            </div>
+            <div>
+              <div className="ra-logo-text">Maarif</div>
+              <div className="ra-logo-sub">Assessment Portal</div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setIsOpen((prev) => !prev)}
+            style={{
+              border: 'none',
+              background: 'transparent',
+              color: '#6b7280',
+              cursor: 'pointer',
+              padding: '4px',
+            }}
+            title={isOpen ? 'Collapse' : 'Expand'}
+          >
+            {isOpen ? (
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor">
+                <path d="M10 4L6 8L10 12" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            ) : (
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor">
+                <path d="M6 4L10 8L6 12" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            )}
+          </button>
+        </div>
+      </div>
+
+      {/* Navigation sections */}
+      <div style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
+        {menuItems.map((section) => (
+          <div className="ra-nav-sec" key={section.section}>
+            <div className="ra-nav-label">{section.section}</div>
+            {section.items.map((item) => {
+              const Icon = item.icon;
+              const active = location.pathname === item.path;
+              return (
+                <Link
+                  key={item.label}
+                  to={item.path}
+                  className={`ra-nav-item ${active ? 'active' : ''}`}
+                >
+                  <Icon className="ra-nav-icon" />
+                  <span>{item.label}</span>
+                  {item.badge && <span className="ra-nav-badge">{item.badge}</span>}
+                </Link>
+              );
+            })}
+          </div>
+        ))}
+
+        {/* Footer / profile summary */}
+        <div className="ra-sidebar-foot">
+          <div className="ra-sidebar-foot-inner">
+            <div className="ra-sidebar-foot-title">East Region Admin</div>
+            <div className="ra-sidebar-foot-sub">Regional Admin</div>
+            <div className="ra-sidebar-foot-status">
+              <div className="ra-sidebar-foot-status-dot" />
+              <span>Active session</span>
+            </div>
+          </div>
+        </div>
       </div>
     </aside>
   );

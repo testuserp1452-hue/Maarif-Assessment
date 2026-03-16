@@ -17,12 +17,18 @@ export const getSchoolDashboard = async (req, res) => {
     // Get school statistics
     const stats = await executeQuery(`
       SELECT 
-        COUNT(DISTINCT u.id) as total_students,
-        COUNT(DISTINCT a.id) as total_assessments,
-        COUNT(DISTINCT CASE WHEN a.rit_score IS NOT NULL THEN a.id END) as completed_assessments,
-        AVG(a.rit_score) as average_rit_score,
-        COUNT(DISTINCT g.id) as total_grades,
-        COUNT(DISTINCT sub.id) as total_subjects
+        COUNT(DISTINCT u.id) AS total_students,
+        /* Total assessments = distinct assignments that have at least one student in this school */
+        (
+          SELECT COUNT(DISTINCT a2.id)
+          FROM assignments a2
+          JOIN assignment_students ast2 ON ast2.assignment_id = a2.id
+          JOIN users u2 ON ast2.student_id = u2.id AND u2.school_id = s.id
+        ) AS total_assessments,
+        COUNT(DISTINCT CASE WHEN a.rit_score IS NOT NULL THEN a.id END) AS completed_assessments,
+        AVG(a.rit_score) AS average_rit_score,
+        COUNT(DISTINCT g.id) AS total_grades,
+        COUNT(DISTINCT sub.id) AS total_subjects
       FROM schools s
       LEFT JOIN users u ON s.id = u.school_id AND u.role = 'student'
       LEFT JOIN assessments a ON u.id = a.student_id
@@ -101,6 +107,171 @@ export const getSchoolDashboard = async (req, res) => {
     res.status(500).json({
       error: 'Failed to fetch school dashboard',
       code: 'FETCH_SCHOOL_DASHBOARD_ERROR'
+    });
+  }
+};
+
+// Get all students for the current school with basic performance stats
+export const getSchoolStudentsWithStats = async (req, res) => {
+  try {
+    const user = req.user;
+    const schoolId = user.school_id;
+
+    if (!schoolId) {
+      return res.status(400).json({
+        error: 'School ID not found',
+        code: 'SCHOOL_ID_MISSING'
+      });
+    }
+
+    const students = await executeQuery(`
+      SELECT 
+        u.id,
+        u.first_name,
+        u.last_name,
+        g.display_name AS grade_name,
+        g.grade_level,
+        COUNT(DISTINCT a.id) AS assessments_assigned,
+        COUNT(DISTINCT CASE WHEN a.rit_score IS NOT NULL THEN a.id END) AS assessments_attended,
+        AVG(CASE WHEN a.rit_score IS NOT NULL THEN a.rit_score END) AS average_rit
+      FROM users u
+      JOIN schools s ON u.school_id = s.id
+      LEFT JOIN grades g ON u.grade_id = g.id
+      LEFT JOIN assessments a ON u.id = a.student_id
+      WHERE u.role = 'student' AND s.id = ?
+      GROUP BY u.id, u.first_name, u.last_name, g.display_name, g.grade_level
+      ORDER BY COALESCE(g.grade_level, 999), g.display_name, u.last_name, u.first_name
+    `, [schoolId]);
+
+    res.json({
+      students: students.map(s => ({
+        id: s.id,
+        firstName: s.first_name,
+        lastName: s.last_name,
+        gradeName: s.grade_name,
+        assessmentsAssigned: s.assessments_assigned || 0,
+        assessmentsAttended: s.assessments_attended || 0,
+        averageRit: s.average_rit || 0
+      }))
+    });
+  } catch (error) {
+    console.error('Error fetching school students with stats:', error);
+    res.status(500).json({
+      error: 'Failed to fetch school students',
+      code: 'FETCH_SCHOOL_STUDENTS_ERROR'
+    });
+  }
+};
+
+// Get all assignments that have been assigned to students in the current school
+export const getSchoolAssignments = async (req, res) => {
+  try {
+    const user = req.user;
+    const schoolId = user.school_id;
+
+    if (!schoolId) {
+      return res.status(400).json({
+        error: 'School ID not found',
+        code: 'SCHOOL_ID_MISSING'
+      });
+    }
+
+    const assignments = await executeQuery(`
+      SELECT
+        a.id,
+        a.name,
+        a.description,
+        a.assignment_mode AS mode,
+        a.start_date AS startDate,
+        a.end_date AS endDate,
+        a.is_active AS isActive,
+        s.name AS subjectName,
+        g.display_name AS gradeName,
+        COUNT(DISTINCT ast.student_id) AS assignedStudents,
+        COUNT(DISTINCT CASE WHEN ass.id IS NOT NULL THEN ass.student_id END) AS submittedStudents
+      FROM assignments a
+      JOIN assignment_students ast ON ast.assignment_id = a.id
+      JOIN users u ON ast.student_id = u.id AND u.school_id = ?
+      JOIN subjects s ON a.subject_id = s.id
+      JOIN grades g ON a.grade_id = g.id
+      LEFT JOIN assessments ass ON ass.assignment_id = a.id AND ass.student_id = u.id
+      GROUP BY
+        a.id, a.name, a.description, a.assignment_mode, a.start_date, a.end_date,
+        a.is_active, s.name, g.display_name
+      ORDER BY a.start_date DESC, a.created_at DESC
+    `, [schoolId]);
+
+    res.json({
+      assignments
+    });
+  } catch (error) {
+    console.error('Error fetching school assignments:', error);
+    res.status(500).json({
+      error: 'Failed to fetch school assignments',
+      code: 'FETCH_SCHOOL_ASSIGNMENTS_ERROR'
+    });
+  }
+};
+
+// Get students assigned to a specific assignment for the current school
+export const getSchoolAssignmentStudents = async (req, res) => {
+  try {
+    const user = req.user;
+    const schoolId = user.school_id;
+    const { assignmentId } = req.params;
+
+    if (!schoolId) {
+      return res.status(400).json({
+        error: 'School ID not found',
+        code: 'SCHOOL_ID_MISSING'
+      });
+    }
+
+    const students = await executeQuery(`
+      SELECT 
+        u.id,
+        u.first_name,
+        u.last_name,
+        u.username,
+        g.display_name AS grade_name,
+        g.grade_level,
+        /* Latest score (RIT) for this assignment, if any */
+        MAX(a.rit_score) AS latest_score,
+        /* Has at least one completed assessment for this assignment */
+        CASE WHEN MAX(a.id) IS NOT NULL THEN 1 ELSE 0 END AS has_submitted
+      FROM assignment_students ast
+      JOIN users u ON ast.student_id = u.id
+      LEFT JOIN grades g ON u.grade_id = g.id
+      LEFT JOIN assessments a 
+        ON a.assignment_id = ast.assignment_id 
+       AND a.student_id = u.id
+      WHERE ast.assignment_id = ? AND u.school_id = ?
+      GROUP BY 
+        u.id,
+        u.first_name,
+        u.last_name,
+        u.username,
+        g.display_name,
+        g.grade_level
+      ORDER BY COALESCE(g.grade_level, 999), g.display_name, u.last_name, u.first_name
+    `, [assignmentId, schoolId]);
+
+    res.json({
+      students: students.map(s => ({
+        id: s.id,
+        firstName: s.first_name,
+        lastName: s.last_name,
+        username: s.username,
+        gradeName: s.grade_name,
+        hasSubmitted: !!s.has_submitted,
+        latestScore: s.latest_score !== null ? Number(s.latest_score) : null
+      }))
+    });
+  } catch (error) {
+    console.error('Error fetching assignment students for school:', error);
+    res.status(500).json({
+      error: 'Failed to fetch assignment students',
+      code: 'FETCH_SCHOOL_ASSIGNMENT_STUDENTS_ERROR'
     });
   }
 };

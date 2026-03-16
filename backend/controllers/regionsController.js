@@ -1035,6 +1035,142 @@ export const getMyRegionSchoolStudents = async (req, res) => {
   }
 };
 
+// Get top performing students for a school in the regional admin's region
+export const getMyRegionSchoolTopPerformers = async (req, res) => {
+  try {
+    const userId = req.user.id;
+    const { schoolId } = req.params;
+    const { gradeId, limit } = req.query;
+
+    if (!schoolId) {
+      return res.status(400).json({
+        error: 'School ID is required',
+        code: 'SCHOOL_ID_REQUIRED'
+      });
+    }
+
+    // Get the user's assigned region
+    const regionAdmins = await executeQuery(
+      `
+      SELECT ra.region_id
+      FROM region_admins ra
+      WHERE ra.user_id = ?
+      LIMIT 1
+    `,
+      [userId]
+    );
+
+    if (regionAdmins.length === 0) {
+      return res.status(404).json({
+        error: 'No region assigned to this user',
+        code: 'NO_REGION_ASSIGNED'
+      });
+    }
+
+    const regionId = regionAdmins[0].region_id;
+
+    // Parse schoolId to integer
+    const schoolIdInt = parseInt(schoolId, 10);
+    if (isNaN(schoolIdInt)) {
+      return res.status(400).json({
+        error: 'Invalid school ID',
+        code: 'INVALID_SCHOOL_ID'
+      });
+    }
+
+    // Verify that the school belongs to this region
+    const schoolRegions = await executeQuery(
+      `
+      SELECT school_id
+      FROM school_regions
+      WHERE region_id = ? AND school_id = ?
+    `,
+      [regionId, schoolIdInt]
+    );
+
+    if (schoolRegions.length === 0) {
+      return res.status(403).json({
+        error: 'School does not belong to your assigned region',
+        code: 'SCHOOL_NOT_IN_REGION'
+      });
+    }
+
+    // Validate and parse limit
+    let limitInt = 5;
+    if (typeof limit !== 'undefined') {
+      const parsedLimit = parseInt(limit, 10);
+      if (isNaN(parsedLimit) || parsedLimit < 1 || parsedLimit > 100) {
+        return res.status(400).json({
+          error: 'Invalid limit parameter',
+          code: 'INVALID_LIMIT'
+        });
+      }
+      limitInt = parsedLimit;
+    }
+
+    // Build query to get top performers
+    let query = `
+      SELECT 
+        u.id as student_id,
+        u.username,
+        u.first_name,
+        u.last_name,
+        s.name as school_name,
+        g.display_name as grade_name,
+        MAX(a.rit_score) as highest_score
+      FROM assessments a
+      JOIN users u ON a.student_id = u.id
+      LEFT JOIN schools s ON u.school_id = s.id
+      LEFT JOIN grades g ON u.grade_id = g.id
+      WHERE a.rit_score IS NOT NULL
+        AND u.role = 'student'
+        AND u.school_id = ?
+    `;
+
+    const params = [schoolIdInt];
+
+    if (gradeId) {
+      const gradeIdInt = parseInt(gradeId, 10);
+      if (!isNaN(gradeIdInt)) {
+        query += ' AND u.grade_id = ?';
+        params.push(gradeIdInt);
+      }
+    }
+
+    query += `
+      GROUP BY 
+        u.id, 
+        u.username, 
+        u.first_name, 
+        u.last_name, 
+        s.name, 
+        g.display_name
+      ORDER BY highest_score DESC
+      LIMIT ?
+    `;
+
+    params.push(limitInt);
+
+    const studentsWithMaxScores = await executeQuery(query, params);
+
+    const formatted = studentsWithMaxScores.map((student) => ({
+      studentId: student.student_id,
+      studentName: `${student.first_name || ''} ${student.last_name || ''}`.trim() || student.username,
+      schoolName: student.school_name || 'Unknown School',
+      gradeName: student.grade_name || 'Unknown Grade',
+      highestScore: student.highest_score
+    }));
+
+    res.json(formatted);
+  } catch (error) {
+    console.error('Error fetching regional school top performers:', error);
+    res.status(500).json({
+      error: 'Failed to fetch top performers',
+      code: 'FETCH_REGIONAL_SCHOOL_TOP_PERFORMERS_ERROR'
+    });
+  }
+};
+
 // Get all assessments for a specific student in the regional admin's region
 export const getMyRegionStudentAssessments = async (req, res) => {
   try {
@@ -1108,6 +1244,8 @@ export const getMyRegionStudentAssessments = async (req, res) => {
     }
 
     // Get all assessments for this student
+    // NOTE: some deployments don't have a separate growth_metric_score column,
+    // so we only reference the existing rit_score column here.
     const assessments = await executeQuery(`
       SELECT 
         a.id,
@@ -1115,7 +1253,6 @@ export const getMyRegionStudentAssessments = async (req, res) => {
         a.subject_id,
         a.assessment_period,
         a.rit_score,
-        a.growth_metric_score,
         a.estimated_lexile,
         a.estimated_lexile_low,
         a.estimated_lexile_high,
@@ -1131,7 +1268,7 @@ export const getMyRegionStudentAssessments = async (req, res) => {
       FROM assessments a
       JOIN subjects sub ON a.subject_id = sub.id
       LEFT JOIN grades g ON a.grade_id = g.id
-      WHERE a.student_id = ? AND (a.rit_score IS NOT NULL OR a.growth_metric_score IS NOT NULL)
+      WHERE a.student_id = ? AND a.rit_score IS NOT NULL
       ORDER BY a.date_taken DESC, a.year DESC, a.assessment_period DESC
     `, [studentIdInt]);
 
@@ -1190,8 +1327,9 @@ export const getMyRegionStudentAssessments = async (req, res) => {
           name: a.grade_name
         } : null,
         assessment_period: a.assessment_period,
-        rit_score: a.rit_score || a.growth_metric_score,
-        growth_metric_score: a.growth_metric_score || a.rit_score,
+        rit_score: a.rit_score,
+        // growth_metric_score is not stored separately in this schema; mirror rit_score for now
+        growth_metric_score: a.rit_score,
         estimated_lexile: a.estimated_lexile,
         estimated_lexile_low: a.estimated_lexile_low,
         estimated_lexile_high: a.estimated_lexile_high,
@@ -1208,6 +1346,217 @@ export const getMyRegionStudentAssessments = async (req, res) => {
     res.status(500).json({
       error: 'Failed to fetch student assessments',
       code: 'FETCH_REGIONAL_STUDENT_ASSESSMENTS_ERROR',
+      message: error.message
+    });
+  }
+};
+
+// Get detailed assessment result (including question-level responses) for a specific student
+// in the regional admin's region.
+export const getMyRegionStudentAssessmentResult = async (req, res) => {
+  try {
+    const userId = req.user.id; // regional admin
+    const { studentId, assessmentId } = req.params;
+
+    if (!studentId || !assessmentId) {
+      return res.status(400).json({
+        error: 'Student ID and assessment ID are required',
+        code: 'STUDENT_AND_ASSESSMENT_ID_REQUIRED'
+      });
+    }
+
+    const studentIdInt = parseInt(studentId, 10);
+    const assessmentIdInt = parseInt(assessmentId, 10);
+    if (isNaN(studentIdInt) || isNaN(assessmentIdInt)) {
+      return res.status(400).json({
+        error: 'Invalid student or assessment ID',
+        code: 'INVALID_STUDENT_OR_ASSESSMENT_ID'
+      });
+    }
+
+    // Get the user's assigned region
+    const regionAdmins = await executeQuery(`
+      SELECT ra.region_id
+      FROM region_admins ra
+      WHERE ra.user_id = ?
+      LIMIT 1
+    `, [userId]);
+
+    if (regionAdmins.length === 0) {
+      return res.status(404).json({
+        error: 'No region assigned to this user',
+        code: 'NO_REGION_ASSIGNED'
+      });
+    }
+
+    const regionId = regionAdmins[0].region_id;
+
+    // Verify that the student belongs to a school in this region
+    const studentCheck = await executeQuery(`
+      SELECT u.id, u.school_id, u.first_name, u.last_name, u.username, u.grade_id,
+             s.name as school_name, g.display_name as grade_name
+      FROM users u
+      LEFT JOIN schools s ON u.school_id = s.id
+      LEFT JOIN grades g ON u.grade_id = g.id
+      WHERE u.id = ? AND u.role = 'student'
+    `, [studentIdInt]);
+
+    if (studentCheck.length === 0) {
+      return res.status(404).json({
+        error: 'Student not found',
+        code: 'STUDENT_NOT_FOUND'
+      });
+    }
+
+    const student = studentCheck[0];
+
+    const schoolRegions = await executeQuery(`
+      SELECT school_id
+      FROM school_regions
+      WHERE region_id = ? AND school_id = ?
+    `, [regionId, student.school_id]);
+
+    if (schoolRegions.length === 0) {
+      return res.status(403).json({
+        error: 'Student does not belong to a school in your assigned region',
+        code: 'STUDENT_NOT_IN_REGION'
+      });
+    }
+
+    // Fetch assessment summary
+    const currentAssessment = await executeQuery(`
+      SELECT 
+        a.id,
+        a.student_id,
+        a.subject_id,
+        a.assessment_period,
+        a.rit_score,
+        a.estimated_lexile,
+        a.estimated_lexile_low,
+        a.estimated_lexile_high,
+        a.correct_answers,
+        a.total_questions,
+        a.date_taken,
+        a.duration_minutes,
+        a.year,
+        a.assessment_mode,
+        s.name as subject_name
+      FROM assessments a
+      JOIN subjects s ON a.subject_id = s.id
+      WHERE a.id = ? AND a.student_id = ? AND a.rit_score IS NOT NULL
+    `, [assessmentIdInt, studentIdInt]);
+
+    if (currentAssessment.length === 0) {
+      return res.status(404).json({
+        error: 'Assessment not found',
+        code: 'ASSESSMENT_NOT_FOUND'
+      });
+    }
+
+    const assessment = currentAssessment[0];
+
+    // Question-level responses (include AI grading + feedback similar to studentController)
+    const responses = await executeQuery(`
+      SELECT 
+        ar.question_order,
+        ar.is_correct,
+        q.question_text,
+        q.options,
+        ar.selected_option_index,
+        q.correct_option_index,
+        ar.ai_grading_result,
+        q.question_type,
+        q.question_metadata,
+        q.feedback_correct,
+        q.feedback_incorrect
+      FROM assessment_responses ar
+      JOIN questions q ON ar.question_id = q.id
+      WHERE ar.assessment_id = ?
+      ORDER BY ar.question_order
+    `, [assessmentIdInt]);
+
+    const formattedResponses = responses.map((r) => {
+      let options = [];
+      if (typeof r.options === 'string') {
+        try {
+          options = JSON.parse(r.options) || [];
+        } catch {
+          options = [];
+        }
+      } else {
+        options = r.options || [];
+      }
+
+      // Parse AI grading result if available
+      let aiGradingResult = null;
+      if (r.ai_grading_result) {
+        try {
+          aiGradingResult =
+            typeof r.ai_grading_result === 'string'
+              ? JSON.parse(r.ai_grading_result)
+              : r.ai_grading_result;
+        } catch {
+          aiGradingResult = null;
+        }
+      }
+
+      const selectedIndex = Number(r.selected_option_index);
+      const correctIndex = Number(r.correct_option_index);
+
+      return {
+        questionOrder: r.question_order,
+        isCorrect: !!r.is_correct,
+        questionText: r.question_text,
+        questionType: r.question_type,
+        options,
+        selectedIndex: isNaN(selectedIndex) ? null : selectedIndex,
+        correctIndex: isNaN(correctIndex) ? null : correctIndex,
+        selectedLabel:
+          !isNaN(selectedIndex) && options[selectedIndex] !== undefined
+            ? options[selectedIndex]
+            : null,
+        correctLabel:
+          !isNaN(correctIndex) && options[correctIndex] !== undefined
+            ? options[correctIndex]
+            : null,
+        aiGradingResult,
+        feedbackCorrect: r.feedback_correct,
+        feedbackIncorrect: r.feedback_incorrect
+      };
+    });
+
+    res.json({
+      student: {
+        id: student.id,
+        firstName: student.first_name,
+        lastName: student.last_name,
+        username: student.username,
+        schoolName: student.school_name,
+        gradeName: student.grade_name
+      },
+      assessment: {
+        id: assessment.id,
+        subjectId: assessment.subject_id,
+        subjectName: assessment.subject_name,
+        assessmentPeriod: assessment.assessment_period,
+        ritScore: assessment.rit_score,
+        estimatedLexile: assessment.estimated_lexile,
+        estimatedLexileLow: assessment.estimated_lexile_low,
+        estimatedLexileHigh: assessment.estimated_lexile_high,
+        correctAnswers: assessment.correct_answers,
+        totalQuestions: assessment.total_questions,
+        dateTaken: assessment.date_taken,
+        durationMinutes: assessment.duration_minutes,
+        year: assessment.year,
+        assessmentMode: assessment.assessment_mode
+      },
+      responses: formattedResponses
+    });
+  } catch (error) {
+    console.error('Error fetching regional student assessment result:', error);
+    res.status(500).json({
+      error: 'Failed to fetch student assessment result',
+      code: 'FETCH_REGIONAL_STUDENT_ASSESSMENT_RESULT_ERROR',
       message: error.message
     });
   }
