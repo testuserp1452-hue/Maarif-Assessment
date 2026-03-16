@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { School } from '../types';
-import { schoolsAPI } from '../services/api';
+import { School, Region } from '../types';
+import { schoolsAPI, regionsAPI } from '../services/api';
 import SchoolForm from './SchoolForm';
 import RegionForm from './RegionForm';
 import SchoolCSVImportModal from './SchoolCSVImportModal';
@@ -31,6 +31,8 @@ const SchoolList: React.FC<SchoolListProps> = ({ onSchoolSelected }) => {
 
   // Filter states
   const [searchTerm, setSearchTerm] = useState('');
+  const [selectedRegionId, setSelectedRegionId] = useState<number | ''>('');
+  const [regions, setRegions] = useState<Region[]>([]);
 
   const fetchSchools = async (page: number = currentPage) => {
     try {
@@ -68,8 +70,22 @@ const SchoolList: React.FC<SchoolListProps> = ({ onSchoolSelected }) => {
     }
   };
 
-  // Check if search is active
-  const hasActiveFilters = !!searchTerm;
+  // Check if any filters are active
+  const hasActiveFilters = !!searchTerm || selectedRegionId !== '';
+
+  // Fetch regions on component mount
+  useEffect(() => {
+    const fetchRegions = async () => {
+      try {
+        const response = await regionsAPI.getAll();
+        const regionList = Array.isArray(response) ? response : (response?.regions || []);
+        setRegions(regionList);
+      } catch (err) {
+        console.error('Failed to fetch regions:', err);
+      }
+    };
+    fetchRegions();
+  }, []);
 
   useEffect(() => {
     if (hasActiveFilters) {
@@ -81,24 +97,35 @@ const SchoolList: React.FC<SchoolListProps> = ({ onSchoolSelected }) => {
     }
   }, [currentPage, hasActiveFilters]);
 
-  // Filter schools based on search term
-  // Use allSchools when search is active, otherwise use schools (current page)
+  // Filter schools based on search term and region
+  // Use allSchools when filters are active, otherwise use schools (current page)
   const filteredSchools = useMemo(() => {
-    if (!searchTerm) return schools;
-    
-    // Use allSchools when search is active, otherwise use schools (current page)
+    // Use allSchools when filters are active, otherwise use schools (current page)
     const schoolsToFilter = hasActiveFilters ? allSchools : schools;
-    const searchLower = searchTerm.toLowerCase();
+    
     return schoolsToFilter.filter((school) => {
-      return (
-        (school.name && school.name.toLowerCase().includes(searchLower)) ||
-        (school.address && school.address.toLowerCase().includes(searchLower)) ||
-        (school.contact_email && school.contact_email.toLowerCase().includes(searchLower)) ||
-        (school.contact_phone && school.contact_phone.toLowerCase().includes(searchLower)) ||
-        (school.school_type && school.school_type.toLowerCase().includes(searchLower))
-      );
+      // Region filter
+      if (selectedRegionId !== '') {
+        const hasRegion = (school.regions || []).some((r) => r.id === selectedRegionId);
+        if (!hasRegion) return false;
+      }
+      
+      // Search filter
+      if (searchTerm) {
+        const searchLower = searchTerm.toLowerCase();
+        const matchesSearch = (
+          (school.name && school.name.toLowerCase().includes(searchLower)) ||
+          (school.address && school.address.toLowerCase().includes(searchLower)) ||
+          (school.contact_email && school.contact_email.toLowerCase().includes(searchLower)) ||
+          (school.contact_phone && school.contact_phone.toLowerCase().includes(searchLower)) ||
+          (school.school_type && school.school_type.toLowerCase().includes(searchLower))
+        );
+        if (!matchesSearch) return false;
+      }
+      
+      return true;
     });
-  }, [schools, allSchools, searchTerm, hasActiveFilters]);
+  }, [schools, allSchools, searchTerm, selectedRegionId, hasActiveFilters]);
 
   // Paginate filtered schools
   const paginatedSchools = useMemo(() => {
@@ -120,6 +147,7 @@ const SchoolList: React.FC<SchoolListProps> = ({ onSchoolSelected }) => {
 
   const clearFilters = () => {
     setSearchTerm('');
+    setSelectedRegionId('');
     setCurrentPage(1);
   };
 
@@ -130,10 +158,10 @@ const SchoolList: React.FC<SchoolListProps> = ({ onSchoolSelected }) => {
     }
   };
 
-  // Reset to page 1 when search changes
+  // Reset to page 1 when filters change
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchTerm]);
+  }, [searchTerm, selectedRegionId]);
 
   const handleAddSchool = () => {
     setEditingSchool(null);
@@ -301,6 +329,26 @@ const SchoolList: React.FC<SchoolListProps> = ({ onSchoolSelected }) => {
                 </button>
               )}
             </div>
+          </div>
+
+          {/* Region Filter */}
+          <div className="md:col-span-1">
+            <label className="block text-sm font-medium text-gray-700 mb-2 flex items-center gap-2">
+              <MapPin className="h-4 w-4 text-blue-600" />
+              <span>Filter by Region</span>
+            </label>
+            <select
+              value={selectedRegionId}
+              onChange={(e) => setSelectedRegionId(e.target.value ? Number(e.target.value) : '')}
+              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent text-sm bg-white"
+            >
+              <option value="">All Regions</option>
+              {regions.map((region) => (
+                <option key={region.id} value={region.id}>
+                  {region.name}
+                </option>
+              ))}
+            </select>
           </div>
         </div>
 

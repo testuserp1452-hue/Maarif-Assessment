@@ -658,6 +658,1708 @@ export const deleteRegionAdmin = async (req, res) => {
   }
 };
 
+// Get current user's region (for regional admins)
+export const getMyRegion = async (req, res) => {
+  try {
+    const userId = req.user.id;
+
+    // Check if user is a regional admin and get their region
+    const regionAdmins = await executeQuery(`
+      SELECT 
+        ra.region_id,
+        r.id,
+        r.name,
+        r.code,
+        r.description,
+        r.created_at
+      FROM region_admins ra
+      JOIN regions r ON ra.region_id = r.id
+      WHERE ra.user_id = ?
+      LIMIT 1
+    `, [userId]);
+
+    if (regionAdmins.length === 0) {
+      return res.status(404).json({
+        error: 'No region assigned to this user',
+        code: 'NO_REGION_ASSIGNED'
+      });
+    }
+
+    const region = regionAdmins[0];
+    res.json({
+      id: region.id,
+      name: region.name,
+      code: region.code,
+      description: region.description,
+      created_at: region.created_at
+    });
+  } catch (error) {
+    console.error('Error fetching user region:', error);
+    res.status(500).json({
+      error: 'Failed to fetch user region',
+      code: 'FETCH_USER_REGION_ERROR'
+    });
+  }
+};
+
+// Get students from schools in the regional admin's region
+export const getMyRegionStudents = async (req, res) => {
+  try {
+    const userId = req.user.id;
+    const page = parseInt(req.query.page) || 1;
+    const limit = parseInt(req.query.limit) || 1000;
+    const offset = (page - 1) * limit;
+    const schoolId = req.query.schoolId ? parseInt(req.query.schoolId) : null;
+
+    // Get the user's assigned region
+    const regionAdmins = await executeQuery(`
+      SELECT ra.region_id
+      FROM region_admins ra
+      WHERE ra.user_id = ?
+      LIMIT 1
+    `, [userId]);
+
+    if (regionAdmins.length === 0) {
+      return res.status(404).json({
+        error: 'No region assigned to this user',
+        code: 'NO_REGION_ASSIGNED'
+      });
+    }
+
+    const regionId = regionAdmins[0].region_id;
+
+    // Get all school IDs in this region
+    const schoolRegions = await executeQuery(`
+      SELECT DISTINCT school_id
+      FROM school_regions
+      WHERE region_id = ?
+    `, [regionId]);
+
+    const schoolIds = schoolRegions.map(sr => sr.school_id);
+
+    if (schoolIds.length === 0) {
+      return res.json({
+        students: [],
+        pagination: {
+          currentPage: page,
+          totalPages: 0,
+          totalStudents: 0,
+          limit
+        }
+      });
+    }
+
+    // Build WHERE clause
+    let whereClause = 'u.role = \'student\' AND u.school_id IN (' + schoolIds.map(() => '?').join(',') + ')';
+    let queryParams = [...schoolIds];
+
+    // Filter by specific school if provided
+    if (schoolId && schoolIds.includes(schoolId)) {
+      whereClause = 'u.role = \'student\' AND u.school_id = ?';
+      queryParams = [schoolId];
+    }
+
+    // Get total count
+    const countResult = await executeQuery(`
+      SELECT COUNT(*) as total
+      FROM users u
+      WHERE ${whereClause}
+    `, queryParams);
+    const total = countResult[0]?.total || 0;
+
+    // Get paginated students
+    const validatedLimit = Math.max(1, Math.min(1000, limit));
+    const validatedOffset = Math.max(0, offset);
+    const students = await executeQuery(`
+      SELECT 
+        u.id, 
+        u.username, 
+        u.first_name, 
+        u.last_name,
+        u.school_id,
+        u.grade_id,
+        s.name as school_name,
+        g.display_name as grade_name
+      FROM users u
+      LEFT JOIN schools s ON u.school_id = s.id
+      LEFT JOIN grades g ON u.grade_id = g.id
+      WHERE ${whereClause}
+      ORDER BY u.first_name, u.last_name, u.username
+      LIMIT ${validatedLimit} OFFSET ${validatedOffset}
+    `, queryParams);
+    
+    res.json({
+      students,
+      pagination: {
+        currentPage: page,
+        totalPages: Math.ceil(total / limit),
+        totalStudents: total,
+        limit
+      }
+    });
+  } catch (error) {
+    console.error('Error fetching regional students:', error);
+    res.status(500).json({
+      error: 'Failed to fetch students',
+      code: 'FETCH_REGIONAL_STUDENTS_ERROR'
+    });
+  }
+};
+
+// Get reports for a specific school in the regional admin's region
+export const getMyRegionSchoolReports = async (req, res) => {
+  try {
+    const userId = req.user.id;
+    const { schoolId } = req.query;
+    const { gradeId, subjectId, period, year } = req.query;
+
+    if (!schoolId) {
+      return res.status(400).json({
+        error: 'School ID is required',
+        code: 'SCHOOL_ID_REQUIRED'
+      });
+    }
+
+    // Get the user's assigned region
+    const regionAdmins = await executeQuery(`
+      SELECT ra.region_id
+      FROM region_admins ra
+      WHERE ra.user_id = ?
+      LIMIT 1
+    `, [userId]);
+
+    if (regionAdmins.length === 0) {
+      return res.status(404).json({
+        error: 'No region assigned to this user',
+        code: 'NO_REGION_ASSIGNED'
+      });
+    }
+
+    const regionId = regionAdmins[0].region_id;
+
+    // Verify that the school belongs to this region
+    const schoolRegions = await executeQuery(`
+      SELECT school_id
+      FROM school_regions
+      WHERE region_id = ? AND school_id = ?
+    `, [regionId, schoolId]);
+
+    if (schoolRegions.length === 0) {
+      return res.status(403).json({
+        error: 'School does not belong to your assigned region',
+        code: 'SCHOOL_NOT_IN_REGION'
+      });
+    }
+
+    // Build query similar to getSchoolReportsByGrade
+    let query = `
+      SELECT 
+        a.id,
+        u.id as student_id,
+        u.first_name,
+        u.last_name,
+        u.username,
+        sub.id as subject_id,
+        sub.name as subject_name,
+        g.id as grade_id,
+        g.display_name as grade_name,
+        a.rit_score,
+        a.correct_answers,
+        a.total_questions,
+        a.assessment_period,
+        a.year,
+        a.date_taken,
+        a.assessment_mode
+      FROM schools s
+      JOIN users u ON s.id = u.school_id AND u.role = 'student'
+      JOIN assessments a ON u.id = a.student_id
+      JOIN subjects sub ON a.subject_id = sub.id
+      JOIN grades g ON a.grade_id = g.id
+      WHERE s.id = ? AND a.rit_score IS NOT NULL
+    `;
+
+    const params = [schoolId];
+
+    if (gradeId) {
+      query += ' AND g.id = ?';
+      params.push(gradeId);
+    }
+
+    if (subjectId) {
+      query += ' AND sub.id = ?';
+      params.push(subjectId);
+    }
+
+    if (period) {
+      query += ' AND a.assessment_period = ?';
+      params.push(period);
+    }
+
+    if (year) {
+      query += ' AND a.year = ?';
+      params.push(year);
+    }
+
+    query += ' ORDER BY a.date_taken DESC, g.grade_level, u.last_name, u.first_name';
+
+    const assessments = await executeQuery(query, params);
+
+    res.json({
+      assessments: assessments.map(a => ({
+        id: a.id,
+        student: {
+          id: a.student_id,
+          firstName: a.first_name,
+          lastName: a.last_name,
+          username: a.username
+        },
+        subject: {
+          id: a.subject_id,
+          name: a.subject_name
+        },
+        grade: {
+          id: a.grade_id,
+          name: a.grade_name
+        },
+        ritScore: a.rit_score,
+        correctAnswers: a.correct_answers,
+        totalQuestions: a.total_questions,
+        assessmentPeriod: a.assessment_period,
+        year: a.year,
+        dateTaken: a.date_taken,
+        assessmentMode: a.assessment_mode
+      }))
+    });
+
+  } catch (error) {
+    console.error('Error fetching regional school reports:', error);
+    res.status(500).json({
+      error: 'Failed to fetch school reports',
+      code: 'FETCH_REGIONAL_SCHOOL_REPORTS_ERROR'
+    });
+  }
+};
+
+// Get students list for a school in the regional admin's region
+export const getMyRegionSchoolStudents = async (req, res) => {
+  try {
+    const userId = req.user.id;
+    const { schoolId } = req.params; // Get from route parameter, not query
+    const { gradeId } = req.query;
+
+    if (!schoolId) {
+      return res.status(400).json({
+        error: 'School ID is required',
+        code: 'SCHOOL_ID_REQUIRED'
+      });
+    }
+
+    // Get the user's assigned region
+    const regionAdmins = await executeQuery(`
+      SELECT ra.region_id
+      FROM region_admins ra
+      WHERE ra.user_id = ?
+      LIMIT 1
+    `, [userId]);
+
+    if (regionAdmins.length === 0) {
+      return res.status(404).json({
+        error: 'No region assigned to this user',
+        code: 'NO_REGION_ASSIGNED'
+      });
+    }
+
+    const regionId = regionAdmins[0].region_id;
+
+    // Parse schoolId to integer
+    const schoolIdInt = parseInt(schoolId, 10);
+    if (isNaN(schoolIdInt)) {
+      return res.status(400).json({
+        error: 'Invalid school ID',
+        code: 'INVALID_SCHOOL_ID'
+      });
+    }
+
+    // Verify that the school belongs to this region
+    const schoolRegions = await executeQuery(`
+      SELECT school_id
+      FROM school_regions
+      WHERE region_id = ? AND school_id = ?
+    `, [regionId, schoolIdInt]);
+
+    if (schoolRegions.length === 0) {
+      return res.status(403).json({
+        error: 'School does not belong to your assigned region',
+        code: 'SCHOOL_NOT_IN_REGION'
+      });
+    }
+
+    // Build query to get students
+    let query = `
+      SELECT 
+        u.id, 
+        u.username, 
+        u.first_name, 
+        u.last_name,
+        u.school_id,
+        u.grade_id,
+        s.name as school_name,
+        g.display_name as grade_name,
+        g.grade_level
+      FROM users u
+      LEFT JOIN schools s ON u.school_id = s.id
+      LEFT JOIN grades g ON u.grade_id = g.id
+      WHERE u.role = 'student' AND u.school_id = ?
+    `;
+    const params = [schoolIdInt];
+
+    if (gradeId) {
+      const gradeIdInt = parseInt(gradeId, 10);
+      if (!isNaN(gradeIdInt)) {
+        query += ' AND u.grade_id = ?';
+        params.push(gradeIdInt);
+      }
+    }
+
+    query += ' ORDER BY u.first_name, u.last_name, u.username';
+
+    const students = await executeQuery(query, params);
+
+    res.json({ students });
+  } catch (error) {
+    console.error('Error fetching regional school students:', error);
+    res.status(500).json({
+      error: 'Failed to fetch students',
+      code: 'FETCH_REGIONAL_SCHOOL_STUDENTS_ERROR'
+    });
+  }
+};
+
+// Get all assessments for a specific student in the regional admin's region
+export const getMyRegionStudentAssessments = async (req, res) => {
+  try {
+    const userId = req.user.id;
+    const { studentId } = req.params;
+
+    if (!studentId) {
+      return res.status(400).json({
+        error: 'Student ID is required',
+        code: 'STUDENT_ID_REQUIRED'
+      });
+    }
+
+    // Parse studentId to integer
+    const studentIdInt = parseInt(studentId, 10);
+    if (isNaN(studentIdInt)) {
+      return res.status(400).json({
+        error: 'Invalid student ID',
+        code: 'INVALID_STUDENT_ID'
+      });
+    }
+
+    // Get the user's assigned region
+    const regionAdmins = await executeQuery(`
+      SELECT ra.region_id
+      FROM region_admins ra
+      WHERE ra.user_id = ?
+      LIMIT 1
+    `, [userId]);
+
+    if (regionAdmins.length === 0) {
+      return res.status(404).json({
+        error: 'No region assigned to this user',
+        code: 'NO_REGION_ASSIGNED'
+      });
+    }
+
+    const regionId = regionAdmins[0].region_id;
+
+    // Verify that the student belongs to a school in this region
+    const studentCheck = await executeQuery(`
+      SELECT u.id, u.school_id, u.first_name, u.last_name, u.username, u.grade_id,
+             s.name as school_name, g.display_name as grade_name
+      FROM users u
+      LEFT JOIN schools s ON u.school_id = s.id
+      LEFT JOIN grades g ON u.grade_id = g.id
+      WHERE u.id = ? AND u.role = 'student'
+    `, [studentIdInt]);
+
+    if (studentCheck.length === 0) {
+      return res.status(404).json({
+        error: 'Student not found',
+        code: 'STUDENT_NOT_FOUND'
+      });
+    }
+
+    const student = studentCheck[0];
+
+    // Verify that the student's school belongs to this region
+    const schoolRegions = await executeQuery(`
+      SELECT school_id
+      FROM school_regions
+      WHERE region_id = ? AND school_id = ?
+    `, [regionId, student.school_id]);
+
+    if (schoolRegions.length === 0) {
+      return res.status(403).json({
+        error: 'Student does not belong to a school in your assigned region',
+        code: 'STUDENT_NOT_IN_REGION'
+      });
+    }
+
+    // Get all assessments for this student
+    const assessments = await executeQuery(`
+      SELECT 
+        a.id,
+        a.student_id,
+        a.subject_id,
+        a.assessment_period,
+        a.rit_score,
+        a.growth_metric_score,
+        a.estimated_lexile,
+        a.estimated_lexile_low,
+        a.estimated_lexile_high,
+        a.correct_answers,
+        a.total_questions,
+        a.date_taken,
+        a.year,
+        a.assessment_mode,
+        sub.id as subject_id,
+        sub.name as subject_name,
+        g.id as grade_id,
+        g.display_name as grade_name
+      FROM assessments a
+      JOIN subjects sub ON a.subject_id = sub.id
+      LEFT JOIN grades g ON a.grade_id = g.id
+      WHERE a.student_id = ? AND (a.rit_score IS NOT NULL OR a.growth_metric_score IS NOT NULL)
+      ORDER BY a.date_taken DESC, a.year DESC, a.assessment_period DESC
+    `, [studentIdInt]);
+
+    // Get DOK breakdown for each assessment
+    const assessmentIds = assessments.map(a => a.id);
+    let dokBreakdowns = {};
+    if (assessmentIds.length > 0) {
+      const placeholders = assessmentIds.map(() => '?').join(',');
+      const dokData = await executeQuery(`
+        SELECT 
+          assessment_id,
+          dok_level,
+          COUNT(*) as total,
+          SUM(CASE WHEN is_correct = 1 THEN 1 ELSE 0 END) as correct
+        FROM assessment_responses ar
+        JOIN questions q ON ar.question_id = q.id
+        WHERE ar.assessment_id IN (${placeholders})
+        AND q.dok_level IS NOT NULL
+        GROUP BY assessment_id, dok_level
+      `, assessmentIds);
+
+      dokBreakdowns = dokData.reduce((acc, row) => {
+        if (!acc[row.assessment_id]) {
+          acc[row.assessment_id] = {};
+        }
+        acc[row.assessment_id][row.dok_level] = {
+          total: row.total,
+          correct: row.correct,
+          percentage: row.total > 0 ? (row.correct / row.total) * 100 : 0
+        };
+        return acc;
+      }, {});
+    }
+
+    res.json({
+      student: {
+        id: student.id,
+        firstName: student.first_name,
+        lastName: student.last_name,
+        username: student.username,
+        schoolId: student.school_id,
+        schoolName: student.school_name,
+        gradeId: student.grade_id,
+        gradeName: student.grade_name
+      },
+      assessments: assessments.map(a => ({
+        id: a.id,
+        student_id: a.student_id,
+        subject_id: a.subject_id,
+        subject: {
+          id: a.subject_id,
+          name: a.subject_name
+        },
+        grade: a.grade_id ? {
+          id: a.grade_id,
+          name: a.grade_name
+        } : null,
+        assessment_period: a.assessment_period,
+        rit_score: a.rit_score || a.growth_metric_score,
+        growth_metric_score: a.growth_metric_score || a.rit_score,
+        estimated_lexile: a.estimated_lexile,
+        estimated_lexile_low: a.estimated_lexile_low,
+        estimated_lexile_high: a.estimated_lexile_high,
+        correct_answers: a.correct_answers,
+        total_questions: a.total_questions,
+        date_taken: a.date_taken,
+        year: a.year,
+        assessment_mode: a.assessment_mode,
+        dok_breakdown: dokBreakdowns[a.id] || {}
+      }))
+    });
+  } catch (error) {
+    console.error('Error fetching regional student assessments:', error);
+    res.status(500).json({
+      error: 'Failed to fetch student assessments',
+      code: 'FETCH_REGIONAL_STUDENT_ASSESSMENTS_ERROR',
+      message: error.message
+    });
+  }
+};
+
+// Helper function to get regional admin's school IDs
+async function getRegionalAdminSchoolIds(userId) {
+  const regionAdmins = await executeQuery(`
+    SELECT ra.region_id
+    FROM region_admins ra
+    WHERE ra.user_id = ?
+    LIMIT 1
+  `, [userId]);
+
+  if (regionAdmins.length === 0) {
+    return null;
+  }
+
+  const regionId = regionAdmins[0].region_id;
+
+  // Get all schools in this region
+  const schoolRegions = await executeQuery(`
+    SELECT school_id
+    FROM school_regions
+    WHERE region_id = ?
+  `, [regionId]);
+
+  return schoolRegions.map(sr => sr.school_id);
+}
+
+// Get DOK report for regional admin's region
+export const getMyRegionDokReport = async (req, res) => {
+  try {
+    const userId = req.user.id;
+    const { gradeId, subjectId, schoolId } = req.query;
+
+    const schoolIds = await getRegionalAdminSchoolIds(userId);
+    if (!schoolIds || schoolIds.length === 0) {
+      return res.json({
+        dokLevels: [],
+        dokBySchool: [],
+        message: 'No schools found in your region'
+      });
+    }
+
+    // If schoolId is provided, filter to that specific school (if it belongs to the region)
+    let targetSchoolIds = schoolIds;
+    if (schoolId) {
+      const requestedSchoolId = parseInt(schoolId);
+      if (schoolIds.includes(requestedSchoolId)) {
+        targetSchoolIds = [requestedSchoolId];
+      } else {
+        return res.status(403).json({
+          error: 'School does not belong to your assigned region',
+          code: 'SCHOOL_NOT_IN_REGION'
+        });
+      }
+    }
+
+    let schoolFilterSql = '';
+    let schoolFilterParams = [];
+    if (targetSchoolIds.length === 1) {
+      schoolFilterSql = 'AND (u.school_id = ? OR u.school_id IS NULL)';
+      schoolFilterParams = [targetSchoolIds[0]];
+    } else if (targetSchoolIds.length > 1) {
+      const placeholders = targetSchoolIds.map(() => '?').join(',');
+      schoolFilterSql = `AND u.school_id IN (${placeholders})`;
+      schoolFilterParams = [...targetSchoolIds];
+    }
+
+    const params = [...schoolFilterParams];
+    if (gradeId) params.push(parseInt(gradeId));
+    if (subjectId) params.push(parseInt(subjectId));
+    const filteredParams = params.filter(p => p !== undefined && p !== null);
+
+    // Aggregate: % correct per DOK level (1–4) for selected schools/grades
+    const dokLevels = await executeQuery(`
+      SELECT
+        COALESCE(q.dok_level, 0) AS dok_level,
+        COUNT(*) AS total,
+        SUM(CASE WHEN ar.is_correct = 1 THEN 1 ELSE 0 END) AS correct
+      FROM assessment_responses ar
+      JOIN assessments a ON ar.assessment_id = a.id
+      JOIN users u ON a.student_id = u.id
+      JOIN questions q ON ar.question_id = q.id
+      WHERE q.dok_level IS NOT NULL AND q.dok_level BETWEEN 1 AND 4
+        ${schoolFilterSql}
+        ${gradeId ? 'AND (u.grade_id = ? OR u.grade_id IS NULL)' : ''}
+        ${subjectId ? 'AND (a.subject_id = ? OR a.subject_id IS NULL)' : ''}
+      GROUP BY q.dok_level
+      ORDER BY q.dok_level
+    `, filteredParams);
+
+    const dokLevelsFormatted = [1, 2, 3, 4].map(level => {
+      const row = dokLevels.find(r => Number(r.dok_level) === level);
+      const total = row ? Number(row.total) : 0;
+      const correct = row ? Number(row.correct) : 0;
+      const pct = total > 0 ? Math.round((correct / total) * 100) : 0;
+      return { dokLevel: level, total, correct, pct };
+    });
+
+    // When 2+ schools, also return per-school DOK for comparison
+    let dokBySchool = [];
+    if (targetSchoolIds.length >= 2) {
+      const schoolRows = await executeQuery(
+        'SELECT id, name FROM schools WHERE id IN (' + targetSchoolIds.map(() => '?').join(',') + ')',
+        targetSchoolIds
+      );
+      const schoolNameMap = Object.fromEntries(schoolRows.map(r => [r.id, r.name || `School ${r.id}`]));
+      for (const sid of targetSchoolIds) {
+        const schoolParams = [sid];
+        if (gradeId) schoolParams.push(parseInt(gradeId));
+        if (subjectId) schoolParams.push(parseInt(subjectId));
+        const perSchoolParams = schoolParams.filter(p => p !== undefined && p !== null);
+        const rows = await executeQuery(`
+          SELECT
+            COALESCE(q.dok_level, 0) AS dok_level,
+            COUNT(*) AS total,
+            SUM(CASE WHEN ar.is_correct = 1 THEN 1 ELSE 0 END) AS correct
+          FROM assessment_responses ar
+          JOIN assessments a ON ar.assessment_id = a.id
+          JOIN users u ON a.student_id = u.id
+          JOIN questions q ON ar.question_id = q.id
+          WHERE q.dok_level IS NOT NULL AND q.dok_level BETWEEN 1 AND 4
+            AND (u.school_id = ? OR u.school_id IS NULL)
+            ${gradeId ? 'AND (u.grade_id = ? OR u.grade_id IS NULL)' : ''}
+            ${subjectId ? 'AND (a.subject_id = ? OR a.subject_id IS NULL)' : ''}
+          GROUP BY q.dok_level
+          ORDER BY q.dok_level
+        `, perSchoolParams);
+        const levels = [1, 2, 3, 4].map(level => {
+          const row = rows.find(r => Number(r.dok_level) === level);
+          const total = row ? Number(row.total) : 0;
+          const correct = row ? Number(row.correct) : 0;
+          const pct = total > 0 ? Math.round((correct / total) * 100) : 0;
+          return { dokLevel: level, total, correct, pct };
+        });
+        dokBySchool.push({
+          schoolId: sid,
+          schoolName: schoolNameMap[sid] || `School ${sid}`,
+          dokLevels: levels
+        });
+      }
+    }
+
+    // Generate AI analysis if schoolId is provided (single school analysis)
+    let aiAnalysis = null;
+    if (schoolId && targetSchoolIds.length === 1) {
+      try {
+        const { generateSingleSchoolDOKAnalysis } = await import('../utils/geminiService.js');
+        const schoolName = await executeQuery(
+          'SELECT name FROM schools WHERE id = ?',
+          [parseInt(schoolId)]
+        );
+        const schoolNameStr = schoolName.length > 0 ? schoolName[0].name : `School ${schoolId}`;
+        
+        const totalQuestions = dokLevelsFormatted.reduce((sum, d) => sum + d.total, 0);
+        const totalCorrect = dokLevelsFormatted.reduce((sum, d) => sum + d.correct, 0);
+        const overallPercentage = totalQuestions > 0 ? ((totalCorrect / totalQuestions) * 100).toFixed(1) : 0;
+        
+        aiAnalysis = await generateSingleSchoolDOKAnalysis({
+          schoolName: schoolNameStr,
+          dokLevels: dokLevelsFormatted,
+          totalQuestions,
+          totalCorrect,
+          overallPercentage: parseFloat(overallPercentage)
+        });
+      } catch (error) {
+        console.error('Error generating AI analysis:', error);
+        // Continue without AI analysis
+      }
+    }
+
+    res.set({
+      'Cache-Control': 'no-cache, no-store, must-revalidate',
+      'Pragma': 'no-cache',
+      'Expires': '0'
+    });
+    res.json({
+      dokLevels: dokLevelsFormatted,
+      dokBySchool: dokBySchool.length ? dokBySchool : undefined,
+      aiAnalysis: aiAnalysis
+    });
+  } catch (error) {
+    console.error('Error fetching regional DOK report:', error);
+    res.status(500).json({
+      error: 'Failed to fetch DOK report',
+      code: 'FETCH_REGIONAL_DOK_REPORT_ERROR',
+      message: error.message
+    });
+  }
+};
+
+// Helper function for percentile calculation
+function percentile(sortedArr, p) {
+  if (!sortedArr || sortedArr.length === 0) return null;
+  const index = p * (sortedArr.length - 1);
+  const lower = Math.floor(index);
+  const upper = Math.ceil(index);
+  if (lower === upper) return sortedArr[lower];
+  const weight = index - lower;
+  return sortedArr[lower] * (1 - weight) + sortedArr[upper] * weight;
+}
+
+// Get Lexile Distribution report for regional admin's region
+export const getMyRegionLexileDistribution = async (req, res) => {
+  try {
+    const userId = req.user.id;
+    const { gradeId, subjectId } = req.query;
+
+    const schoolIds = await getRegionalAdminSchoolIds(userId);
+    if (!schoolIds || schoolIds.length === 0) {
+      return res.json({
+        lexile: null,
+        lexileBySchool: [],
+        message: 'No schools found in your region'
+      });
+    }
+
+    // Import lexile utility
+    const { getLexileBenchmarkForGrade } = await import('../utils/lexileEstimation.js');
+
+    let englishSubjectId = subjectId ? parseInt(subjectId) : null;
+    if (!englishSubjectId) {
+      const subj = await executeQuery(
+        "SELECT id FROM subjects WHERE LOWER(name) IN ('english', 'reading') LIMIT 1"
+      );
+      englishSubjectId = subj[0]?.id ? parseInt(subj[0].id) : null;
+    }
+    if (!englishSubjectId) {
+      return res.json({
+        lexile: null,
+        lexileBySchool: undefined,
+        message: 'No English/Reading subject found. Lexile is only available for English.'
+      });
+    }
+
+    let schoolFilterSql = '';
+    let schoolFilterParams = [];
+    if (schoolIds.length === 1) {
+      schoolFilterSql = 'AND (u.school_id = ? OR u.school_id IS NULL)';
+      schoolFilterParams = [schoolIds[0]];
+    } else if (schoolIds.length > 1) {
+      const placeholders = schoolIds.map(() => '?').join(',');
+      schoolFilterSql = `AND u.school_id IN (${placeholders})`;
+      schoolFilterParams = [...schoolIds];
+    }
+
+    const params = [englishSubjectId, ...schoolFilterParams];
+    if (gradeId) params.push(parseInt(gradeId));
+    const filteredParams = params.filter(p => p !== undefined && p !== null);
+
+    const rows = await executeQuery(`
+      SELECT a.student_id, a.estimated_lexile AS lexile, a.date_taken, u.school_id
+      FROM assessments a
+      JOIN users u ON a.student_id = u.id
+      WHERE a.subject_id = ? AND a.estimated_lexile IS NOT NULL AND a.rit_score IS NOT NULL
+        ${schoolFilterSql}
+        ${gradeId ? 'AND (u.grade_id = ? OR u.grade_id IS NULL)' : ''}
+      ORDER BY a.student_id, a.date_taken DESC, a.id DESC
+    `, filteredParams);
+
+    const latestByStudent = new Map();
+    for (const r of rows) {
+      const sid = r.student_id;
+      if (!latestByStudent.has(sid)) {
+        latestByStudent.set(sid, { lexile: Number(r.lexile), school_id: r.school_id });
+      }
+    }
+    const allLexiles = [...latestByStudent.values()].map(v => v.lexile).filter(l => !isNaN(l));
+
+    let gradeLevel = null;
+    if (gradeId) {
+      const g = await executeQuery(
+        'SELECT grade_level, display_name FROM grades WHERE id = ?',
+        [gradeId]
+      );
+      if (g[0]) {
+        if (g[0].grade_level != null && g[0].grade_level >= 1 && g[0].grade_level <= 12) {
+          gradeLevel = g[0].grade_level;
+        } else {
+          const m = (g[0].display_name || '').match(/(\d+)/);
+          if (m) {
+            const num = parseInt(m[1], 10);
+            if (num >= 1 && num <= 12) gradeLevel = num;
+          }
+        }
+      }
+    }
+
+    const benchmark = gradeLevel ? getLexileBenchmarkForGrade(gradeLevel) : null;
+    const sorted = [...allLexiles].sort((a, b) => a - b);
+    const n = sorted.length;
+    const median = percentile(sorted, 0.5);
+    const p25 = percentile(sorted, 0.25);
+    const p75 = percentile(sorted, 0.75);
+    let atBenchmarkPct = null;
+    if (benchmark && n > 0) {
+      const inRange = allLexiles.filter(l => l >= benchmark.min && l <= benchmark.max).length;
+      atBenchmarkPct = Math.round((inRange / n) * 100);
+    }
+
+    const lexile = n > 0 ? {
+      n,
+      median: median != null ? Math.round(median) : null,
+      p25: p25 != null ? Math.round(p25) : null,
+      p75: p75 != null ? Math.round(p75) : null,
+      min: sorted.length > 0 ? Math.round(sorted[0]) : null,
+      max: sorted.length > 0 ? Math.round(sorted[sorted.length - 1]) : null,
+      atBenchmarkPct,
+      benchmarkMin: benchmark?.min ?? null,
+      benchmarkMax: benchmark?.max ?? null,
+      gradeLevel
+    } : null;
+
+    let lexileBySchool = [];
+    if (schoolIds.length >= 1) {
+      const schoolRows = await executeQuery(
+        'SELECT id, name FROM schools WHERE id IN (' + schoolIds.map(() => '?').join(',') + ')',
+        schoolIds
+      );
+      const schoolNameMap = Object.fromEntries(schoolRows.map(r => [r.id, r.name || `School ${r.id}`]));
+      for (const sid of schoolIds) {
+        const bySchool = [...latestByStudent.values()].filter(v => v.school_id === sid);
+        const arr = bySchool.map(v => v.lexile).filter(l => !isNaN(l));
+        const sSorted = [...arr].sort((a, b) => a - b);
+        const sn = sSorted.length;
+        const sMedian = percentile(sSorted, 0.5);
+        const sP25 = percentile(sSorted, 0.25);
+        const sP75 = percentile(sSorted, 0.75);
+        let sAtBenchmark = null;
+        if (benchmark && sn > 0) {
+          const inRange = arr.filter(l => l >= benchmark.min && l <= benchmark.max).length;
+          sAtBenchmark = Math.round((inRange / sn) * 100);
+        }
+        lexileBySchool.push({
+          schoolId: sid,
+          schoolName: schoolNameMap[sid] || `School ${sid}`,
+          n: sn,
+          median: sMedian != null ? Math.round(sMedian) : null,
+          p25: sP25 != null ? Math.round(sP25) : null,
+          p75: sP75 != null ? Math.round(sP75) : null,
+          min: sn > 0 && sSorted.length > 0 ? Math.round(sSorted[0]) : null,
+          max: sn > 0 && sSorted.length > 0 ? Math.round(sSorted[sSorted.length - 1]) : null,
+          atBenchmarkPct: sAtBenchmark
+        });
+      }
+    }
+
+    // Lexile band distribution
+    function getLexileBandsForGrade(level, benchMin, benchMax) {
+      if (level != null && benchMin != null && benchMax != null) {
+        const range = benchMax - benchMin;
+        const step = Math.max(50, Math.round(range / 4));
+        const bands = [];
+        const low = Math.max(0, benchMin - step);
+        const high = Math.min(10000, benchMax + step);
+        if (low < benchMin) bands.push({ key: 'below', label: low === 0 ? `<${benchMin}L` : `${low}-${benchMin}L`, min: low, max: benchMin });
+        for (let a = benchMin; a < benchMax; a += step) {
+          const b = Math.min(a + step, benchMax);
+          const key = `b_${a}`;
+          bands.push({ key, label: `${a}-${b}L`, min: a, max: b });
+        }
+        if (benchMax < high) bands.push({ key: 'above', label: `>${benchMax}L`, min: benchMax, max: 10000 });
+        if (bands.length < 3) return getLexileBandsForGrade(null, null, null);
+        return bands;
+      }
+      return [
+        { key: 'under600', label: '<600L', min: 0, max: 600 },
+        { key: 'band600_700', label: '600-700L', min: 600, max: 700 },
+        { key: 'band700_800', label: '700-800L', min: 700, max: 800 },
+        { key: 'band800_900', label: '800-900L', min: 800, max: 900 },
+        { key: 'band900_1000', label: '900-1000L', min: 900, max: 1000 },
+        { key: 'band1000_1100', label: '1000-1100L', min: 1000, max: 1100 },
+        { key: 'over1100', label: '>1100L', min: 1100, max: 10000 }
+      ];
+    }
+    const benchMin = benchmark?.min ?? null;
+    const benchMax = benchmark?.max ?? null;
+    const LEXILE_BANDS = getLexileBandsForGrade(gradeLevel, benchMin, benchMax);
+    function bucketLexile(l) {
+      for (let i = 0; i < LEXILE_BANDS.length; i++) {
+        const b = LEXILE_BANDS[i];
+        if (l >= b.min && l < b.max) return b.key;
+        if (b.max >= 10000 && l >= b.min) return b.key;
+      }
+      return LEXILE_BANDS[0]?.key ?? 'under600';
+    }
+    const districtCounts = {};
+    LEXILE_BANDS.forEach(b => { districtCounts[b.key] = 0; });
+    for (const l of allLexiles) {
+      const k = bucketLexile(l);
+      if (districtCounts[k] !== undefined) districtCounts[k]++;
+    }
+    const districtTotal = allLexiles.length || 1;
+    const districtPcts = LEXILE_BANDS.map((b, i) => ({
+      band: b.label,
+      bandOrder: i,
+      district: districtTotal > 0 ? Math.round((districtCounts[b.key] / districtTotal) * 100) : 0
+    }));
+    if (lexileBySchool.length > 0) {
+      for (const s of lexileBySchool) {
+        const schoolArr = [...latestByStudent.values()].filter(v => v.school_id === s.schoolId).map(v => v.lexile).filter(l => !isNaN(l));
+        const schoolCounts = {};
+        LEXILE_BANDS.forEach(b => { schoolCounts[b.key] = 0; });
+        for (const l of schoolArr) schoolCounts[bucketLexile(l)]++;
+        const schoolTotal = schoolArr.length;
+        for (let i = 0; i < LEXILE_BANDS.length; i++) {
+          const b = LEXILE_BANDS[i];
+          districtPcts[i][s.schoolName] = schoolTotal > 0 ? Math.round((schoolCounts[b.key] / schoolTotal) * 100) : 0;
+        }
+      }
+    }
+    const lexileBandDistribution = districtPcts;
+
+    res.set({
+      'Cache-Control': 'no-cache, no-store, must-revalidate',
+      'Pragma': 'no-cache',
+      'Expires': '0'
+    });
+    res.json({
+      lexile,
+      lexileBySchool: lexileBySchool.length ? lexileBySchool : undefined,
+      lexileBandDistribution: lexileBandDistribution ?? undefined,
+      gradeLevel,
+      benchmarkMin: benchmark?.min ?? null,
+      benchmarkMax: benchmark?.max ?? null
+    });
+  } catch (error) {
+    console.error('Error fetching regional Lexile distribution:', error);
+    res.status(500).json({
+      error: 'Failed to fetch Lexile distribution',
+      code: 'FETCH_REGIONAL_LEXILE_DISTRIBUTION_ERROR',
+      message: error.message
+    });
+  }
+};
+
+// Get Lexile Aggregate report for regional admin's region
+export const getMyRegionLexileAggregate = async (req, res) => {
+  try {
+    const userId = req.user.id;
+    const { subjectId } = req.query;
+
+    const schoolIds = await getRegionalAdminSchoolIds(userId);
+    if (!schoolIds || schoolIds.length === 0) {
+      return res.json({
+        aggregate: [],
+        message: 'No schools found in your region'
+      });
+    }
+
+    const { getLexileAggregateReport } = await import('../controllers/adminController.js');
+    
+    const mockReq = {
+      query: {
+        schoolIds: schoolIds,
+        subjectId: subjectId
+      }
+    };
+    const mockRes = {
+      json: (data) => res.json(data),
+      status: (code) => ({
+        json: (data) => res.status(code).json(data)
+      })
+    };
+
+    await getLexileAggregateReport(mockReq, mockRes);
+  } catch (error) {
+    console.error('Error fetching regional Lexile aggregate:', error);
+    res.status(500).json({
+      error: 'Failed to fetch Lexile aggregate',
+      code: 'FETCH_REGIONAL_LEXILE_AGGREGATE_ERROR',
+      message: error.message
+    });
+  }
+};
+
+// Get Lexile Growth Over Time report for regional admin's region
+export const getMyRegionLexileGrowth = async (req, res) => {
+  try {
+    const userId = req.user.id;
+    const { gradeId, subjectId } = req.query;
+
+    const schoolIds = await getRegionalAdminSchoolIds(userId);
+    if (!schoolIds || schoolIds.length === 0) {
+      return res.json({
+        growth: [],
+        message: 'No schools found in your region'
+      });
+    }
+
+    const { getLexileGrowthOverTimeReport } = await import('../controllers/adminController.js');
+    
+    const mockReq = {
+      query: {
+        schoolIds: schoolIds,
+        gradeId: gradeId,
+        subjectId: subjectId
+      }
+    };
+    const mockRes = {
+      json: (data) => res.json(data),
+      status: (code) => ({
+        json: (data) => res.status(code).json(data)
+      })
+    };
+
+    await getLexileGrowthOverTimeReport(mockReq, mockRes);
+  } catch (error) {
+    console.error('Error fetching regional Lexile growth:', error);
+    res.status(500).json({
+      error: 'Failed to fetch Lexile growth',
+      code: 'FETCH_REGIONAL_LEXILE_GROWTH_ERROR',
+      message: error.message
+    });
+  }
+};
+
+// Get Competency Mastery report for regional admin's region
+export const getMyRegionCompetencyMastery = async (req, res) => {
+  try {
+    const userId = req.user.id;
+    const { gradeId, subjectId, year, parentId } = req.query;
+
+    const schoolIds = await getRegionalAdminSchoolIds(userId);
+    if (!schoolIds || schoolIds.length === 0) {
+      return res.json({
+        competencyMastery: [],
+        message: 'No schools found in your region'
+      });
+    }
+
+    // Build school filter
+    let schoolFilterSql = '';
+    let schoolFilterParams = [];
+    if (schoolIds.length === 1) {
+      schoolFilterSql = 'AND (u.school_id = ? OR u.school_id IS NULL)';
+      schoolFilterParams = [schoolIds[0]];
+    } else if (schoolIds.length > 1) {
+      const placeholders = schoolIds.map(() => '?').join(',');
+      schoolFilterSql = `AND u.school_id IN (${placeholders})`;
+      schoolFilterParams = [...schoolIds];
+    }
+
+    let params = [...schoolFilterParams];
+    if (gradeId) params.push(parseInt(gradeId));
+    if (subjectId) params.push(parseInt(subjectId));
+    if (year) { params.push(year); params.push(year); }
+
+    const filteredParams = params.filter(p => p !== undefined && p !== null);
+
+    // Get competency mastery data
+    const competencyMastery = await executeQuery(`
+      SELECT 
+        c.id as competency_id,
+        c.code as competency_code,
+        c.name as competency_name,
+        AVG(latest_scores.final_score) as average_score,
+        COUNT(DISTINCT latest_scores.student_id) as student_count,
+        SUM(CASE WHEN latest_scores.final_score >= 70 THEN 1 ELSE 0 END) as proficient_count,
+        SUM(CASE WHEN latest_scores.final_score >= 50 AND latest_scores.final_score < 70 THEN 1 ELSE 0 END) as developing_count,
+        SUM(CASE WHEN latest_scores.final_score < 50 THEN 1 ELSE 0 END) as struggling_count
+      FROM (
+        SELECT 
+          scs1.competency_id,
+          scs1.student_id,
+          scs1.final_score
+        FROM student_competency_scores scs1
+        LEFT JOIN users u ON scs1.student_id = u.id
+        LEFT JOIN assessments a ON scs1.assessment_id = a.id
+        WHERE scs1.final_score IS NOT NULL
+          ${schoolFilterSql}
+          ${gradeId ? 'AND (u.grade_id = ? OR u.grade_id IS NULL)' : ''}
+          ${subjectId ? 'AND (a.subject_id = ? OR a.subject_id IS NULL)' : ''}
+          ${year ? 'AND (a.year = ? OR YEAR(a.created_at) = ?)' : ''}
+          AND scs1.id = (
+            SELECT scs2.id
+            FROM student_competency_scores scs2
+            WHERE scs2.competency_id = scs1.competency_id
+              AND scs2.student_id = scs1.student_id
+            ORDER BY scs2.created_at DESC
+            LIMIT 1
+          )
+      ) latest_scores
+      JOIN competencies c ON latest_scores.competency_id = c.id
+      GROUP BY c.id, c.code, c.name
+      ORDER BY AVG(latest_scores.final_score) DESC
+    `, filteredParams);
+
+    const formatted = competencyMastery.map((row) => {
+      const total = Number(row.student_count) || 0;
+      const avg = Number(row.average_score) || 0;
+      const proficient = Number(row.proficient_count) || 0;
+      const developing = Number(row.developing_count) || 0;
+      const struggling = Number(row.struggling_count) || 0;
+      
+      return {
+        competencyId: row.competency_id,
+        competencyCode: row.competency_code,
+        competencyName: row.competency_name,
+        averageScore: Math.round(avg * 10) / 10,
+        studentCount: total,
+        masteryPct: total > 0 ? Math.round((proficient / total) * 100) : 0,
+        developingPct: total > 0 ? Math.round((developing / total) * 100) : 0,
+        beginningPct: total > 0 ? Math.round((struggling / total) * 100) : 0
+      };
+    });
+
+    res.json({
+      competencyMastery: formatted
+    });
+  } catch (error) {
+    console.error('Error fetching regional Competency mastery:', error);
+    res.status(500).json({
+      error: 'Failed to fetch Competency mastery',
+      code: 'FETCH_REGIONAL_COMPETENCY_MASTERY_ERROR',
+      message: error.message
+    });
+  }
+};
+
+// Get Competency Growth Tracking report for regional admin's region
+export const getMyRegionCompetencyGrowth = async (req, res) => {
+  try {
+    const userId = req.user.id;
+    const { gradeId, subjectId, competencyId } = req.query;
+
+    const schoolIds = await getRegionalAdminSchoolIds(userId);
+    if (!schoolIds || schoolIds.length === 0) {
+      return res.json({
+        growth: [],
+        message: 'No schools found in your region'
+      });
+    }
+
+    const { getCompetencyGrowthTracking } = await import('../controllers/adminController.js');
+    
+    const mockReq = {
+      query: {
+        schoolIds: schoolIds,
+        gradeId: gradeId,
+        subjectId: subjectId,
+        competencyId: competencyId
+      }
+    };
+    const mockRes = {
+      json: (data) => res.json(data),
+      status: (code) => ({
+        json: (data) => res.status(code).json(data)
+      })
+    };
+
+    await getCompetencyGrowthTracking(mockReq, mockRes);
+  } catch (error) {
+    console.error('Error fetching regional Competency growth:', error);
+    res.status(500).json({
+      error: 'Failed to fetch Competency growth',
+      code: 'FETCH_REGIONAL_COMPETENCY_GROWTH_ERROR',
+      message: error.message
+    });
+  }
+};
+
+// Get Growth Data report for regional admin's region
+export const getMyRegionGrowthData = async (req, res) => {
+  try {
+    const userId = req.user.id;
+    const { gradeId, subjectId } = req.query;
+
+    const schoolIds = await getRegionalAdminSchoolIds(userId);
+    if (!schoolIds || schoolIds.length === 0) {
+      return res.json({
+        series: [],
+        yoyGrowthBySchool: [],
+        message: 'No schools found in your region'
+      });
+    }
+
+    // Build school filter
+    let schoolFilterSql = '';
+    let schoolFilterParams = [];
+    if (schoolIds.length === 1) {
+      schoolFilterSql = 'AND (u.school_id = ? OR u.school_id IS NULL)';
+      schoolFilterParams = [schoolIds[0]];
+    } else if (schoolIds.length > 1) {
+      const placeholders = schoolIds.map(() => '?').join(',');
+      schoolFilterSql = `AND u.school_id IN (${placeholders})`;
+      schoolFilterParams = [...schoolIds];
+    }
+
+    let params = [...schoolFilterParams];
+    if (gradeId) params.push(parseInt(gradeId));
+    if (subjectId) params.push(parseInt(subjectId));
+    const filteredParams = params.filter(p => p !== undefined && p !== null);
+
+    // Get growth series data
+    const seriesData = await executeQuery(`
+      SELECT 
+        a.assessment_period,
+        a.year,
+        AVG(a.rit_score) as averageRITScore,
+        COUNT(DISTINCT a.student_id) as studentCount
+      FROM assessments a
+      JOIN users u ON a.student_id = u.id
+      WHERE a.rit_score IS NOT NULL
+        ${schoolFilterSql}
+        ${gradeId ? 'AND (u.grade_id = ? OR u.grade_id IS NULL)' : ''}
+        ${subjectId ? 'AND (a.subject_id = ? OR a.subject_id IS NULL)' : ''}
+      GROUP BY a.assessment_period, a.year
+      ORDER BY a.year DESC, 
+        CASE a.assessment_period 
+          WHEN 'BOY' THEN 1 
+          WHEN 'EOY' THEN 2 
+          ELSE 3 
+        END
+    `, filteredParams);
+
+    const series = seriesData.map((row) => ({
+      assessmentPeriod: row.assessment_period,
+      year: row.year,
+      label: `${row.assessment_period} ${row.year}`,
+      averageRITScore: Math.round(Number(row.averageRITScore) || 0),
+      studentCount: Number(row.student_count) || 0
+    }));
+
+    // Calculate year-over-year growth by school
+    const yoyGrowthBySchool = [];
+    if (schoolIds.length > 0) {
+      const schoolRows = await executeQuery(
+        'SELECT id, name FROM schools WHERE id IN (' + schoolIds.map(() => '?').join(',') + ')',
+        schoolIds
+      );
+      const schoolNameMap = Object.fromEntries(schoolRows.map(r => [r.id, r.name || `School ${r.id}`]));
+
+      for (const sid of schoolIds) {
+        const schoolParams = [sid];
+        if (gradeId) schoolParams.push(parseInt(gradeId));
+        if (subjectId) schoolParams.push(parseInt(subjectId));
+        const perSchoolParams = schoolParams.filter(p => p !== undefined && p !== null);
+
+        const schoolAverages = await executeQuery(`
+          SELECT 
+            a.assessment_period,
+            a.year,
+            AVG(a.rit_score) as averageRITScore
+          FROM assessments a
+          JOIN users u ON a.student_id = u.id
+          WHERE a.rit_score IS NOT NULL
+            AND (u.school_id = ? OR u.school_id IS NULL)
+            ${gradeId ? 'AND (u.grade_id = ? OR u.grade_id IS NULL)' : ''}
+            ${subjectId ? 'AND (a.subject_id = ? OR a.subject_id IS NULL)' : ''}
+          GROUP BY a.assessment_period, a.year
+          ORDER BY a.year DESC
+        `, perSchoolParams);
+
+        // Find latest year
+        const latestYear = schoolAverages.length > 0 ? Math.max(...schoolAverages.map((r) => Number(r.year))) : null;
+        if (latestYear) {
+          const boy = schoolAverages.find((r) => Number(r.year) === latestYear && r.assessment_period === 'BOY');
+          const eoy = schoolAverages.find((r) => Number(r.year) === latestYear && r.assessment_period === 'EOY');
+          
+          if (boy && eoy) {
+            const boyAvg = Math.round(Number(boy.averageRITScore));
+            const eoyAvg = Math.round(Number(eoy.averageRITScore));
+            yoyGrowthBySchool.push({
+              schoolId: sid,
+              schoolName: schoolNameMap[sid] || `School ${sid}`,
+              boyAvg,
+              eoyAvg,
+              growth: eoyAvg - boyAvg
+            });
+          }
+        }
+      }
+    }
+
+    res.json({
+      series,
+      yoyGrowthBySchool
+    });
+  } catch (error) {
+    console.error('Error fetching regional Growth data:', error);
+    res.status(500).json({
+      error: 'Failed to fetch Growth data',
+      code: 'FETCH_REGIONAL_GROWTH_DATA_ERROR',
+      message: error.message
+    });
+  }
+};
+
+// Get Subject Performance Dashboard for regional admin's region
+export const getMyRegionSubjectPerformance = async (req, res) => {
+  try {
+    const userId = req.user.id;
+    const { gradeId, year } = req.query;
+
+    const schoolIds = await getRegionalAdminSchoolIds(userId);
+    if (!schoolIds || schoolIds.length === 0) {
+      return res.json({
+        subjectPerformance: [],
+        districtPerformance: [],
+        schoolBreakdown: [],
+        message: 'No schools found in your region'
+      });
+    }
+
+    const { getSubjectPerformanceDashboard } = await import('../controllers/adminController.js');
+    
+    const mockReq = {
+      query: {
+        schoolIds: schoolIds.join(','),
+        gradeId: gradeId,
+        year: year
+      }
+    };
+    const mockRes = {
+      json: (data) => res.json(data),
+      status: (code) => ({
+        json: (data) => res.status(code).json(data)
+      })
+    };
+
+    await getSubjectPerformanceDashboard(mockReq, mockRes);
+  } catch (error) {
+    console.error('Error fetching regional Subject Performance:', error);
+    res.status(500).json({
+      error: 'Failed to fetch Subject Performance',
+      code: 'FETCH_REGIONAL_SUBJECT_PERFORMANCE_ERROR',
+      message: error.message
+    });
+  }
+};
+
+// Get School Comparison data for regional admin's region
+export const getMyRegionSchoolComparison = async (req, res) => {
+  try {
+    const userId = req.user.id;
+    const { schoolIds: requestedSchoolIds, gradeId, subjectId, year } = req.query;
+
+    // Get all schools in the region
+    const allSchoolIds = await getRegionalAdminSchoolIds(userId);
+    if (!allSchoolIds || allSchoolIds.length === 0) {
+      return res.json({
+        schools: [],
+        message: 'No schools found in your region'
+      });
+    }
+
+    // Filter to only requested schools that are in the region
+    let selectedSchoolIds = allSchoolIds;
+    if (requestedSchoolIds) {
+      const requested = Array.isArray(requestedSchoolIds) 
+        ? requestedSchoolIds.map(id => parseInt(id)).filter(id => !isNaN(id))
+        : [parseInt(requestedSchoolIds)].filter(id => !isNaN(id));
+      selectedSchoolIds = requested.filter(id => allSchoolIds.includes(id));
+    }
+
+    if (selectedSchoolIds.length === 0) {
+      return res.json({
+        schools: [],
+        message: 'No valid schools selected for comparison'
+      });
+    }
+
+    // Build filters
+    let params = [];
+    let whereClause = 'WHERE a.rit_score IS NOT NULL';
+    
+    if (selectedSchoolIds.length > 0) {
+      const placeholders = selectedSchoolIds.map(() => '?').join(',');
+      whereClause += ` AND u.school_id IN (${placeholders})`;
+      params.push(...selectedSchoolIds);
+    }
+    
+    if (gradeId) {
+      whereClause += ' AND u.grade_id = ?';
+      params.push(parseInt(gradeId));
+    }
+    
+    if (subjectId) {
+      whereClause += ' AND a.subject_id = ?';
+      params.push(parseInt(subjectId));
+    }
+    
+    if (year) {
+      whereClause += ' AND (a.year = ? OR YEAR(a.created_at) = ?)';
+      params.push(year, year);
+    }
+
+    // Get school names
+    const schoolRows = await executeQuery(
+      'SELECT id, name FROM schools WHERE id IN (' + selectedSchoolIds.map(() => '?').join(',') + ')',
+      selectedSchoolIds
+    );
+    const schoolNameMap = Object.fromEntries(schoolRows.map(r => [r.id, r.name || `School ${r.id}`]));
+
+    // Get overall scores by school (average RIT score)
+    const overallScores = await executeQuery(`
+      SELECT 
+        u.school_id,
+        AVG(a.rit_score) as average_rit_score,
+        COUNT(DISTINCT a.student_id) as student_count,
+        COUNT(DISTINCT a.id) as assessment_count,
+        MIN(a.rit_score) as min_score,
+        MAX(a.rit_score) as max_score
+      FROM assessments a
+      JOIN users u ON a.student_id = u.id
+      ${whereClause}
+      GROUP BY u.school_id
+    `, params);
+
+    // Get growth metrics by school (BOY to EOY)
+    const growthMetrics = await executeQuery(`
+      SELECT 
+        u.school_id,
+        a.assessment_period,
+        a.year,
+        AVG(a.rit_score) as average_rit_score,
+        COUNT(DISTINCT a.student_id) as student_count
+      FROM assessments a
+      JOIN users u ON a.student_id = u.id
+      ${whereClause}
+        AND a.assessment_period IN ('BOY', 'EOY')
+      GROUP BY u.school_id, a.assessment_period, a.year
+      ORDER BY u.school_id, a.year, a.assessment_period
+    `, params);
+
+    // Get DOK levels by school
+    const dokLevels = await executeQuery(`
+      SELECT 
+        u.school_id,
+        COALESCE(q.dok_level, 0) AS dok_level,
+        COUNT(*) AS total,
+        SUM(CASE WHEN ar.is_correct = 1 THEN 1 ELSE 0 END) AS correct
+      FROM assessment_responses ar
+      JOIN assessments a ON ar.assessment_id = a.id
+      JOIN users u ON a.student_id = u.id
+      JOIN questions q ON ar.question_id = q.id
+      WHERE q.dok_level IS NOT NULL AND q.dok_level BETWEEN 1 AND 4
+        ${selectedSchoolIds.length > 0 ? `AND u.school_id IN (${selectedSchoolIds.map(() => '?').join(',')})` : ''}
+        ${gradeId ? 'AND u.grade_id = ?' : ''}
+        ${subjectId ? 'AND a.subject_id = ?' : ''}
+      GROUP BY u.school_id, q.dok_level
+      ORDER BY u.school_id, q.dok_level
+    `, params.filter(p => p !== undefined && p !== null));
+
+    // Format overall scores
+    const formattedOverallScores = overallScores.map((row) => ({
+      schoolId: row.school_id,
+      schoolName: schoolNameMap[row.school_id] || `School ${row.school_id}`,
+      averageRITScore: Math.round(Number(row.average_rit_score) || 0),
+      studentCount: Number(row.student_count) || 0,
+      assessmentCount: Number(row.assessment_count) || 0,
+      minScore: Number(row.min_score) || 0,
+      maxScore: Number(row.max_score) || 0
+    }));
+
+    // Format growth metrics
+    const growthBySchool = new Map();
+    growthMetrics.forEach((row) => {
+      const sid = row.school_id;
+      if (!growthBySchool.has(sid)) {
+        growthBySchool.set(sid, {
+          schoolId: sid,
+          schoolName: schoolNameMap[sid] || `School ${sid}`,
+          periods: []
+        });
+      }
+      growthBySchool.get(sid).periods.push({
+        period: row.assessment_period,
+        year: row.year,
+        averageRITScore: Math.round(Number(row.average_rit_score) || 0),
+        studentCount: Number(row.student_count) || 0
+      });
+    });
+
+    // Calculate growth (BOY to EOY)
+    const formattedGrowth = Array.from(growthBySchool.values()).map((school) => {
+      const boy = school.periods.find(p => p.period === 'BOY');
+      const eoy = school.periods.find(p => p.period === 'EOY');
+      return {
+        ...school,
+        boyAvg: boy ? boy.averageRITScore : null,
+        eoyAvg: eoy ? eoy.averageRITScore : null,
+        growth: (boy && eoy) ? eoy.averageRITScore - boy.averageRITScore : null
+      };
+    });
+
+    // Format DOK levels by school
+    const dokBySchool = new Map();
+    dokLevels.forEach((row) => {
+      const sid = row.school_id;
+      if (!dokBySchool.has(sid)) {
+        dokBySchool.set(sid, {
+          schoolId: sid,
+          schoolName: schoolNameMap[sid] || `School ${sid}`,
+          dokLevels: []
+        });
+      }
+      const total = Number(row.total) || 0;
+      const correct = Number(row.correct) || 0;
+      const pct = total > 0 ? Math.round((correct / total) * 100) : 0;
+      dokBySchool.get(sid).dokLevels.push({
+        dokLevel: Number(row.dok_level),
+        total,
+        correct,
+        pct
+      });
+    });
+
+    // Ensure all DOK levels 1-4 are present for each school
+    Array.from(dokBySchool.values()).forEach((school) => {
+      for (let level = 1; level <= 4; level++) {
+        if (!school.dokLevels.find(d => d.dokLevel === level)) {
+          school.dokLevels.push({
+            dokLevel: level,
+            total: 0,
+            correct: 0,
+            pct: 0
+          });
+        }
+      }
+      school.dokLevels.sort((a, b) => a.dokLevel - b.dokLevel);
+    });
+
+    // Get Lexile data for English subject
+    let lexileData = [];
+    if (!subjectId || subjectId === '') {
+      // Try to find English subject
+      const englishSubject = await executeQuery(
+        "SELECT id FROM subjects WHERE LOWER(name) IN ('english', 'reading') LIMIT 1"
+      );
+      if (englishSubject.length > 0) {
+        const englishSubjectId = englishSubject[0].id;
+        const lexileParams = [...selectedSchoolIds];
+        if (gradeId) lexileParams.push(parseInt(gradeId));
+        lexileParams.push(englishSubjectId);
+        
+        const lexileRows = await executeQuery(`
+          SELECT 
+            u.school_id,
+            a.student_id,
+            a.estimated_lexile AS lexile,
+            a.date_taken
+          FROM assessments a
+          JOIN users u ON a.student_id = u.id
+          WHERE a.subject_id = ? AND a.estimated_lexile IS NOT NULL AND a.rit_score IS NOT NULL
+            AND u.school_id IN (${selectedSchoolIds.map(() => '?').join(',')})
+            ${gradeId ? 'AND u.grade_id = ?' : ''}
+          ORDER BY a.student_id, a.date_taken DESC, a.id DESC
+        `, lexileParams);
+
+        // Get latest lexile per student per school
+        const latestByStudent = new Map();
+        for (const r of lexileRows) {
+          const key = `${r.school_id}_${r.student_id}`;
+          if (!latestByStudent.has(key)) {
+            latestByStudent.set(key, { 
+              schoolId: r.school_id, 
+              lexile: Number(r.lexile) 
+            });
+          }
+        }
+
+        // Aggregate by school
+        const lexileBySchool = new Map();
+        for (const [key, value] of latestByStudent) {
+          const sid = value.schoolId;
+          if (!lexileBySchool.has(sid)) {
+            lexileBySchool.set(sid, []);
+          }
+          lexileBySchool.get(sid).push(value.lexile);
+        }
+
+        // Calculate statistics per school
+        lexileData = Array.from(lexileBySchool.entries()).map(([schoolId, lexiles]) => {
+          const sorted = [...lexiles].sort((a, b) => a - b);
+          const n = sorted.length;
+          const median = n > 0 ? sorted[Math.floor(n / 2)] : null;
+          const p25 = n > 0 ? sorted[Math.floor(n * 0.25)] : null;
+          const p75 = n > 0 ? sorted[Math.floor(n * 0.75)] : null;
+          const min = n > 0 ? sorted[0] : null;
+          const max = n > 0 ? sorted[n - 1] : null;
+          
+          return {
+            schoolId: schoolId,
+            schoolName: schoolNameMap[schoolId] || `School ${schoolId}`,
+            median: median ? Math.round(median) : null,
+            p25: p25 ? Math.round(p25) : null,
+            p75: p75 ? Math.round(p75) : null,
+            min: min ? Math.round(min) : null,
+            max: max ? Math.round(max) : null,
+            studentCount: n
+          };
+        });
+      }
+    }
+
+    // Generate separate AI insights for each metric
+    let overallAnalysis = null;
+    let growthAnalysis = null;
+    let dokAnalysis = null;
+    let lexileAnalysis = null;
+    
+    try {
+      const { 
+        generateOverallPerformanceAnalysis,
+        generateGrowthMetricsAnalysis,
+        generateDOKAnalysis,
+        generateLexileAnalysis
+      } = await import('../utils/geminiService.js');
+      
+      // Generate analyses in parallel
+      const [overall, growth, dok, lexile] = await Promise.allSettled([
+        generateOverallPerformanceAnalysis({ schools: formattedOverallScores }),
+        generateGrowthMetricsAnalysis({ growthMetrics: formattedGrowth }),
+        generateDOKAnalysis({ dokLevels: Array.from(dokBySchool.values()) }),
+        generateLexileAnalysis({ lexileData: lexileData })
+      ]);
+      
+      overallAnalysis = overall.status === 'fulfilled' ? overall.value : null;
+      growthAnalysis = growth.status === 'fulfilled' ? growth.value : null;
+      dokAnalysis = dok.status === 'fulfilled' ? dok.value : null;
+      lexileAnalysis = lexile.status === 'fulfilled' ? lexile.value : null;
+    } catch (error) {
+      console.error('Error generating AI analyses:', error);
+      // Continue without analyses if AI fails
+    }
+
+    res.json({
+      schools: formattedOverallScores,
+      growthMetrics: formattedGrowth,
+      dokLevels: Array.from(dokBySchool.values()),
+      lexileData: lexileData,
+      analyses: {
+        overall: overallAnalysis,
+        growth: growthAnalysis,
+        dok: dokAnalysis,
+        lexile: lexileAnalysis
+      }
+    });
+  } catch (error) {
+    console.error('Error fetching regional school comparison:', error);
+    res.status(500).json({
+      error: 'Failed to fetch school comparison data',
+      code: 'FETCH_REGIONAL_SCHOOL_COMPARISON_ERROR',
+      message: error.message
+    });
+  }
+};
+
 // Reset regional admin password
 export const resetRegionAdminPassword = async (req, res) => {
   try {

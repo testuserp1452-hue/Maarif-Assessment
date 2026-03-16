@@ -703,6 +703,125 @@ export const regionsAPI = {
     return response.data;
   },
 
+  getMyRegion: async () => {
+    const response = await api.get('/regions/me');
+    return response.data;
+  },
+
+  getMyRegionStudents: async (page: number = 1, limit: number = 1000, schoolId?: number) => {
+    const params = new URLSearchParams();
+    params.append('page', page.toString());
+    params.append('limit', limit.toString());
+    if (schoolId) {
+      params.append('schoolId', schoolId.toString());
+    }
+    const response = await api.get(`/regions/me/students?${params}`);
+    return response.data;
+  },
+
+  getMyRegionSchoolReports: async (schoolId: number, filters?: { gradeId?: number; subjectId?: number; period?: string; year?: number }) => {
+    const params = new URLSearchParams();
+    params.append('schoolId', schoolId.toString());
+    if (filters?.gradeId) params.append('gradeId', filters.gradeId.toString());
+    if (filters?.subjectId) params.append('subjectId', filters.subjectId.toString());
+    if (filters?.period) params.append('period', filters.period);
+    if (filters?.year) params.append('year', filters.year.toString());
+    const response = await api.get(`/regions/me/reports?${params}`);
+    return response.data;
+  },
+
+  getMyRegionSchoolStudents: async (schoolId: number, gradeId?: number) => {
+    const params = new URLSearchParams();
+    if (gradeId) params.append('gradeId', gradeId.toString());
+    const response = await api.get(`/regions/me/schools/${schoolId}/students?${params}`);
+    return response.data;
+  },
+
+  getMyRegionStudentAssessments: async (studentId: number) => {
+    const response = await api.get(`/regions/me/students/${studentId}/assessments`);
+    return response.data;
+  },
+
+  // Comprehensive Reports
+  getMyRegionDokReport: async (filters?: { schoolId?: number; gradeId?: number; subjectId?: number }) => {
+    const params = new URLSearchParams();
+    if (filters?.schoolId) params.append('schoolId', filters.schoolId.toString());
+    if (filters?.gradeId) params.append('gradeId', filters.gradeId.toString());
+    if (filters?.subjectId) params.append('subjectId', filters.subjectId.toString());
+    const response = await api.get(`/regions/me/reports/dok?${params}`);
+    return response.data;
+  },
+
+  getMyRegionLexileDistribution: async (filters?: { gradeId?: number; subjectId?: number }) => {
+    const params = new URLSearchParams();
+    if (filters?.gradeId) params.append('gradeId', filters.gradeId.toString());
+    if (filters?.subjectId) params.append('subjectId', filters.subjectId.toString());
+    const response = await api.get(`/regions/me/reports/lexile/distribution?${params}`);
+    return response.data;
+  },
+
+  getMyRegionLexileAggregate: async (filters?: { subjectId?: number }) => {
+    const params = new URLSearchParams();
+    if (filters?.subjectId) params.append('subjectId', filters.subjectId.toString());
+    const response = await api.get(`/regions/me/reports/lexile/aggregate?${params}`);
+    return response.data;
+  },
+
+  getMyRegionLexileGrowth: async (filters?: { gradeId?: number; subjectId?: number }) => {
+    const params = new URLSearchParams();
+    if (filters?.gradeId) params.append('gradeId', filters.gradeId.toString());
+    if (filters?.subjectId) params.append('subjectId', filters.subjectId.toString());
+    const response = await api.get(`/regions/me/reports/lexile/growth?${params}`);
+    return response.data;
+  },
+
+  getMyRegionCompetencyMastery: async (filters?: { gradeId?: number; subjectId?: number; year?: number; parentId?: number | null }) => {
+    const params = new URLSearchParams();
+    if (filters?.gradeId) params.append('gradeId', filters.gradeId.toString());
+    if (filters?.subjectId) params.append('subjectId', filters.subjectId.toString());
+    if (filters?.year) params.append('year', filters.year.toString());
+    if (filters?.parentId !== undefined) params.append('parentId', filters.parentId?.toString() || '');
+    const response = await api.get(`/regions/me/reports/competency/mastery?${params}`);
+    return response.data;
+  },
+
+  getMyRegionCompetencyGrowth: async (filters?: { gradeId?: number; subjectId?: number; competencyId?: number }) => {
+    const params = new URLSearchParams();
+    if (filters?.gradeId) params.append('gradeId', filters.gradeId.toString());
+    if (filters?.subjectId) params.append('subjectId', filters.subjectId.toString());
+    if (filters?.competencyId) params.append('competencyId', filters.competencyId.toString());
+    const response = await api.get(`/regions/me/reports/competency/growth?${params}`);
+    return response.data;
+  },
+
+  getMyRegionGrowthData: async (filters?: { gradeId?: number; subjectId?: number }) => {
+    const params = new URLSearchParams();
+    if (filters?.gradeId) params.append('gradeId', filters.gradeId.toString());
+    if (filters?.subjectId) params.append('subjectId', filters.subjectId.toString());
+    const response = await api.get(`/regions/me/reports/growth?${params}`);
+    return response.data;
+  },
+
+  getMyRegionSubjectPerformance: async (filters?: { gradeId?: number; year?: number }) => {
+    const params = new URLSearchParams();
+    if (filters?.gradeId) params.append('gradeId', filters.gradeId.toString());
+    if (filters?.year) params.append('year', filters.year.toString());
+    const response = await api.get(`/regions/me/reports/performance?${params}`);
+    return response.data;
+  },
+
+  getMyRegionSchoolComparison: async (filters?: { schoolIds?: number[]; gradeId?: number; subjectId?: number; year?: number }) => {
+    const params = new URLSearchParams();
+    if (filters?.schoolIds && filters.schoolIds.length > 0) {
+      params.append('schoolIds', filters.schoolIds.join(','));
+    }
+    if (filters?.gradeId) params.append('gradeId', filters.gradeId.toString());
+    if (filters?.subjectId) params.append('subjectId', filters.subjectId.toString());
+    if (filters?.year) params.append('year', filters.year.toString());
+    const response = await api.get(`/regions/me/reports/school-comparison?${params}`);
+    return response.data;
+  },
+
   getById: async (id: number) => {
     const response = await api.get(`/regions/${id}`);
     return response.data;

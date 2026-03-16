@@ -19,6 +19,37 @@ import QuestionReviewDetail from './pages/QuestionReviewDetail';
 import SchoolDashboard from './pages/SchoolDashboard';
 import TeacherDashboard from './pages/TeacherDashboard';
 import RegionalAdminDashboard from './pages/RegionalAdminDashboard';
+import RegionalAdminSchools from './pages/RegionalAdminSchools';
+import RegionalAdminRegions from './pages/RegionalAdminRegions';
+import RegionalAdminStudents from './pages/RegionalAdminStudents';
+import RegionalAdminReports from './pages/RegionalAdminReports';
+import RegionalAdminStudentAssessments from './pages/RegionalAdminStudentAssessments';
+
+// Component to redirect users to their appropriate dashboard
+const DashboardRedirect: React.FC = () => {
+  const { user } = useAuth();
+  
+  if (!user) {
+    return <Navigate to="/login" replace />;
+  }
+  
+  if (user.role === 'regional') {
+    return <Navigate to="/regional_admin_dashbord" replace />;
+  }
+  
+  if (user.role !== 'student') {
+    // Redirect non-students to their appropriate dashboard
+    const redirectPath = 
+      user.role === 'admin' ? '/admin' 
+      : user.role === 'reviewer' ? '/reviewer'
+      : user.role === 'school' ? '/school'
+      : user.role === 'teacher' ? '/teacher'
+      : '/dashboard';
+    return <Navigate to={redirectPath} replace />;
+  }
+  
+  return <StudentDashboard />;
+};
 
 const AppContent: React.FC = () => {
   const { user, loading } = useAuth();
@@ -90,8 +121,8 @@ const AppContent: React.FC = () => {
       <Route 
         path="/dashboard" 
         element={
-          <ProtectedRoute requiredRole="student">
-            <StudentDashboard />
+          <ProtectedRoute>
+            <DashboardRedirect />
           </ProtectedRoute>
         } 
       />
@@ -164,6 +195,46 @@ const AppContent: React.FC = () => {
         element={
           <ProtectedRoute requiredRole="regional">
             <RegionalAdminDashboard />
+          </ProtectedRoute>
+        } 
+      />
+      <Route 
+        path="/regional_admin_dashbord/schools" 
+        element={
+          <ProtectedRoute requiredRole="regional">
+            <RegionalAdminSchools />
+          </ProtectedRoute>
+        } 
+      />
+      <Route 
+        path="/regional_admin_dashbord/regions" 
+        element={
+          <ProtectedRoute requiredRole="regional">
+            <RegionalAdminRegions />
+          </ProtectedRoute>
+        } 
+      />
+      <Route 
+        path="/regional_admin_dashbord/students" 
+        element={
+          <ProtectedRoute requiredRole="regional">
+            <RegionalAdminStudents />
+          </ProtectedRoute>
+        } 
+      />
+      <Route 
+        path="/regional_admin_dashbord/reports" 
+        element={
+          <ProtectedRoute requiredRole="regional">
+            <RegionalAdminReports />
+          </ProtectedRoute>
+        } 
+      />
+      <Route 
+        path="/regional_admin_dashbord/student/:studentId/assessments" 
+        element={
+          <ProtectedRoute requiredRole="regional">
+            <RegionalAdminStudentAssessments />
           </ProtectedRoute>
         } 
       />
