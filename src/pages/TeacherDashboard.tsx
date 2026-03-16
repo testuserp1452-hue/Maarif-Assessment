@@ -80,8 +80,8 @@ const TeacherDashboard: React.FC = () => {
   const [comparisonData, setComparisonData] = useState<ComparisonData[]>([]);
   const [selectedStudents, setSelectedStudents] = useState<number[]>([]);
   const [studentReports, setStudentReports] = useState<Record<number, any[]>>({});
-  const initialTab = (searchParams.get('tab') as 'overview' | 'comparison' | 'reports' | 'competencies' | 'dok' | 'lexile' | 'growth' | 'detailed-reports' | null) || 'overview';
-  const [activeView, setActiveView] = useState<'overview' | 'comparison' | 'reports' | 'competencies' | 'dok' | 'lexile' | 'growth' | 'detailed-reports'>(initialTab);
+  const initialTab = (searchParams.get('tab') as 'overview' | 'reports' | 'students' | 'competencies' | 'dok' | 'lexile' | 'growth' | null) || 'overview';
+  const [activeView, setActiveView] = useState<'overview' | 'reports' | 'students' | 'competencies' | 'dok' | 'lexile' | 'growth'>(initialTab);
   const [searchTerm, setSearchTerm] = useState('');
   const [sidebarOpen, setSidebarOpen] = useState(true);
   
@@ -165,13 +165,13 @@ const TeacherDashboard: React.FC = () => {
 
   // Keep activeView in sync with ?tab= URL parameter
   useEffect(() => {
-    const tab = searchParams.get('tab') as 'overview' | 'comparison' | 'reports' | 'competencies' | 'dok' | 'lexile' | 'growth' | 'detailed-reports' | null;
+    const tab = searchParams.get('tab') as 'overview' | 'reports' | 'students' | 'competencies' | 'dok' | 'lexile' | 'growth' | null;
     if (tab && tab !== activeView) {
       setActiveView(tab);
     }
   }, [searchParams]);
 
-  const handleViewChange = (view: 'overview' | 'comparison' | 'reports' | 'competencies' | 'dok' | 'lexile' | 'growth' | 'detailed-reports') => {
+  const handleViewChange = (view: 'overview' | 'reports' | 'students' | 'competencies' | 'dok' | 'lexile' | 'growth') => {
     setActiveView(view);
     const next = new URLSearchParams(searchParams);
     next.set('tab', view);
@@ -2321,7 +2321,7 @@ const TeacherDashboard: React.FC = () => {
                             <button
                               onClick={() => {
                                 toggleStudentSelection(student.id);
-                                handleViewChange('comparison');
+                                handleViewChange('students');
                               }}
                               className={`px-3 py-1 rounded text-xs font-medium transition-colors ${
                                 selectedStudents.includes(student.id)
@@ -2468,21 +2468,56 @@ const TeacherDashboard: React.FC = () => {
           </div>
         )}
 
-        {/* Comparison View */}
-        {activeView === 'comparison' && (
+        {/* Student Reports view (reusing comparison/student-analysis UI for teachers) */}
+        {activeView === 'students' && (
           <>
           <div className="space-y-6">
             {selectedStudents.length === 0 ? (
-              <div className="bg-white rounded-lg shadow p-12 text-center">
-                <Users className="h-16 w-16 text-gray-300 mx-auto mb-4" />
-                <h3 className="text-xl font-semibold text-gray-900 mb-2">No Students Selected</h3>
-                <p className="text-gray-600 mb-4">Select students from the Overview tab to compare their performance.</p>
-                <button
-                  onClick={() => handleViewChange('overview')}
-                  className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors"
-                >
-                  Go to Overview
-                </button>
+              <div className="bg-white rounded-lg shadow p-8">
+                <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+                  <div className="flex items-start gap-3">
+                    <Users className="h-10 w-10 text-gray-300" />
+                    <div>
+                      <h3 className="text-lg font-semibold text-gray-900">No Students Selected</h3>
+                      <p className="text-sm text-gray-600">
+                        Use the dropdown to choose up to 4 students and view their reports side by side.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 w-full md:w-auto">
+                    <div className="min-w-[260px]">
+                      <label className="block text-xs font-medium text-gray-700 mb-1">
+                        Students
+                      </label>
+                      <MultiSelectDropdown
+                        label=""
+                        options={students.map((s) => ({
+                          id: s.id,
+                          name: s.username,
+                          display_name:
+                            [s.firstName, s.lastName].filter(Boolean).join(' ') || s.username,
+                        }))}
+                        selectedIds={selectedStudents}
+                        onChange={(ids) => {
+                          const limited = ids.slice(0, 4);
+                          setSelectedStudents(limited);
+                        }}
+                        placeholder="Select students"
+                        getLabel={(o: any) => o.display_name || o.name || `Student ${o.id}`}
+                      />
+                      <p className="mt-1 text-[11px] text-gray-500">
+                        You can select up to 4 students at a time.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleViewChange('overview')}
+                      className="px-4 py-2 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 text-sm"
+                    >
+                      Go to Overview
+                    </button>
+                  </div>
+                </div>
               </div>
             ) : (
               <>
@@ -2492,28 +2527,60 @@ const TeacherDashboard: React.FC = () => {
                     <h2 className="text-xl font-bold text-gray-900">
                       Comparing {selectedStudents.length} Student{selectedStudents.length !== 1 ? 's' : ''}
                     </h2>
-                    <div className="flex items-center gap-2">
-                      <label htmlFor="comparison-subject-select" className="text-xs font-medium text-gray-700">
-                        Subject
-                      </label>
-                      <select
-                        id="comparison-subject-select"
-                        value={selectedSubject || ''}
-                        onChange={(e) => setSelectedSubject(e.target.value ? parseInt(e.target.value) : null)}
-                        className="px-4 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-                      >
-                        <option value="">All Subjects</option>
-                        {subjects.map((subject) => (
-                          <option key={subject.id} value={subject.id}>{subject.name}</option>
-                        ))}
-                      </select>
-                      <button
-                        onClick={clearSelection}
-                        className="px-4 py-2 text-sm border border-gray-300 rounded-lg hover:bg-gray-50 text-gray-700 flex items-center gap-2"
-                      >
-                        <X className="h-4 w-4" />
-                        Clear Selection
-                      </button>
+                    <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+                      <div className="min-w-[220px]">
+                        <label className="block text-xs font-medium text-gray-700 mb-1">
+                          Students
+                        </label>
+                        <MultiSelectDropdown
+                          label=""
+                          options={students.map((s) => ({
+                            id: s.id,
+                            name: s.username,
+                            display_name:
+                              [s.firstName, s.lastName].filter(Boolean).join(' ') || s.username,
+                          }))}
+                          selectedIds={selectedStudents}
+                          onChange={(ids) => {
+                            const limited = ids.slice(0, 4);
+                            setSelectedStudents(limited);
+                          }}
+                          placeholder="Select students"
+                          getLabel={(o: any) => o.display_name || o.name || `Student ${o.id}`}
+                        />
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <label
+                          htmlFor="comparison-subject-select"
+                          className="text-xs font-medium text-gray-700"
+                        >
+                          Subject
+                        </label>
+                        <select
+                          id="comparison-subject-select"
+                          value={selectedSubject || ''}
+                          onChange={(e) =>
+                            setSelectedSubject(
+                              e.target.value ? parseInt(e.target.value) : null
+                            )
+                          }
+                          className="px-4 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                        >
+                          <option value="">All Subjects</option>
+                          {subjects.map((subject) => (
+                            <option key={subject.id} value={subject.id}>
+                              {subject.name}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          onClick={clearSelection}
+                          className="px-4 py-2 text-sm border border-gray-300 rounded-lg hover:bg-gray-50 text-gray-700 flex items-center gap-2"
+                        >
+                          <X className="h-4 w-4" />
+                          Clear Selection
+                        </button>
+                      </div>
                     </div>
                   </div>
 
@@ -3830,7 +3897,7 @@ const TeacherDashboard: React.FC = () => {
                                   if (report.student?.id && report.id) {
                                     setSelectedStudentForReport(report.student.id);
                                     setSelectedAssessment(report.id);
-                                    handleViewChange('detailed-reports');
+                                    handleViewChange('reports');
                                     // Wait for state to update, then load report
                                     setTimeout(async () => {
                                       setLoadingDetailedReport(true);
@@ -3933,8 +4000,8 @@ const TeacherDashboard: React.FC = () => {
           </>
         )}
 
-        {/* Detailed Reports View */}
-        {activeView === 'detailed-reports' && (
+        {/* Detailed Reports View (removed from teacher UI) */}
+        {false && (
           <>
               <div className="space-y-6">
                 {/* Assessment Selection */}
