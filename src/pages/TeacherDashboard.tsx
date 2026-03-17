@@ -100,7 +100,6 @@ const TeacherDashboard: React.FC = () => {
   const [loadingDetailedReport, setLoadingDetailedReport] = useState(false);
   const [detailedReportTab, setDetailedReportTab] = useState<'overview' | 'questions' | 'lexile' | 'dok' | 'growth' | 'competency' | 'timing'>('overview');
   const [upcomingAssignments, setUpcomingAssignments] = useState<any[]>([]);
-  const [bandDistributionBySection, setBandDistributionBySection] = useState<any[]>([]);
   const [competencyHeatmap, setCompetencyHeatmap] = useState<{ rows: any[]; columns: { id: number; name: string }[] }>({ rows: [], columns: [] });
 
   // Teacher-level analytics (mirroring Admin overview reports)
@@ -315,16 +314,6 @@ const TeacherDashboard: React.FC = () => {
       setUpcomingAssignments(data.assignments || []);
     }).catch(() => setUpcomingAssignments([]));
   }, [dashboardData, selectedGrade]);
-
-  useEffect(() => {
-    if (!dashboardData?.assigned_grades?.length) return;
-    teacherDashboardAPI
-      .getBandDistributionBySection(selectedGrade ?? undefined, selectedSubject || undefined)
-      .then((data: any) => {
-        setBandDistributionBySection(data.distribution || []);
-      })
-      .catch(() => setBandDistributionBySection([]));
-  }, [dashboardData, selectedGrade, selectedSubject]);
 
   useEffect(() => {
     if (!dashboardData?.assigned_grades?.length) return;
@@ -795,11 +784,7 @@ const TeacherDashboard: React.FC = () => {
       );
     };
 
-    const boyBands = buildBandsPct(latestBoy);
-    const eoyBands = buildBandsPct(latestEoy);
-
     const avgFromBands = (bands: number[]) => {
-      // approximate avg using midpoints of bands 100–150, 151–200, 201–250, 251–300, 301–350
       const mids = [125, 175, 228, 278, 325];
       const totalPct = bands.reduce((a, v) => a + v, 0) || 1;
       const weighted =
@@ -807,88 +792,25 @@ const TeacherDashboard: React.FC = () => {
       return Math.round(weighted);
     };
 
+    // Order chronologically: earlier period first, later period second (e.g. EOY 2025 then BOY 2026)
+    const chronologicalOrder = (c: Cohort) => c.year * 2 + (c.period === 'EOY' ? 1 : 0);
+    const first = chronologicalOrder(latestBoy) < chronologicalOrder(latestEoy) ? latestBoy : latestEoy;
+    const second = first === latestBoy ? latestEoy : latestBoy;
+    const firstBands = buildBandsPct(first);
+    const secondBands = buildBandsPct(second);
+
     return {
-      boy: {
-        label: `BOY ${latestBoy.year}`,
-        avg: avgFromBands(boyBands),
-        bands: boyBands
+      earlier: {
+        label: `${first.period} ${first.year}`,
+        avg: avgFromBands(firstBands),
+        bands: firstBands
       },
-      eoy: {
-        label: `EOY ${latestEoy.year}`,
-        avg: avgFromBands(eoyBands),
-        bands: eoyBands
+      later: {
+        label: `${second.period} ${second.year}`,
+        avg: avgFromBands(secondBands),
+        bands: secondBands
       }
     };
-  }, [reports]);
-
-  const bandShiftSeries = useMemo(() => {
-    if (!reports?.length) return null;
-
-    type Label = string;
-    type SectionName = string;
-
-    const sectionSet = new Set<SectionName>();
-    const labelMap = new Map<
-      Label,
-      { label: Label; year: number; periodOrder: number; values: Map<SectionName, { sum: number; count: number }> }
-    >();
-
-    const periodToOrder = (p: string) => (p === 'BOY' ? 1 : p === 'EOY' ? 2 : 99);
-
-    for (const r of reports as any[]) {
-      const rawPeriod = String(r.assessmentPeriod || r.assessment_period || '').toUpperCase();
-      if (rawPeriod !== 'BOY' && rawPeriod !== 'EOY') continue;
-      const year = Number(r.year);
-      if (!year || Number.isNaN(year)) continue;
-      const scoreRaw = r.ritScore ?? r.rit_score;
-      const score = scoreRaw != null ? Number(scoreRaw) : null;
-      if (score == null || Number.isNaN(score)) continue;
-
-      const sectionName: SectionName =
-        r.gradeSection?.name ||
-        (r.grade?.name ? `${r.grade.name} – No section` : 'No section');
-
-      const label = `${rawPeriod} ${year}`;
-      const periodOrder = periodToOrder(rawPeriod);
-
-      let entry = labelMap.get(label);
-      if (!entry) {
-        entry = {
-          label,
-          year,
-          periodOrder,
-          values: new Map()
-        };
-        labelMap.set(label, entry);
-      }
-
-      const current = entry.values.get(sectionName) || { sum: 0, count: 0 };
-      current.sum += score;
-      current.count += 1;
-      entry.values.set(sectionName, current);
-      sectionSet.add(sectionName);
-    }
-
-    if (!labelMap.size || !sectionSet.size) return null;
-
-    const labelsSorted = Array.from(labelMap.values())
-      .sort((a, b) => (a.year - b.year) || (a.periodOrder - b.periodOrder));
-
-    const sections = Array.from(sectionSet).sort();
-    const data = labelsSorted.map(entry => {
-      const row: any = { name: entry.label };
-      sections.forEach(sectionName => {
-        const v = entry.values.get(sectionName);
-        if (v && v.count > 0) {
-          row[sectionName] = Math.round(v.sum / v.count);
-        } else {
-          row[sectionName] = null;
-        }
-      });
-      return row;
-    });
-
-    return { sections, data };
   }, [reports]);
 
   const sectionPerformanceSummary = useMemo(() => {
@@ -941,7 +863,10 @@ const TeacherDashboard: React.FC = () => {
       bySection.set(key, rec);
     }
 
-    // From reports: BOY / EOY averages per section
+    // Per-section: unique students with at least one report (for completion %)
+    const sectionStudentsWithReport = new Map<string, Set<number>>();
+
+    // From reports: BOY / EOY averages per section + completion
     for (const r of reports as any[]) {
       const secName =
         r.gradeSection?.name ||
@@ -962,6 +887,15 @@ const TeacherDashboard: React.FC = () => {
         });
       }
       const rec = bySection.get(key)!;
+      const sid = r.student?.id ?? r.student_id;
+      if (sid != null) {
+        let set = sectionStudentsWithReport.get(key);
+        if (!set) {
+          set = new Set();
+          sectionStudentsWithReport.set(key, set);
+        }
+        set.add(Number(sid));
+      }
       const period = String(r.assessmentPeriod || r.assessment_period || '').toUpperCase();
       const scoreRaw = r.ritScore ?? r.rit_score;
       const score = scoreRaw != null ? Number(scoreRaw) : null;
@@ -988,6 +922,9 @@ const TeacherDashboard: React.FC = () => {
         const eoyAvg = r.eoyCount ? Math.round(r.eoySum / r.eoyCount) : null;
         const growth =
           boyAvg != null && eoyAvg != null ? Math.round(eoyAvg - boyAvg) : null;
+        const completionCount = sectionStudentsWithReport.get(r.sectionName)?.size ?? 0;
+        const completionPct =
+          r.students > 0 ? Math.round((completionCount / r.students) * 100) : null;
 
         let action: 'Maintain' | 'Monitor' | 'Priority' | 'Urgent' = 'Monitor';
         if (profPlusPct != null) {
@@ -1005,6 +942,8 @@ const TeacherDashboard: React.FC = () => {
           growth,
           beginning: r.beginningCount,
           profPlusPct,
+          completionPct,
+          completionCount,
           action
         };
       })
@@ -1015,6 +954,7 @@ const TeacherDashboard: React.FC = () => {
     const summary = rows.reduce(
       (acc, r) => {
         acc.students += r.students;
+        acc.completionCount += r.completionCount ?? 0;
         if (r.avgScore != null) {
           acc.scoreSum += r.avgScore;
           acc.scoreCount += 1;
@@ -1036,6 +976,7 @@ const TeacherDashboard: React.FC = () => {
       },
       {
         students: 0,
+        completionCount: 0,
         scoreSum: 0,
         scoreCount: 0,
         beginning: 0,
@@ -1058,6 +999,8 @@ const TeacherDashboard: React.FC = () => {
     const allEoyAvg = summary.eoyCount ? Math.round(summary.eoySum / summary.eoyCount) : null;
     const allGrowth =
       allBoyAvg != null && allEoyAvg != null ? Math.round(allEoyAvg - allBoyAvg) : null;
+    const allCompletionPct =
+      summary.students > 0 ? Math.round((summary.completionCount / summary.students) * 100) : null;
 
     const summaryRow = {
       sectionName: 'All Sections',
@@ -1068,11 +1011,180 @@ const TeacherDashboard: React.FC = () => {
       growth: allGrowth,
       beginning: summary.beginning,
       profPlusPct: allProfPlusPct,
+      completionPct: allCompletionPct,
       action: null as string | null
     };
 
     return { rows, summary: summaryRow };
   }, [students, reports]);
+
+  const actionRequired = useMemo(() => {
+    type Tone = 'urgent' | 'warn' | 'info' | 'good';
+    type Item = { tone: Tone; title: string; body: string };
+
+    const items: Item[] = [];
+
+    // Helpers
+    const sectionKeyFromStudent = (s: any) =>
+      (s.gradeSectionName as string) ||
+      (s.grade?.name ? `${s.grade.name} – No section` : 'No section');
+
+    const sectionKeyFromReport = (r: any) =>
+      r.gradeSection?.name || (r.grade?.name ? `${r.grade.name} – No section` : 'No section');
+
+    const studentName = (s: any) =>
+      [s?.firstName, s?.lastName].filter(Boolean).join(' ').trim() || s?.username || `Student ${s?.id}`;
+
+    // 1) Students with no growth for 2 consecutive periods (needs 3 points)
+    const byStudent = new Map<number, Array<{ t: number; score: number; sectionName: string }>>();
+    const periodOrder = (p: string) => (p === 'BOY' ? 1 : p === 'MOY' ? 2 : p === 'EOY' ? 3 : 99);
+
+    for (const r of reports as any[]) {
+      const sid = r?.student?.id ?? r?.student_id;
+      if (sid == null) continue;
+      const year = Number(r?.year);
+      const p = String(r?.assessmentPeriod || r?.assessment_period || '').toUpperCase();
+      const scoreRaw = r?.ritScore ?? r?.rit_score;
+      const score = scoreRaw != null ? Number(scoreRaw) : null;
+      if (!year || Number.isNaN(year) || !p || score == null || Number.isNaN(score)) continue;
+
+      const t = year * 10 + periodOrder(p);
+      const arr = byStudent.get(Number(sid)) ?? [];
+      arr.push({ t, score, sectionName: sectionKeyFromReport(r) });
+      byStudent.set(Number(sid), arr);
+    }
+
+    const noGrowth = Array.from(byStudent.entries())
+      .map(([sid, pts]) => {
+        const sorted = pts.sort((a, b) => a.t - b.t);
+        const last = sorted[sorted.length - 1];
+        if (!last || sorted.length < 3) return null;
+        const a = sorted[sorted.length - 3];
+        const b = sorted[sorted.length - 2];
+        const c = sorted[sorted.length - 1];
+        const d1 = b.score - a.score;
+        const d2 = c.score - b.score;
+        if (d1 <= 0 && d2 <= 0) return { sid, sectionName: last.sectionName };
+        return null;
+      })
+      .filter(Boolean) as Array<{ sid: number; sectionName: string }>;
+
+    if (noGrowth.length > 0) {
+      const bySection = new Map<string, number[]>();
+      for (const e of noGrowth) {
+        const arr = bySection.get(e.sectionName) ?? [];
+        arr.push(e.sid);
+        bySection.set(e.sectionName, arr);
+      }
+      const top = Array.from(bySection.entries()).sort((a, b) => b[1].length - a[1].length)[0];
+      if (top) {
+        const [sec, sids] = top;
+        const nameMap = new Map<number, any>((students as any[]).map(s => [Number(s.id), s]));
+        const names = sids
+          .map(id => nameMap.get(id))
+          .filter(Boolean)
+          .slice(0, 3)
+          .map(studentName);
+        items.push({
+          tone: 'urgent',
+          title: `${sids.length} student${sids.length === 1 ? '' : 's'} — ${sec} · no growth in 2 periods`,
+          body:
+            names.length > 0
+              ? `${names.join(', ')}${sids.length > 3 ? ' + more' : ''} — schedule quick 1:1 check-ins and adjust supports.`
+              : `Identify these students and schedule quick 1:1 check-ins to adjust supports.`
+        });
+      }
+    }
+
+    // 2) Weakest competency overall (by average proficient %)
+    if (competencyHeatmap?.rows?.length) {
+      const byComp = new Map<string, { sum: number; count: number }>();
+      for (const r of competencyHeatmap.rows as any[]) {
+        const name = String(r.competencyName || '').trim();
+        const pct = r?.proficientPct != null ? Number(r.proficientPct) : null;
+        if (!name) continue;
+        if (pct == null || Number.isNaN(pct)) continue;
+        const rec = byComp.get(name) ?? { sum: 0, count: 0 };
+        rec.sum += pct;
+        rec.count += 1;
+        byComp.set(name, rec);
+      }
+      const weakest = Array.from(byComp.entries())
+        .map(([name, v]) => ({ name, avg: v.count ? Math.round(v.sum / v.count) : null }))
+        .filter(x => x.avg != null)
+        .sort((a, b) => (a.avg as number) - (b.avg as number))[0];
+
+      if (weakest?.avg != null) {
+        items.push({
+          tone: weakest.avg < 45 ? 'urgent' : 'warn',
+          title: `${weakest.name} avg ${weakest.avg}% — weakest competency overall`,
+          body: `Plan a short targeted reteach cycle (2 weeks) and re-check with quick exit tickets.`
+        });
+      }
+
+      const below55 = Array.from(byComp.entries())
+        .map(([name, v]) => ({ name, avg: v.count ? Math.round(v.sum / v.count) : null }))
+        .filter(x => x.avg != null && (x.avg as number) < 55)
+        .sort((a, b) => (a.avg as number) - (b.avg as number));
+
+      const sharedWeak = below55.find(x => x.name !== weakest?.name);
+      if (sharedWeak?.avg != null) {
+        items.push({
+          tone: 'info',
+          title: `${sharedWeak.name} below 55% across sections`,
+          body: `Make it a shared routine: add 10 minutes/day of practice and spiral review questions.`
+        });
+      }
+    }
+
+    // 3) Lowest completion section
+    if (sectionPerformanceSummary?.rows?.length) {
+      const withCompletion = sectionPerformanceSummary.rows
+        .filter((r: any) => r.completionPct != null && r.students > 0)
+        .sort((a: any, b: any) => (a.completionPct ?? 999) - (b.completionPct ?? 999));
+      const lowest = withCompletion[0];
+      if (lowest?.completionPct != null) {
+        const missing =
+          (lowest.students ?? 0) - (lowest.completionCount ?? Math.round(((lowest.completionPct ?? 0) / 100) * (lowest.students ?? 0)));
+        items.push({
+          tone: lowest.completionPct < 70 ? 'warn' : 'info',
+          title: `${lowest.sectionName} completion ${lowest.completionPct}% — lowest in your classes`,
+          body: `${missing > 0 ? `${missing} student${missing === 1 ? '' : 's'} ` : 'Some students '}have not completed recent assessments. Follow up and remove blockers.`
+        });
+      }
+    }
+
+    // 4) Advanced-ready students (based on current Growth Metric score band)
+    const advancedBySection = new Map<string, { ids: number[] }>();
+    for (const s of students as any[]) {
+      const scoreRaw = s?.averageGrowthMetricScore;
+      const score = scoreRaw != null ? Number(scoreRaw) : null;
+      if (score == null || Number.isNaN(score)) continue;
+      const interp = getScoreInterpretation(score);
+      if (interp.label !== 'Advanced') continue;
+      const sec = sectionKeyFromStudent(s);
+      const rec = advancedBySection.get(sec) ?? { ids: [] };
+      rec.ids.push(Number(s.id));
+      advancedBySection.set(sec, rec);
+    }
+    const topAdvanced = Array.from(advancedBySection.entries()).sort((a, b) => b[1].ids.length - a[1].ids.length)[0];
+    if (topAdvanced && topAdvanced[1].ids.length >= 3) {
+      const [sec, rec] = topAdvanced;
+      const byId = new Map<number, any>((students as any[]).map(s => [Number(s.id), s]));
+      const names = rec.ids
+        .map(id => byId.get(id))
+        .filter(Boolean)
+        .slice(0, 3)
+        .map(studentName);
+      items.push({
+        tone: 'good',
+        title: `${rec.ids.length} Advanced students in ${sec} — ready for enrichment`,
+        body: `${names.join(', ')}${rec.ids.length > 3 ? ' + more' : ''} — consider extension projects or independent research options.`
+      });
+    }
+
+    return items.slice(0, 5);
+  }, [students, reports, competencyHeatmap, sectionPerformanceSummary]);
 
   const topAndBottomStudents = useMemo(() => {
     const withScores = students
@@ -1085,17 +1197,28 @@ const TeacherDashboard: React.FC = () => {
     if (!withScores.length) return { top: [] as Array<Student & { score: number }>, bottom: [] as Array<Student & { score: number }> };
 
     const sorted = [...withScores].sort((a, b) => b.score - a.score);
-    const top = sorted.slice(0, 3);
-    let bottomSource = sorted.slice(-3);
-    // Avoid duplicating students if there are fewer than 6 with scores
+    const top = sorted.slice(0, 5);
+    let bottomSource = sorted.slice(-5);
+    // Avoid duplicating students if there are fewer than 10 with scores
     const topIds = new Set(top.map(s => s.id));
     bottomSource = bottomSource.filter(s => !topIds.has(s.id));
     const bottom = bottomSource.reverse();
     return { top, bottom };
   }, [students]);
 
+  const overallCompletionPct = useMemo(() => {
+    if (!students.length || !reports?.length) return null;
+    const idsWithReport = new Set(
+      (reports as any[])
+        .map((r: any) => r.student?.id ?? r.student_id)
+        .filter((id: any) => id != null)
+        .map(Number)
+    );
+    return Math.round((idsWithReport.size / students.length) * 100);
+  }, [students.length, reports]);
+
   const growthOverTime = useMemo(() => {
-    // Aggregate average RIT by period/year, for current filters.
+    // Aggregate average RIT by period/year, for current filters (single overall line).
     if (!reports?.length) return [];
     const map = new Map<string, { key: string; year: number; period: string; n: number; sum: number }>();
     for (const r of reports) {
@@ -1118,23 +1241,56 @@ const TeacherDashboard: React.FC = () => {
       }));
   }, [reports]);
 
-  const bandDistributionByGrade = useMemo(() => {
-    // Stacked bar: each grade (or "All") with band counts from student average score.
-    if (!students.length) return [];
-    const byGrade = new Map<string, Record<string, number>>();
-    for (const s of students) {
-      const g = s.grade?.name || 'Unknown';
-      const score = s.averageGrowthMetricScore != null ? Number(s.averageGrowthMetricScore) : null;
-      if (score == null || Number.isNaN(score)) continue;
-      const band = getScoreInterpretation(score).label;
-      const row = byGrade.get(g) ?? { Beginning: 0, Developing: 0, Approaching: 0, Proficient: 0, Advanced: 0 };
-      row[band] = (row[band] || 0) + 1;
-      byGrade.set(g, row);
+  // Per-grade growth over time: one line per grade (all sections in that grade averaged).
+  const growthOverTimeByGrade = useMemo(() => {
+    if (!reports?.length) return { data: [] as Array<Record<string, string | number>>, grades: [] as string[] };
+    const gradePeriodMap = new Map<string, Map<string, { n: number; sum: number }>>();
+    const periodOrder = new Map<string, { year: number; period: string }>();
+
+    for (const r of reports as any[]) {
+      const year = Number(r?.year);
+      const period = String(r?.assessmentPeriod || r?.assessment_period || '').toUpperCase();
+      const score = r?.ritScore != null ? Number(r.ritScore) : r?.rit_score != null ? Number(r.rit_score) : null;
+      if (!year || !period || score == null || Number.isNaN(score)) continue;
+
+      const gradeName = r.grade?.name ?? 'Unknown';
+      const periodKey = `${year}-${period}`;
+      if (!periodOrder.has(periodKey)) periodOrder.set(periodKey, { year, period });
+
+      let gradeMap = gradePeriodMap.get(gradeName);
+      if (!gradeMap) {
+        gradeMap = new Map();
+        gradePeriodMap.set(gradeName, gradeMap);
+      }
+      const rec = gradeMap.get(periodKey) ?? { n: 0, sum: 0 };
+      rec.n += 1;
+      rec.sum += score;
+      gradeMap.set(periodKey, rec);
     }
-    return [...byGrade.entries()]
-      .sort((a, b) => a[0].localeCompare(b[0]))
-      .map(([gradeName, counts]) => ({ gradeName, ...counts }));
-  }, [students]);
+
+    const orderPeriod = (p: string) => (p === 'BOY' ? 1 : p === 'EOY' ? 2 : 99);
+    const sortedPeriods = [...periodOrder.entries()]
+      .sort(
+        (a, b) =>
+          a[1].year - b[1].year || orderPeriod(a[1].period) - orderPeriod(b[1].period)
+      )
+      .map(([k, v]) => ({ key: k, name: `${v.period} ${v.year}` }));
+
+    const grades = [...gradePeriodMap.keys()].sort();
+    const data = sortedPeriods.map(({ key: periodKey, name }) => {
+      const row: Record<string, string | number> = { name };
+      grades.forEach((gradeName) => {
+        const gradeMap = gradePeriodMap.get(gradeName)!;
+        const rec = gradeMap.get(periodKey);
+        const value =
+          rec && rec.n > 0 ? Math.round(rec.sum / rec.n) : (null as unknown as number);
+        row[gradeName] = value;
+      });
+      return row;
+    });
+
+    return { data, grades };
+  }, [reports]);
 
   const loadStudentReports = async () => {
     const reportsMap: Record<number, any[]> = {};
@@ -1306,7 +1462,6 @@ const TeacherDashboard: React.FC = () => {
     );
   }
 
-  const stats = dashboardData?.statistics || {};
   const assignedGrades = dashboardData?.assigned_grades || [];
   // gradeStats kept for potential future use in other views
 
@@ -1424,91 +1579,207 @@ const TeacherDashboard: React.FC = () => {
           </div>
         </div>
 
-        {/* KPI row */}
+        {/* KPI row — design: Total Students, Avg Proficient+, Avg YoY Growth, Need Urgent Support, Completion Rate, Upcoming Assessments */}
         <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3 mb-6">
           <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-sm">
             <div className="text-2xl font-semibold text-gray-900">{students.length}</div>
             <div className="text-xs text-gray-500 mt-1">Total Students</div>
           </div>
           <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-sm">
-            <div className="text-2xl font-semibold text-blue-600">{stats.average_rit_score ? Math.round(stats.average_rit_score) : '—'}</div>
-            <div className="text-xs text-gray-500 mt-1">Average Score</div>
+            <div className="text-2xl font-semibold text-emerald-600">{bandKpis.withScores ? `${bandKpis.profPlusPct}%` : '—'}</div>
+            <div className="text-xs text-gray-500 mt-1">Avg Proficient+</div>
           </div>
           <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-sm">
-            <div className="text-2xl font-semibold text-green-600">{avgYoYGrowth != null ? `${avgYoYGrowth >= 0 ? '+' : ''}${avgYoYGrowth}` : '—'}</div>
-            <div className="text-xs text-gray-500 mt-1">Avg BOY→EOY Growth</div>
+            <div className={`text-2xl font-semibold ${avgYoYGrowth != null && avgYoYGrowth >= 0 ? 'text-violet-600' : 'text-rose-500'}`}>
+              {avgYoYGrowth != null ? `${avgYoYGrowth >= 0 ? '+' : ''}${avgYoYGrowth}` : '—'}
+            </div>
+            <div className="text-xs text-gray-500 mt-1">Avg YoY Growth</div>
           </div>
           <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-sm">
             <div className="text-2xl font-semibold text-rose-500">{bandKpis.beginning}</div>
-            <div className="text-xs text-gray-500 mt-1">Beginning Band</div>
+            <div className="text-xs text-gray-500 mt-1">Need Urgent Support</div>
           </div>
           <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-sm">
-            <div className="text-2xl font-semibold text-purple-600">{bandKpis.advanced}</div>
-            <div className="text-xs text-gray-500 mt-1">Advanced Students</div>
+            <div className="text-2xl font-semibold text-sky-500">{overallCompletionPct != null ? `${overallCompletionPct}%` : '—'}</div>
+            <div className="text-xs text-gray-500 mt-1">Completion Rate</div>
           </div>
           <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-sm">
-            <div className="text-2xl font-semibold text-amber-600">{bandKpis.withScores ? `${bandKpis.profPlusPct}%` : '—'}</div>
-            <div className="text-xs text-gray-500 mt-1">Proficient+</div>
+            <div className="text-2xl font-semibold text-amber-500">{upcomingAssignments.length}</div>
+            <div className="text-xs text-gray-500 mt-1">Upcoming Assessments</div>
           </div>
         </div>
 
-        {/* Row: Growth over time + Band distribution */}
+        {/* Grade / Section wise cards — only show when section has meaningful data */}
+        {(() => {
+          const rowsWithData = sectionPerformanceSummary.rows.filter(
+            (row) =>
+              row.avgScore != null ||
+              (row.profPlusPct != null && row.profPlusPct > 0) ||
+              (row.completionPct != null && row.completionPct > 0)
+          );
+          if (rowsWithData.length === 0) return null;
+          return (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 mb-6">
+            {rowsWithData.map((row) => {
+              const bandLabel = row.avgScore != null ? getScoreInterpretation(row.avgScore).label : null;
+              const bandColor =
+                bandLabel && (BAND_LABELS as readonly string[]).includes(bandLabel)
+                  ? BAND_COLORS[bandLabel as (typeof BAND_LABELS)[number]]
+                  : '#6b7280';
+              return (
+                <div
+                  key={row.sectionName}
+                  className="bg-white border border-gray-200 rounded-xl p-4 shadow-sm hover:border-gray-300 transition-colors"
+                >
+                  <div className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">{row.sectionName}</div>
+                  <div className="text-2xl font-bold font-mono" style={{ color: bandColor }}>
+                    {row.avgScore != null ? row.avgScore : '—'}
+                  </div>
+                  <div className="text-xs text-gray-600 mt-1">
+                    <span className="font-medium">{row.students} students</span>
+                    <span className="mx-1">·</span>
+                    <span className="font-semibold" style={{ color: bandColor }}>Prof+ {row.profPlusPct != null ? `${row.profPlusPct}%` : '—'}</span>
+                  </div>
+                  <div className="mt-2">
+                    <div className="flex justify-between text-[11px] text-gray-500 mb-0.5">
+                      <span>Completion</span>
+                      <span>{row.completionPct != null ? `${row.completionPct}%` : '—'}</span>
+                    </div>
+                    <div className="h-2 bg-gray-100 rounded-full overflow-hidden">
+                      <div
+                        className="h-full rounded-full transition-all"
+                        style={{
+                          width: row.completionPct != null ? `${Math.min(100, row.completionPct)}%` : '0%',
+                          backgroundColor: bandColor
+                        }}
+                      />
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+          );
+        })()}
+
+        {/* Row: Growth over time + BOY → EOY Band Shift (replaces Band Distribution by Grade) */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-6">
           <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-sm">
             <div className="text-sm font-semibold text-gray-900 mb-1">Class Growth Over Time</div>
-            <div className="text-xs text-gray-500 mb-3">Average Growth Metric score across assessment periods</div>
+            <div className="text-xs text-gray-500 mb-3">
+              {growthOverTimeByGrade.grades.length > 1
+                ? 'One line per grade · Growth Metric score by assessment period'
+                : growthOverTimeByGrade.grades.length === 1
+                  ? 'Growth Metric score by assessment period'
+                  : 'Average Growth Metric score across assessment periods'}
+            </div>
             <div className="h-56">
               <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={growthOverTime}>
+                <LineChart
+                  data={
+                    growthOverTimeByGrade.grades.length >= 1
+                      ? growthOverTimeByGrade.data
+                      : growthOverTime
+                  }
+                >
                   <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
                   <XAxis dataKey="name" tick={{ fill: '#6b7280', fontSize: 11 }} />
                   <YAxis tick={{ fill: '#6b7280', fontSize: 11 }} />
                   <Tooltip contentStyle={{ backgroundColor: 'white', border: '1px solid #e5e7eb', color: '#111827' }} />
-                  <Line type="monotone" dataKey="avg" stroke="#2563eb" strokeWidth={2} dot={false} />
+                  {growthOverTimeByGrade.grades.length >= 1 ? (
+                    <>
+                      {growthOverTimeByGrade.grades.map((gradeName, idx) => (
+                        <Line
+                          key={gradeName}
+                          type="monotone"
+                          dataKey={gradeName}
+                          name={gradeName}
+                          stroke={COLORS[idx % COLORS.length]}
+                          strokeWidth={2}
+                          dot={{ r: 3 }}
+                          connectNulls
+                        />
+                      ))}
+                      <Legend wrapperStyle={{ fontSize: 11 }} />
+                    </>
+                  ) : (
+                    <Line type="monotone" dataKey="avg" stroke="#2563eb" strokeWidth={2} dot={false} name="Average" />
+                  )}
                 </LineChart>
               </ResponsiveContainer>
             </div>
           </div>
-          <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-sm">
-            <div className="text-sm font-semibold text-gray-900 mb-3">Band Distribution by Grade</div>
-            <div className="h-56">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={bandDistributionByGrade}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
-                  <XAxis dataKey="gradeName" tick={{ fill: '#6b7280', fontSize: 11 }} />
-                  <YAxis tick={{ fill: '#6b7280', fontSize: 11 }} />
-                  <Tooltip contentStyle={{ backgroundColor: 'white', border: '1px solid #e5e7eb', color: '#111827' }} />
-                  <Legend wrapperStyle={{ color: '#374151', fontSize: 11 }} />
-                  {BAND_LABELS.map((b) => (
-                    <Bar key={b} dataKey={b} stackId="bands" fill={BAND_COLORS[b]} />
-                  ))}
-                </BarChart>
-              </ResponsiveContainer>
+          <div className="flex flex-col gap-4">
+            <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-sm">
+              <div className="text-sm font-semibold text-gray-900 mb-3">BOY → EOY Band Shift</div>
+              {bandShift ? (
+                <>
+                  <div className="space-y-3">
+                    {[bandShift.earlier, bandShift.later].map((cohort, idx) => (
+                      <div key={idx}>
+                        <div className="text-[11px] text-gray-500 mb-1">
+                          {cohort.label} · Avg {cohort.avg}
+                        </div>
+                        <div className="flex h-3 rounded overflow-hidden">
+                          {cohort.bands.map((v, i) => (
+                            <div
+                              key={BAND_LABELS[i]}
+                              style={{
+                                flex: Math.max(v, 0.5),
+                                backgroundColor: BAND_COLORS[BAND_LABELS[i]]
+                              }}
+                              title={`${BAND_LABELS[i]}: ${v}%`}
+                            />
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                  {(() => {
+                    const begEarlier = bandShift.earlier.bands[0];
+                    const begLater = bandShift.later.bands[0];
+                    const profEarlier = bandShift.earlier.bands[3] + bandShift.earlier.bands[4];
+                    const profLater = bandShift.later.bands[3] + bandShift.later.bands[4];
+                    const improved = begLater < begEarlier && profLater > profEarlier;
+                    return (
+                      <div className={`mt-3 px-3 py-2 rounded-r text-xs border-l-4 ${improved ? 'bg-sky-50 border-sky-400 text-gray-700' : 'bg-amber-50 border-amber-400 text-amber-900'}`}>
+                        Beginning {begEarlier}% → {begLater}%
+                        {' · '}
+                        Proficient+ {profEarlier}% → {profLater}%
+                        {improved
+                          ? ' – strong overall class improvement this year.'
+                          : ' – performance has declined compared to previous period.'}
+                      </div>
+                    );
+                  })()}
+                </>
+              ) : (
+                <div className="h-32 flex items-center justify-center text-sm text-gray-500">BOY/EOY data will appear when assessments are available.</div>
+              )}
             </div>
-          </div>
-        </div>
-
-        {/* Band Distribution by Section - full width */}
-        <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-sm mb-6">
-          <div className="text-sm font-semibold text-gray-900 mb-3">Band Distribution by Section</div>
-          <div className="text-xs text-gray-500 mb-2">Student bands within each section (filtered by selected grade)</div>
-          <div className="h-56">
-            {bandDistributionBySection.length === 0 ? (
-              <div className="h-full flex items-center justify-center text-sm text-gray-500">No section data for current filters.</div>
-            ) : (
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={bandDistributionBySection} layout="vertical" margin={{ left: 4, right: 4 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
-                  <XAxis type="number" tick={{ fill: '#6b7280', fontSize: 11 }} />
-                  <YAxis type="category" dataKey="sectionName" width={80} tick={{ fill: '#6b7280', fontSize: 10 }} />
-                  <Tooltip contentStyle={{ backgroundColor: 'white', border: '1px solid #e5e7eb', color: '#111827' }} />
-                  <Legend wrapperStyle={{ color: '#374151', fontSize: 11 }} />
-                  {BAND_LABELS.map((b) => (
-                    <Bar key={b} dataKey={b} stackId="sectionBands" fill={BAND_COLORS[b]} name={b} />
-                  ))}
-                </BarChart>
-              </ResponsiveContainer>
-            )}
+            <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-sm">
+              <div className="text-sm font-semibold text-gray-900 mb-1 flex items-center gap-2">
+                <span className="text-amber-500">⏳</span> Upcoming
+              </div>
+              <div className="text-xs text-gray-500 mb-2">Assessments by end date (filtered by selected grade)</div>
+              <div className="max-h-40 overflow-y-auto">
+                {upcomingAssignments.length === 0 ? (
+                  <p className="text-sm text-gray-500 py-2">No upcoming assessments for the selected filters.</p>
+                ) : (
+                  <ul className="space-y-2">
+                    {upcomingAssignments.slice(0, 5).map((a: any, idx: number) => (
+                      <li key={a.id ?? idx} className="flex gap-2 items-start">
+                        <span className="w-2 h-2 rounded-full mt-1.5 shrink-0 bg-rose-400" style={{ backgroundColor: idx === 0 ? '#f43f5e' : '#38bdf8' }} />
+                        <div>
+                          <p className="font-medium text-gray-900 text-sm">{a.name}</p>
+                          <p className="text-[11px] text-gray-500">{a.endDate ? `Due: ${new Date(a.endDate).toLocaleDateString()}` : ''}{a.gradeName ? ` · ${a.gradeName}` : ''}</p>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </div>
           </div>
         </div>
 
@@ -1529,8 +1800,9 @@ const TeacherDashboard: React.FC = () => {
                   };
                   const label = labels[d.dokLevel] || `DOK ${d.dokLevel}`;
                   const pct = d.pct;
+                  // Performance-based: green 70%+, blue 55–69%, amber 40–54%, red &lt;40%
                   const color =
-                    pct >= 70 ? '#4fc3f7' : pct >= 50 ? '#f06292' : '#ffb74d';
+                    pct >= 70 ? '#81c784' : pct >= 55 ? '#4fc3f7' : pct >= 40 ? '#ffb74d' : '#f06292';
                   return (
                     <div key={d.dokLevel} className="flex items-center gap-3">
                       <div className="w-40 flex-shrink-0 text-xs text-gray-700">
@@ -1577,16 +1849,9 @@ const TeacherDashboard: React.FC = () => {
                 {bandCorrectness.bands.map((b) => {
                   const bandLabel = b.band;
                   const pct = b.pct;
-                  const bandColor =
-                    bandLabel === '100-150'
-                      ? '#4fc3f7'
-                      : bandLabel === '151-200'
-                      ? '#81c784'
-                      : bandLabel === '201-250'
-                      ? '#ffb74d'
-                      : bandLabel === '251-300'
-                      ? '#f06292'
-                      : '#ab47bc';
+                  // Performance-based bar color: green 70%+, blue 55–69%, amber 40–54%, red &lt;40%
+                  const barColor =
+                    pct >= 70 ? '#81c784' : pct >= 55 ? '#4fc3f7' : pct >= 40 ? '#ffb74d' : '#f06292';
                   return (
                     <div key={bandLabel} className="flex items-center gap-3">
                       <span className="w-24 flex-shrink-0 text-sm text-gray-700">
@@ -1595,12 +1860,12 @@ const TeacherDashboard: React.FC = () => {
                       <div className="flex-1 h-4 rounded overflow-hidden bg-gray-100">
                         <div
                           className="h-full rounded transition-all min-w-[2px]"
-                          style={{ width: `${Math.min(100, pct)}%`, backgroundColor: bandColor }}
+                          style={{ width: `${Math.min(100, pct)}%`, backgroundColor: barColor }}
                         />
                       </div>
                       <span
                         className="text-sm font-medium w-10 text-right"
-                        style={{ color: bandColor }}
+                        style={{ color: barColor }}
                       >
                         {pct}%
                       </span>
@@ -1794,33 +2059,8 @@ const TeacherDashboard: React.FC = () => {
           </div>
         </div>
 
-        {/* Upcoming Assignments + Top & Bottom Performing Students */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-8">
-          <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-sm">
-            <div className="text-sm font-semibold text-gray-900 mb-1 flex items-center gap-2">
-              <FileText className="h-4 w-4 text-blue-600" />
-              Upcoming Assignments
-            </div>
-            <div className="text-xs text-gray-500 mb-3">Active assignments by end date (filtered by selected grade)</div>
-            <div className="max-h-56 overflow-y-auto">
-              {upcomingAssignments.length === 0 ? (
-                <p className="text-sm text-gray-500 py-4">No upcoming assignments for the selected filters.</p>
-              ) : (
-                <ul className="space-y-2">
-                  {upcomingAssignments.map((a: any) => (
-                    <li key={a.id} className="flex flex-col gap-0.5 py-2 border-b border-gray-100 last:border-0">
-                      <span className="font-medium text-gray-900 text-sm">{a.name}</span>
-                      <span className="text-xs text-gray-600">{a.subjectName} · {a.gradeName}</span>
-                      {a.endDate && (
-                        <span className="text-xs text-gray-500">Due: {new Date(a.endDate).toLocaleDateString()}</span>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          </div>
-          <div className="bg-white border border-gray-200 rounded-xl p-5 shadow-sm">
+        {/* Top & Bottom Performing Students */}
+        <div className="bg-white border border-gray-200 rounded-xl p-5 shadow-sm mb-8">
             <div className="flex items-center justify-between mb-3">
               <div>
                 <h3 className="text-sm font-semibold text-gray-900">Top & Bottom Students (by Avg Growth Metric)</h3>
@@ -1832,172 +2072,240 @@ const TeacherDashboard: React.FC = () => {
             {topAndBottomStudents.top.length === 0 ? (
               <p className="text-sm text-gray-500">No students with Growth Metric scores yet for the selected filters.</p>
             ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div>
-                  <h4 className="text-xs font-semibold text-green-700 uppercase tracking-wide mb-2">Top 3</h4>
-                  <ul className="space-y-2">
-                    {topAndBottomStudents.top.map((s, idx) => (
-                      <li key={s.id} className="flex items-center justify-between px-3 py-2 rounded-lg bg-green-50 border border-green-100">
-                        <div>
-                          <p className="text-sm font-semibold text-gray-900">
-                            {s.firstName} {s.lastName}
-                          </p>
-                          <p className="text-xs text-gray-500">
-                            {s.grade?.name || 'Grade N/A'}
-                            {('gradeSectionName' in s && (s as any).gradeSectionName) ? ` · ${(s as any).gradeSectionName}` : ''}
-                          </p>
-                        </div>
-                        <div className="text-right">
-                          <p className="text-sm font-bold text-green-700">{Math.round(s.score)} pts</p>
-                          <p className="text-[11px] text-gray-500">Rank #{idx + 1}</p>
-                        </div>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-                <div>
-                  <h4 className="text-xs font-semibold text-rose-700 uppercase tracking-wide mb-2">Bottom 3</h4>
-                  {topAndBottomStudents.bottom.length === 0 ? (
-                    <p className="text-sm text-gray-500">Not enough students to compute bottom 3.</p>
-                  ) : (
-                    <ul className="space-y-2">
-                      {topAndBottomStudents.bottom.map((s, idx) => (
-                        <li key={s.id} className="flex items-center justify-between px-3 py-2 rounded-lg bg-rose-50 border border-rose-100">
-                          <div>
-                            <p className="text-sm font-semibold text-gray-900">
-                              {s.firstName} {s.lastName}
-                            </p>
-                            <p className="text-xs text-gray-500">
-                              {s.grade?.name || 'Grade N/A'}
-                              {('gradeSectionName' in s && (s as any).gradeSectionName) ? ` · ${(s as any).gradeSectionName}` : ''}
-                            </p>
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <div className="rounded-xl border border-gray-200 overflow-hidden">
+                  <div className="px-4 py-3 bg-gray-50 border-b border-gray-200">
+                    <p className="text-sm font-semibold text-gray-900">Top Performers — All Grades</p>
+                    <p className="text-xs text-gray-500">Highest Avg Growth Metric</p>
+                  </div>
+                  <ul className="divide-y divide-gray-100">
+                    {topAndBottomStudents.top.map((s) => {
+                      const band = getScoreInterpretation(Number(s.score)).label as (typeof BAND_LABELS)[number];
+                      const bandColor = BAND_COLORS[band];
+                      const initials = `${s.firstName?.[0] ?? ''}${s.lastName?.[0] ?? ''}`.toUpperCase();
+                      return (
+                        <li key={s.id} className="px-4 py-3 flex items-center justify-between">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <div
+                              className="w-9 h-9 rounded-full flex items-center justify-center text-xs font-bold shrink-0"
+                              style={{ backgroundColor: `${bandColor}22`, color: bandColor, border: `1.5px solid ${bandColor}` }}
+                            >
+                              {initials || 'S'}
+                            </div>
+                            <div className="min-w-0">
+                              <p className="text-sm font-semibold text-gray-900 truncate">
+                                {s.firstName} {s.lastName}
+                              </p>
+                              <p className="text-xs text-gray-500 truncate">
+                                {s.grade?.name || 'Grade N/A'}
+                                {('gradeSectionName' in s && (s as any).gradeSectionName) ? ` · ${(s as any).gradeSectionName}` : ''}
+                              </p>
+                            </div>
                           </div>
-                          <div className="text-right">
-                            <p className="text-sm font-bold text-rose-700">{Math.round(s.score)} pts</p>
-                            <p className="text-[11px] text-gray-500">Rank #{idx + 1}</p>
+                          <div className="text-right shrink-0 pl-3">
+                            <p className="text-sm font-bold" style={{ color: bandColor }}>
+                              {Math.round(s.score)}
+                            </p>
+                            <span
+                              className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold border"
+                              style={{ borderColor: `${bandColor}55`, backgroundColor: `${bandColor}18`, color: bandColor }}
+                            >
+                              {band}
+                            </span>
                           </div>
                         </li>
-                      ))}
+                      );
+                    })}
+                  </ul>
+                </div>
+
+                <div className="rounded-xl border border-gray-200 overflow-hidden">
+                  <div className="px-4 py-3 bg-gray-50 border-b border-gray-200">
+                    <p className="text-sm font-semibold text-gray-900">Need Most Support</p>
+                    <p className="text-xs text-gray-500">Lowest Avg Growth Metric</p>
+                  </div>
+                  {topAndBottomStudents.bottom.length === 0 ? (
+                    <div className="px-4 py-6 text-sm text-gray-500">Not enough students to compute the bottom list.</div>
+                  ) : (
+                    <ul className="divide-y divide-gray-100">
+                      {topAndBottomStudents.bottom.map((s) => {
+                        const band = getScoreInterpretation(Number(s.score)).label as (typeof BAND_LABELS)[number];
+                        const bandColor = BAND_COLORS[band];
+                        const initials = `${s.firstName?.[0] ?? ''}${s.lastName?.[0] ?? ''}`.toUpperCase();
+                        return (
+                          <li key={s.id} className="px-4 py-3 flex items-center justify-between">
+                            <div className="flex items-center gap-3 min-w-0">
+                              <div
+                                className="w-9 h-9 rounded-full flex items-center justify-center text-xs font-bold shrink-0"
+                                style={{ backgroundColor: `${bandColor}22`, color: bandColor, border: `1.5px solid ${bandColor}` }}
+                              >
+                                {initials || 'S'}
+                              </div>
+                              <div className="min-w-0">
+                                <p className="text-sm font-semibold text-gray-900 truncate">
+                                  {s.firstName} {s.lastName}
+                                </p>
+                                <p className="text-xs text-gray-500 truncate">
+                                  {s.grade?.name || 'Grade N/A'}
+                                  {('gradeSectionName' in s && (s as any).gradeSectionName) ? ` · ${(s as any).gradeSectionName}` : ''}
+                                </p>
+                              </div>
+                            </div>
+                            <div className="text-right shrink-0 pl-3">
+                              <p className="text-sm font-bold" style={{ color: bandColor }}>
+                                {Math.round(s.score)}
+                              </p>
+                              <span
+                                className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold border"
+                                style={{ borderColor: `${bandColor}55`, backgroundColor: `${bandColor}18`, color: bandColor }}
+                              >
+                                {band}
+                              </span>
+                            </div>
+                          </li>
+                        );
+                      })}
                     </ul>
                   )}
                 </div>
               </div>
             )}
-          </div>
         </div>
 
-        {/* Section Performance Summary (similar to Class Overview table) */}
+        {/* Section Performance Summary + Proficient+ Rate by Section */}
         {sectionPerformanceSummary.rows.length > 0 && (
-          <div className="bg-white border border-gray-200 rounded-xl p-5 mb-8 shadow-sm">
-            <div className="flex items-center justify-between mb-3">
-              <h3 className="text-sm font-semibold text-gray-900">Section Performance Summary</h3>
-              <p className="text-xs text-gray-500">
-                Aggregated per section for current Grade / Section / Subject filters.
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-8">
+            {/* Section Performance Summary — 50% width */}
+            <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-sm min-w-0">
+              <div className="flex items-center justify-between mb-2">
+                <h3 className="text-sm font-semibold text-gray-900">Section Performance Summary</h3>
+              </div>
+              <p className="text-xs text-gray-500 mb-2">
+                Aggregated per section for current filters
               </p>
-            </div>
-            <div className="overflow-x-auto">
-              <table className="min-w-full text-sm">
+              <div className="overflow-x-auto">
+                <table className="min-w-full text-xs">
                 <thead>
-                  <tr className="bg-gray-50">
-                    <th className="px-3 py-2 text-left font-semibold text-gray-700">Section</th>
-                    <th className="px-3 py-2 text-right font-semibold text-gray-700">Students</th>
-                    <th className="px-3 py-2 text-right font-semibold text-gray-700">Avg Score</th>
-                    <th className="px-3 py-2 text-center font-semibold text-gray-700">BOY→EOY</th>
-                    <th className="px-3 py-2 text-right font-semibold text-gray-700">Growth</th>
-                    <th className="px-3 py-2 text-right font-semibold text-gray-700">Beginning</th>
-                    <th className="px-3 py-2 text-right font-semibold text-gray-700">Proficient+</th>
-                    <th className="px-3 py-2 text-left font-semibold text-gray-700">Action</th>
+                  <tr className="bg-gray-50 border-y border-gray-200">
+                    <th className="px-2 py-2 text-left text-[10px] font-semibold tracking-wide text-gray-700">Section</th>
+                    <th className="px-2 py-2 text-left text-[10px] font-semibold tracking-wide text-gray-700">Students</th>
+                    <th className="px-2 py-2 text-left text-[10px] font-semibold tracking-wide text-gray-700">BOY</th>
+                    <th className="px-2 py-2 text-left text-[10px] font-semibold tracking-wide text-gray-700">EOY</th>
+                    <th className="px-2 py-2 text-left text-[10px] font-semibold tracking-wide text-gray-700">Growth</th>
+                    <th className="px-2 py-2 text-left text-[10px] font-semibold tracking-wide text-gray-700">Prof+</th>
+                    <th className="px-2 py-2 text-left text-[10px] font-semibold tracking-wide text-gray-700">Completion</th>
+                    <th className="px-2 py-2 text-left text-[10px] font-semibold tracking-wide text-gray-700">Status</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
-                  {sectionPerformanceSummary.rows.map((row) => (
-                    <tr key={row.sectionName}>
-                      <td className="px-3 py-2 font-medium text-gray-900">{row.sectionName}</td>
-                      <td className="px-3 py-2 text-right text-gray-700">{row.students}</td>
-                      <td className="px-3 py-2 text-right font-mono text-gray-900">
-                        {row.avgScore != null ? row.avgScore : '—'}
-                      </td>
-                      <td className="px-3 py-2 text-center text-xs text-gray-600">
-                        {row.boyAvg != null && row.eoyAvg != null
-                          ? `${row.boyAvg}→${row.eoyAvg}`
-                          : '—'}
-                      </td>
-                      <td className="px-3 py-2 text-right">
-                        {row.growth != null ? (
-                          <span
-                            className={
-                              row.growth > 0
-                                ? 'text-green-600 font-semibold'
-                                : row.growth < 0
-                                ? 'text-red-600 font-semibold'
-                                : 'text-gray-700'
-                            }
-                          >
-                            {row.growth > 0 ? '+' : ''}
-                            {row.growth}
+                  {sectionPerformanceSummary.rows.map((row) => {
+                    const status = row.action;
+                    const statusStyles =
+                      status === 'Maintain'
+                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                        : status === 'Urgent'
+                        ? 'bg-rose-50 text-rose-700 border-rose-200'
+                        : status === 'Priority'
+                        ? 'bg-fuchsia-50 text-fuchsia-700 border-fuchsia-200'
+                        : 'bg-sky-50 text-sky-700 border-sky-200';
+
+                    const growthPill =
+                      row.growth == null
+                        ? 'bg-gray-50 text-gray-600 border-gray-200'
+                        : row.growth > 0
+                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                        : row.growth < 0
+                        ? 'bg-rose-50 text-rose-700 border-rose-200'
+                        : 'bg-gray-50 text-gray-700 border-gray-200';
+
+                    const profPill =
+                      row.profPlusPct == null
+                        ? 'bg-gray-50 text-gray-600 border-gray-200'
+                        : 'bg-sky-50 text-sky-700 border-sky-200';
+
+                    const completionCls =
+                      row.completionPct == null
+                        ? 'text-gray-400'
+                        : row.completionPct < 70
+                        ? 'text-amber-700 font-semibold'
+                        : 'text-gray-900';
+
+                    return (
+                      <tr key={row.sectionName} className="hover:bg-gray-50/60">
+                        <td className="px-2 py-2 font-semibold text-gray-900 whitespace-nowrap">
+                          {row.sectionName}
+                        </td>
+                        <td className="px-2 py-2 text-gray-700">{row.students}</td>
+                        <td className="px-2 py-2 text-gray-900 font-mono">
+                          {row.boyAvg != null ? row.boyAvg : '—'}
+                        </td>
+                        <td className="px-2 py-2 text-gray-900 font-mono">
+                          {row.eoyAvg != null ? row.eoyAvg : '—'}
+                        </td>
+                        <td className="px-2 py-2">
+                          <span className={`inline-flex items-center justify-center min-w-[36px] px-1.5 py-0.5 rounded-full border text-[10px] font-semibold ${growthPill}`}>
+                            {row.growth == null ? '—' : `${row.growth > 0 ? '+' : ''}${row.growth}`}
                           </span>
-                        ) : (
-                          <span className="text-gray-400">—</span>
-                        )}
-                      </td>
-                      <td className="px-3 py-2 text-right text-gray-700">
-                        {row.beginning}
-                      </td>
-                      <td className="px-3 py-2 text-right text-gray-700">
-                        {row.profPlusPct != null ? `${row.profPlusPct}%` : '—'}
-                      </td>
-                      <td className="px-3 py-2 text-left">
-                        {row.action && (
-                          <span
-                            className={
-                              row.action === 'Maintain'
-                                ? 'inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-green-50 text-green-700 border border-green-200'
-                                : row.action === 'Urgent'
-                                ? 'inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-red-50 text-red-700 border border-red-200'
-                                : row.action === 'Priority'
-                                ? 'inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-50 text-amber-700 border border-amber-200'
-                                : 'inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-blue-50 text-blue-700 border border-blue-200'
-                            }
-                          >
-                            {row.action}
+                        </td>
+                        <td className="px-2 py-2">
+                          <span className={`inline-flex items-center justify-center min-w-[36px] px-1.5 py-0.5 rounded-full border text-[10px] font-semibold ${profPill}`}>
+                            {row.profPlusPct != null ? `${row.profPlusPct}%` : '—'}
                           </span>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
+                        </td>
+                        <td className={`px-2 py-2 ${completionCls}`}>
+                          {row.completionPct != null ? `${row.completionPct}%` : '—'}
+                        </td>
+                        <td className="px-2 py-2">
+                          <span className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border text-[10px] font-semibold ${statusStyles}`}>
+                            {status === 'Maintain' ? (
+                              <CheckCircle className="h-3 w-3" />
+                            ) : status === 'Urgent' ? (
+                              <XCircle className="h-3 w-3" />
+                            ) : status === 'Priority' ? (
+                              <Target className="h-3 w-3" />
+                            ) : (
+                              <Eye className="h-3 w-3" />
+                            )}
+                            {status}
+                          </span>
+                        </td>
+                      </tr>
+                    );
+                  })}
                   {sectionPerformanceSummary.summary && (
                     <tr className="bg-gray-50">
-                      <td className="px-3 py-2 font-semibold text-gray-900">
+                      <td className="px-2 py-2 font-semibold text-gray-900">
                         {sectionPerformanceSummary.summary.sectionName}
                       </td>
-                      <td className="px-3 py-2 text-right font-semibold text-gray-900">
+                      <td className="px-2 py-2 font-semibold text-gray-900">
                         {sectionPerformanceSummary.summary.students}
                       </td>
-                      <td className="px-3 py-2 text-right font-semibold text-gray-900">
-                        {sectionPerformanceSummary.summary.avgScore ?? '—'}
+                      <td className="px-2 py-2 font-semibold text-gray-900 font-mono">
+                        {sectionPerformanceSummary.summary.boyAvg ?? '—'}
                       </td>
-                      <td className="px-3 py-2 text-center text-xs text-gray-700">
-                        {sectionPerformanceSummary.summary.boyAvg != null &&
-                        sectionPerformanceSummary.summary.eoyAvg != null
-                          ? `${sectionPerformanceSummary.summary.boyAvg}→${sectionPerformanceSummary.summary.eoyAvg}`
+                      <td className="px-2 py-2 font-semibold text-gray-900 font-mono">
+                        {sectionPerformanceSummary.summary.eoyAvg ?? '—'}
+                      </td>
+                      <td className="px-2 py-2">
+                        <span className="inline-flex items-center justify-center min-w-[36px] px-1.5 py-0.5 rounded-full border text-[10px] font-semibold bg-gray-50 text-gray-700 border-gray-200">
+                          {sectionPerformanceSummary.summary.growth != null
+                            ? `${sectionPerformanceSummary.summary.growth > 0 ? '+' : ''}${sectionPerformanceSummary.summary.growth}`
+                            : '—'}
+                        </span>
+                      </td>
+                      <td className="px-2 py-2">
+                        <span className="inline-flex items-center justify-center min-w-[36px] px-1.5 py-0.5 rounded-full border text-[10px] font-semibold bg-sky-50 text-sky-700 border-sky-200">
+                          {sectionPerformanceSummary.summary.profPlusPct != null
+                            ? `${sectionPerformanceSummary.summary.profPlusPct}%`
+                            : '—'}
+                        </span>
+                      </td>
+                      <td className="px-2 py-2 text-gray-700">
+                        {sectionPerformanceSummary.summary.completionPct != null
+                          ? `${sectionPerformanceSummary.summary.completionPct}%`
                           : '—'}
                       </td>
-                      <td className="px-3 py-2 text-right font-semibold text-gray-900">
-                        {sectionPerformanceSummary.summary.growth != null
-                          ? `${sectionPerformanceSummary.summary.growth > 0 ? '+' : ''}${
-                              sectionPerformanceSummary.summary.growth
-                            }`
-                          : '—'}
-                      </td>
-                      <td className="px-3 py-2 text-right font-semibold text-gray-900">
-                        {sectionPerformanceSummary.summary.beginning}
-                      </td>
-                      <td className="px-3 py-2 text-right font-semibold text-gray-900">
-                        {sectionPerformanceSummary.summary.profPlusPct != null
-                          ? `${sectionPerformanceSummary.summary.profPlusPct}%`
-                          : '—'}
-                      </td>
-                      <td className="px-3 py-2 text-left text-gray-500 text-xs">
+                      <td className="px-2 py-2 text-gray-500 text-[10px]">
                         Overall across all sections
                       </td>
                     </tr>
@@ -2005,161 +2313,229 @@ const TeacherDashboard: React.FC = () => {
                 </tbody>
               </table>
             </div>
+            </div>
+
+            {/* Proficient+ Rate by Section — 50% width */}
+            <div className="bg-white border border-gray-200 rounded-xl p-5 shadow-sm min-w-0">
+              <h3 className="text-sm font-semibold text-gray-900 mb-3">Proficient+ Rate by Section</h3>
+              <div className="space-y-3">
+                {sectionPerformanceSummary.rows.map((row, idx) => {
+                  const pct = row.profPlusPct != null ? Math.min(100, Math.max(0, row.profPlusPct)) : 0;
+                  const barColors = [
+                    'bg-sky-400',
+                    'bg-violet-400',
+                    'bg-emerald-400',
+                    'bg-teal-400',
+                    'bg-pink-400',
+                    'bg-amber-400',
+                  ];
+                  const barColor = barColors[idx % barColors.length];
+                  return (
+                    <div key={row.sectionName} className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-3">
+                        <span
+                          className="text-xs font-medium text-gray-700 truncate"
+                          title={row.sectionName}
+                        >
+                          {row.sectionName}
+                        </span>
+                        <span className="text-xs font-semibold text-gray-900 shrink-0">
+                          {row.profPlusPct != null ? `${row.profPlusPct}%` : '—'}
+                        </span>
+                      </div>
+                      <div className="w-full h-3 bg-gray-100 rounded-full overflow-hidden">
+                        <div
+                          className={`h-full rounded-full ${barColor} transition-all`}
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
           </div>
         )}
 
      
 
-        {/* Competency Heatmap + BOY→EOY Band Shift row */}
+        {/* Competency Heatmap + Action Required */}
         {competencyHeatmap.columns.length > 0 && (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-8">
-            {/* Competency Heatmap — % Proficient by Section */}
-            <div className="bg-white border border-gray-200 rounded-xl p-5 shadow-sm">
-              <div className="flex items-center justify-between mb-3">
-                <h3 className="text-sm font-semibold text-gray-900">
-                  Competency Heatmap — % Proficient by Section
-                </h3>
-                <p className="text-xs text-gray-500">
-                  Based on student competency scores (final score ≥ 70% counted as Proficient).
-                </p>
-              </div>
+            {/* Competency Heatmap — competencies as rows, sections as columns */}
+            <div className="bg-white border border-gray-200 rounded-xl p-5 shadow-sm min-w-0">
+              {(() => {
+                const sectionNames = Array.from(
+                  new Map(
+                    competencyHeatmap.rows.map((r: any) => [
+                      r.sectionName,
+                      r.sectionName as string
+                    ])
+                  ).values()
+                );
+
+                const headerColors = [
+                  'text-sky-700',
+                  'text-violet-700',
+                  'text-emerald-700',
+                  'text-teal-700',
+                  'text-pink-700',
+                  'text-amber-700'
+                ];
+
+                const pillClassForPct = (pct: number | null) => {
+                  let cls =
+                    'inline-flex items-center justify-center min-w-[42px] px-2 py-0.5 rounded-md text-[11px] font-semibold';
+                  if (pct == null || Number.isNaN(pct)) return `${cls} bg-gray-50 text-gray-400`;
+                  if (pct >= 70) return `${cls} bg-emerald-50 text-emerald-700`;
+                  if (pct >= 55) return `${cls} bg-sky-50 text-sky-700`;
+                  if (pct >= 40) return `${cls} bg-amber-50 text-amber-700`;
+                  return `${cls} bg-rose-50 text-rose-700`;
+                };
+
+                return (
+                  <>
+                    <div className="flex items-center justify-between mb-3">
+                      <h3 className="text-sm font-semibold text-gray-900">
+                        Competency Heatmap — All Sections
+                      </h3>
+                      <p className="text-xs text-gray-500">
+                        % Proficient (final score ≥ 70%)
+                      </p>
+                    </div>
               <div className="overflow-x-auto">
                 <table className="min-w-full text-xs">
                   <thead>
-                    <tr className="bg-gray-50">
-                      <th className="px-3 py-2 text-left font-semibold text-gray-700">
-                        Section
+                    <tr className="bg-gray-50 border-y border-gray-200">
+                      <th className="px-3 py-2 text-left text-[11px] font-semibold text-gray-700">
+                        Competency
                       </th>
-                      {competencyHeatmap.columns.map((col) => (
+                      {sectionNames.map((name, idx) => (
                         <th
-                          key={col.id}
-                          className="px-3 py-2 text-center font-semibold text-gray-700 whitespace-nowrap"
+                          key={name}
+                          className={`px-3 py-2 text-center text-[11px] font-semibold whitespace-nowrap ${headerColors[idx % headerColors.length]}`}
+                          title={name}
                         >
-                          {col.name}
+                          {name}
                         </th>
                       ))}
+                      <th className="px-3 py-2 text-center text-[11px] font-semibold text-gray-700 whitespace-nowrap">
+                        Avg
+                      </th>
                     </tr>
                   </thead>
                   <tbody>
-                    {Array.from(
-                      new Map(
-                        competencyHeatmap.rows.map((r: any) => [
-                          r.sectionName,
-                          r.sectionName as string
-                        ])
-                      ).values()
-                    ).map((sectionName) => (
-                      <tr key={sectionName} className="border-t border-gray-100">
-                        <td className="px-3 py-2 text-sm font-medium text-gray-900">
-                          {sectionName}
-                        </td>
-                        {competencyHeatmap.columns.map((col) => {
-                          const cell = competencyHeatmap.rows.find(
-                            (r: any) =>
-                              r.sectionName === sectionName &&
-                              r.competencyId === col.id
-                          );
-                          const pct = cell ? Number(cell.proficientPct) : null;
-                          let cls =
-                            'inline-flex items-center justify-center min-w-[40px] px-1.5 py-0.5 rounded-md';
-                          if (pct == null) {
-                            cls += ' bg-gray-50 text-gray-400';
-                          } else if (pct >= 70) {
-                            cls += ' bg-emerald-50 text-emerald-700 font-semibold';
-                          } else if (pct >= 55) {
-                            cls += ' bg-blue-50 text-blue-700';
-                          } else if (pct >= 40) {
-                            cls += ' bg-amber-50 text-amber-700';
-                          } else {
-                            cls += ' bg-rose-50 text-rose-700 font-semibold';
-                          }
-                          return (
-                            <td key={col.id} className="px-3 py-1.5 text-center">
-                              {pct == null ? (
-                                <span className={cls}>—</span>
-                              ) : (
-                                <span className={cls}>{pct}%</span>
-                              )}
+                    {competencyHeatmap.columns.map((comp) => {
+                      const values = sectionNames.map((sectionName) => {
+                        const cell = competencyHeatmap.rows.find(
+                          (r: any) =>
+                            r.sectionName === sectionName &&
+                            r.competencyId === comp.id
+                        );
+                        const pct = cell ? Number(cell.proficientPct) : null;
+                        return pct != null && !Number.isNaN(pct) ? pct : null;
+                      });
+
+                      const avg =
+                        values.filter((v): v is number => v != null).length > 0
+                          ? Math.round(
+                              (values.filter((v): v is number => v != null).reduce((a, b) => a + b, 0) /
+                                values.filter((v): v is number => v != null).length) as number
+                            )
+                          : null;
+
+                      return (
+                        <tr key={comp.id} className="border-t border-gray-100">
+                          <td className="px-3 py-2 text-sm font-semibold text-gray-900 whitespace-nowrap">
+                            {comp.name}
+                          </td>
+                          {values.map((pct, idx) => (
+                            <td key={`${comp.id}-${sectionNames[idx]}`} className="px-3 py-2 text-center">
+                              <span className={pillClassForPct(pct)}>{pct == null ? '—' : `${pct}%`}</span>
                             </td>
-                          );
-                        })}
-                      </tr>
-                    ))}
+                          ))}
+                          <td className="px-3 py-2 text-center">
+                            <span className={pillClassForPct(avg)}>{avg == null ? '—' : `${avg}%`}</span>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
                 
               </div>
+                  </>
+                );
+              })()}
             </div>
 
-            {/* BOY → EOY Band Shift — All Sections */}
-            {bandShift && (
-              <div className="bg-white border border-gray-200 rounded-xl p-5 shadow-sm">
-                <h3 className="text-sm font-semibold text-gray-900 mb-2">
-                  BOY → EOY Band Shift — All Sections
+            {/* Action Required */}
+            <div className="bg-white border border-gray-200 rounded-xl p-5 shadow-sm min-w-0">
+              <div className="flex items-center justify-between mb-3">
+                <h3 className="text-sm font-semibold text-rose-700">
+                  ⚑ Action Required
                 </h3>
-                <div className="text-xs text-gray-500 mb-3">
-                  Comparing most recent BOY and EOY cohorts across all sections for
-                  the current filters.
-                </div>
-                <div className="space-y-3">
-                  {[bandShift.boy, bandShift.eoy].map((cohort, idx) => (
-                    <div key={idx}>
-                      <div className="text-[11px] text-gray-500 mb-1">
-                        {cohort.label} · Avg {cohort.avg}
-                      </div>
-                      <div className="flex h-3 rounded-full overflow-hidden">
-                        {cohort.bands.map((v, i) => (
-                          <div
-                            key={BAND_LABELS[i]}
-                            style={{
-                              flex: Math.max(v, 0.5),
-                              backgroundColor: BAND_COLORS[BAND_LABELS[i]]
-                            }}
-                            title={`${BAND_LABELS[i]}: ${v}%`}
-                          />
-                        ))}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-                <div className="mt-3 text-[11px] text-gray-500">
-                  Beginning {bandShift.boy.bands[0]}% → {bandShift.eoy.bands[0]}% · Proficient+
-                  {` ${bandShift.boy.bands[3] + bandShift.boy.bands[4]}% → ${
-                    bandShift.eoy.bands[3] + bandShift.eoy.bands[4]
-                  }%`}
-                </div>
-                {bandShiftSeries && (
-                  <div className="mt-4 h-40">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <LineChart data={bandShiftSeries.data}>
-                        <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
-                        <XAxis dataKey="name" tick={{ fontSize: 10 }} />
-                        <YAxis tick={{ fontSize: 10 }} />
-                        <Tooltip
-                          contentStyle={{
-                            backgroundColor: 'white',
-                            border: '1px solid #e5e7eb',
-                            fontSize: 11
-                          }}
-                        />
-                        <Legend wrapperStyle={{ fontSize: 10 }} />
-                        {bandShiftSeries.sections.map((sectionName, idx) => (
-                          <Line
-                            key={sectionName}
-                            type="monotone"
-                            dataKey={sectionName}
-                            stroke={COLORS[idx % COLORS.length]}
-                            strokeWidth={1.5}
-                            dot={{ r: 2 }}
-                            connectNulls
-                          />
-                        ))}
-                      </LineChart>
-                    </ResponsiveContainer>
+                <p className="text-xs text-gray-500">Based on recent & overall trends</p>
+              </div>
+
+              <div className="flex flex-col gap-2">
+                {actionRequired.length === 0 ? (
+                  <div className="text-sm text-gray-500">
+                    No high-priority flags found for the current filters.
                   </div>
+                ) : (
+                  actionRequired.map((it, idx) => {
+                    const tone =
+                      it.tone === 'urgent'
+                        ? {
+                            dot: 'bg-rose-500',
+                            card: 'border-rose-200 bg-rose-50/40',
+                            title: 'text-rose-900',
+                            body: 'text-rose-700'
+                          }
+                        : it.tone === 'warn'
+                        ? {
+                            dot: 'bg-amber-400',
+                            card: 'border-amber-200 bg-amber-50/40',
+                            title: 'text-amber-900',
+                            body: 'text-amber-700'
+                          }
+                        : it.tone === 'good'
+                        ? {
+                            dot: 'bg-emerald-500',
+                            card: 'border-emerald-200 bg-emerald-50/40',
+                            title: 'text-emerald-900',
+                            body: 'text-emerald-700'
+                          }
+                        : {
+                            dot: 'bg-sky-500',
+                            card: 'border-sky-200 bg-sky-50/40',
+                            title: 'text-sky-900',
+                            body: 'text-sky-700'
+                          };
+
+                    return (
+                      <div
+                        key={`${idx}-${it.title}`}
+                        className={`rounded-lg border px-3 py-2 ${tone.card}`}
+                      >
+                        <div className="flex items-start gap-2">
+                          <div className={`mt-1.5 h-2 w-2 rounded-full ${tone.dot}`} />
+                          <div className="min-w-0">
+                            <div className={`text-sm font-semibold ${tone.title}`}>
+                              {it.title}
+                            </div>
+                            <div className={`text-xs ${tone.body}`}>
+                              {it.body}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })
                 )}
               </div>
-            )}
+            </div>
           </div>
         )}
 
@@ -3235,7 +3611,7 @@ const TeacherDashboard: React.FC = () => {
                                   <Cell key={`cell-${index}`} fill={entry.color} stroke="#fff" strokeWidth={2} />
                                 ))}
                               </Pie>
-                              <Tooltip formatter={(value: number) => `${value}%`} />
+                              <Tooltip formatter={(value: unknown) => `${value != null ? value : '—'}%`} />
                             </PieChart>
                           </ResponsiveContainer>
                           <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
@@ -3570,7 +3946,7 @@ const TeacherDashboard: React.FC = () => {
                               <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
                               <XAxis dataKey="name" tickLine={false} axisLine={{ stroke: '#e5e7eb' }} />
                               <YAxis tickFormatter={(v) => `${v}L`} tickLine={false} axisLine={{ stroke: '#e5e7eb' }} />
-                              <Tooltip formatter={(v: number) => `${v}L`} />
+                              <Tooltip formatter={(v: unknown) => `${v != null ? v : '—'}L`} />
                               <Legend />
                               <Line
                                 type="monotone"
@@ -3657,7 +4033,7 @@ const TeacherDashboard: React.FC = () => {
                               tickLine={false}
                               axisLine={{ stroke: '#e5e7eb' }}
                             />
-                            <Tooltip formatter={(v: number) => `${v}L`} />
+                            <Tooltip formatter={(v: unknown) => `${v != null ? v : '—'}L`} />
                             <Bar dataKey="gap" fill="#38bdf8" radius={[4, 4, 0, 0]} />
                           </BarChart>
                         </ResponsiveContainer>
