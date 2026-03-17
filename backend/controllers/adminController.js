@@ -5150,7 +5150,14 @@ export const postCompetencyActionables = async (req, res) => {
 // DOK (Depth of Knowledge) report: % correct by DOK level (1–4), optionally by school for 2-school comparison
 export const getDokReport = async (req, res) => {
   try {
-    const { schoolId, gradeId, subjectId } = req.query;
+    const { schoolId, gradeId, subjectId, sectionId } = req.query;
+    const rawSectionIds = req.query.sectionIds;
+    const sectionIds =
+      rawSectionIds == null
+        ? []
+        : (Array.isArray(rawSectionIds) ? rawSectionIds : [rawSectionIds])
+            .map((v) => parseInt(v, 10))
+            .filter((n) => !isNaN(n));
     let selectedSchools = [];
     if (req.query.schoolIds) {
       const raw = Array.isArray(req.query.schoolIds) ? req.query.schoolIds : [req.query.schoolIds];
@@ -5170,8 +5177,23 @@ export const getDokReport = async (req, res) => {
       schoolFilterParams = [...selectedSchools];
     }
 
+    let sectionFilterSql = '';
+    let sectionFilterParams = [];
+    if (sectionIds.length === 1) {
+      sectionFilterSql = 'AND u.grade_section_id = ?';
+      sectionFilterParams = [sectionIds[0]];
+    } else if (sectionIds.length > 1) {
+      const placeholders = sectionIds.map(() => '?').join(',');
+      sectionFilterSql = `AND u.grade_section_id IN (${placeholders})`;
+      sectionFilterParams = [...sectionIds];
+    } else if (sectionId) {
+      sectionFilterSql = 'AND u.grade_section_id = ?';
+      sectionFilterParams = [parseInt(sectionId)];
+    }
+
     const params = [...schoolFilterParams];
     if (gradeId) params.push(gradeId);
+    if (sectionFilterParams.length) params.push(...sectionFilterParams);
     if (subjectId) params.push(subjectId);
     const filteredParams = params.filter(p => p !== undefined && p !== null);
 
@@ -5188,6 +5210,7 @@ export const getDokReport = async (req, res) => {
       WHERE q.dok_level IS NOT NULL AND q.dok_level BETWEEN 1 AND 4
         ${schoolFilterSql}
         ${gradeId ? 'AND (u.grade_id = ? OR u.grade_id IS NULL)' : ''}
+        ${sectionFilterSql}
         ${subjectId ? 'AND (a.subject_id = ? OR a.subject_id IS NULL)' : ''}
       GROUP BY q.dok_level
       ORDER BY q.dok_level
@@ -5200,6 +5223,52 @@ export const getDokReport = async (req, res) => {
       const pct = total > 0 ? Math.round((correct / total) * 100) : 0;
       return { dokLevel: level, total, correct, pct };
     });
+
+    // Per-section: % correct per DOK level (1–4)
+    const dokBySectionRows = await executeQuery(`
+      SELECT
+        u.grade_section_id AS section_id,
+        COALESCE(gs.display_name, gs.name, 'No section') AS section_name,
+        COALESCE(q.dok_level, 0) AS dok_level,
+        COUNT(*) AS total,
+        SUM(CASE WHEN ar.is_correct = 1 THEN 1 ELSE 0 END) AS correct
+      FROM assessment_responses ar
+      JOIN assessments a ON ar.assessment_id = a.id
+      JOIN users u ON a.student_id = u.id
+      LEFT JOIN grade_sections gs ON u.grade_section_id = gs.id
+      JOIN questions q ON ar.question_id = q.id
+      WHERE q.dok_level IS NOT NULL AND q.dok_level BETWEEN 1 AND 4
+        ${schoolFilterSql}
+        ${gradeId ? 'AND (u.grade_id = ? OR u.grade_id IS NULL)' : ''}
+        ${sectionFilterSql}
+        ${subjectId ? 'AND (a.subject_id = ? OR a.subject_id IS NULL)' : ''}
+      GROUP BY u.grade_section_id, section_name, q.dok_level
+      ORDER BY section_name, q.dok_level
+    `, filteredParams);
+
+    const sectionMap = new Map();
+    for (const r of dokBySectionRows) {
+      const sid = r.section_id != null ? Number(r.section_id) : null;
+      const sname = r.section_name || 'No section';
+      const key = sid != null ? sid : sname;
+      if (!sectionMap.has(key)) {
+        sectionMap.set(key, { sectionId: sid, sectionName: sname, dokLevels: new Map() });
+      }
+      sectionMap.get(key).dokLevels.set(Number(r.dok_level), {
+        dokLevel: Number(r.dok_level),
+        total: Number(r.total || 0),
+        correct: Number(r.correct || 0),
+        pct: Number(r.total || 0) > 0 ? Math.round((Number(r.correct || 0) / Number(r.total || 0)) * 100) : 0
+      });
+    }
+
+    const dokBySection = Array.from(sectionMap.values())
+      .map((s) => ({
+        sectionId: s.sectionId,
+        sectionName: s.sectionName,
+        dokLevels: [1, 2, 3, 4].map((lvl) => s.dokLevels.get(lvl) || ({ dokLevel: lvl, total: 0, correct: 0, pct: 0 }))
+      }))
+      .filter((s) => s.dokLevels.some((d) => Number(d.total) > 0));
 
     // When 2+ schools, also return per-school DOK for comparison
     let dokBySchool = [];
@@ -5252,6 +5321,7 @@ export const getDokReport = async (req, res) => {
     });
     res.json({
       dokLevels: dokLevelsFormatted,
+      dokBySection: dokBySection.length ? dokBySection : undefined,
       dokBySchool: dokBySchool.length ? dokBySchool : undefined
     });
   } catch (error) {

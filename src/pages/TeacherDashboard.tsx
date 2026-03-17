@@ -149,23 +149,6 @@ const TeacherDashboard: React.FC = () => {
   const [studentProfileReport, setStudentProfileReport] = useState<any | null>(null);
   const [studentProfileLoading, setStudentProfileLoading] = useState(false);
 
-  const dokLabels: Record<number, string> = {
-    1: 'DOK 1 — Recall & Reproduction',
-    2: 'DOK 2 — Skills & Concepts',
-    3: 'DOK 3 — Strategic Thinking',
-    4: 'DOK 4 — Extended Thinking',
-  };
-
-  const dokSummaryText = useMemo(() => {
-    if (!dokOverview || !dokOverview.dokLevels?.length) return null;
-    const levels = dokOverview.dokLevels;
-    const best = levels.reduce((a, b) => (b.pct > a.pct ? b : a));
-    const worst = levels.reduce((a, b) => (b.pct < a.pct ? b : a));
-    const bestLabel = dokLabels[best.dokLevel] || `DOK ${best.dokLevel}`;
-    const worstLabel = dokLabels[worst.dokLevel] || `DOK ${worst.dokLevel}`;
-    return `Overall, performance is strongest in ${bestLabel} (${best.pct}%), indicating a solid foundation. Focus is needed to increase proficiency in ${worstLabel} (${worst.pct}%).`;
-  }, [dokOverview]);
-
   // Load single-student profile report (latest assessment) for Students tab
   useEffect(() => {
     if (activeView !== 'students') {
@@ -350,13 +333,6 @@ const TeacherDashboard: React.FC = () => {
     const gradeId = selectedGrade ?? undefined;
     const subjectId = selectedSubject ?? undefined;
 
-    setDokOverviewLoading(true);
-    teacherDashboardAPI
-      .getDokOverview({ gradeId, subjectId })
-      .then((data) => setDokOverview(data || null))
-      .catch(() => setDokOverview(null))
-      .finally(() => setDokOverviewLoading(false));
-
     setLexileOverviewLoading(true);
     teacherDashboardAPI
       .getLexileDistribution({ gradeId, subjectId })
@@ -399,6 +375,21 @@ const TeacherDashboard: React.FC = () => {
       .catch(() => setCompetencyMasteryData(null))
       .finally(() => setCompetencyMasteryLoading(false));
   }, [selectedGrade, selectedSubject]);
+
+  // Load DOK overview when Grade / Section / Subject filters change
+  useEffect(() => {
+    const gradeId = selectedGrade ?? undefined;
+    const sectionId = selectedSection ?? undefined;
+    const sectionIds = competencyCompareSections.length ? competencyCompareSections : undefined;
+    const subjectId = selectedSubject ?? undefined;
+
+    setDokOverviewLoading(true);
+    teacherDashboardAPI
+      .getDokOverview({ gradeId, sectionId, sectionIds, subjectId })
+      .then((data) => setDokOverview(data || null))
+      .catch(() => setDokOverview(null))
+      .finally(() => setDokOverviewLoading(false));
+  }, [selectedGrade, selectedSubject, selectedSection, competencyCompareSections.join(',')]);
 
   // Load growth metric data (teacher-scoped) when Growth tab is active
   useEffect(() => {
@@ -4609,143 +4600,390 @@ const TeacherDashboard: React.FC = () => {
                 <div>
                   <h2 className="text-xl font-bold text-gray-900">DOK Levels</h2>
                   <p className="text-sm text-gray-600 mt-1">
-                    Depth of Knowledge (Webb&apos;s DOK 1–4) for your selected Grade, Section, and Subject.
+                    Depth of Knowledge · Webb&apos;s framework · target higher‑order thinking across your sections.
                   </p>
                 </div>
               </div>
 
-              {/* Key takeaway + KPIs */}
-              <div className="bg-sky-50/70 border border-sky-200/60 rounded-lg py-2.5 px-4 mb-4 flex gap-2.5 items-start text-[13px] text-gray-800 leading-relaxed">
-                <span className="text-sky-600 mt-0.5 shrink-0">◈</span>
-                <span>
-                  {dokOverviewLoading ? (
-                    <span className="text-gray-500">Loading DOK data…</span>
-                  ) : dokOverview && dokOverview.dokLevels?.length ? (
-                    <>
-                      <strong>Key takeaway:</strong> Overall performance across DOK levels for your current filters. Use this view to identify which cognitive levels need more focus.
-                    </>
-                  ) : (
-                    <>
-                      <strong>Key takeaway:</strong> No DOK data for the selected filters. Ensure assessments have questions tagged with DOK levels 1–4.
-                    </>
-                  )}
-                </span>
-              </div>
-
               {dokOverviewLoading ? (
                 <p className="text-sm text-gray-500 py-8 text-center">Loading DOK data…</p>
-              ) : dokOverview && dokOverview.dokLevels?.length ? (
-                <>
-                  {/* Charts: DOK Level Overview + DOK Distribution by Subject (overall) */}
-                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-6">
-                    {/* DOK Level Overview */}
-                    <div className="bg-white border border-gray-200 rounded-lg p-4 shadow-sm">
-                      <h3 className="text-[13px] font-semibold text-gray-900 mb-3">DOK Level Overview</h3>
-                      <ResponsiveContainer width="100%" height={240}>
-                        <BarChart
-                          data={dokOverview.dokLevels.map((d) => ({
-                            name: `DOK ${d.dokLevel}`,
-                            pct: d.pct
-                          }))}
-                        >
-                          <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                          <XAxis dataKey="name" tickLine={false} axisLine={{ stroke: '#e5e7eb' }} />
-                          <YAxis tickLine={false} axisLine={{ stroke: '#e5e7eb' }} tickFormatter={(v) => `${v}%`} />
-                          <Tooltip formatter={(v: any) => `${v}%`} />
-                          <Bar dataKey="pct" fill="#38bdf8" radius={[4, 4, 0, 0]} />
-                        </BarChart>
-                      </ResponsiveContainer>
-                    </div>
-
-                    {/* DOK Distribution by Subject – teacher-scoped overall (placeholder using same data) */}
-                    <div className="bg-white border border-gray-200 rounded-lg p-4 shadow-sm">
-                      <h3 className="text-[13px] font-semibold text-gray-900 mb-3">DOK Distribution by Subject</h3>
-                      <p className="text-xs text-gray-500 mb-2">
-                        Teacher view currently shows overall DOK distribution across your selected filters.
-                      </p>
-                      <ResponsiveContainer width="100%" height={240}>
-                        <BarChart
-                          data={dokOverview.dokLevels.map((d) => ({
-                            name: `DOK ${d.dokLevel}`,
-                            English: d.pct
-                          }))}
-                        >
-                          <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                          <XAxis dataKey="name" tickLine={false} axisLine={{ stroke: '#e5e7eb' }} />
-                          <YAxis tickLine={false} axisLine={{ stroke: '#e5e7eb' }} tickFormatter={(v) => `${v}%`} />
-                          <Tooltip formatter={(v: any) => `${v}%`} />
-                          <Legend />
-                          <Bar dataKey="English" fill="#0ea5e9" radius={[4, 4, 0, 0]} />
-                        </BarChart>
-                      </ResponsiveContainer>
-                    </div>
-                  </div>
-
-                  {/* KPI cards */}
-                  <div className="flex flex-wrap gap-3 mb-6">
-                    {[1, 2, 3, 4].map((level) => {
-                      const row = dokOverview.dokLevels.find((d) => d.dokLevel === level);
-                      const pct = row?.pct ?? 0;
-                      const labels: Record<number, string> = {
-                        1: 'DOK 1 — Recall',
-                        2: 'DOK 2 — Skill/Concept',
-                        3: 'DOK 3 — Strategic',
-                        4: 'DOK 4 — Extended',
-                      };
-                      const colorClass =
-                        pct >= 70 ? 'text-emerald-600' : pct >= 50 ? 'text-sky-500' : pct >= 35 ? 'text-amber-500' : 'text-rose-500';
-                      return (
-                        <div key={level} className="flex-1 min-w-[120px] bg-white border border-gray-200 rounded-lg px-4 py-3.5 shadow-sm">
-                          <div className={`text-[26px] font-bold font-mono leading-none mb-1.5 ${colorClass}`}>{pct}%</div>
-                          <div className="text-[11px] text-gray-500">{labels[level]}</div>
-                        </div>
-                      );
-                    })}
-                  </div>
-
-                  {/* Detailed DOK level report (single overall series) */}
-                  <div className="bg-white border border-gray-200 rounded-lg p-4 shadow-sm">
-                    <h3 className="text-[13px] font-semibold text-gray-900 mb-3">DOK Level Report</h3>
-                    <div className="flex flex-col gap-4">
-                      {dokOverview.dokLevels.map((d) => {
-                        const colorClass =
-                          d.pct >= 70 ? 'text-emerald-600' : d.pct >= 50 ? 'text-sky-500' : d.pct >= 35 ? 'text-amber-500' : 'text-rose-500';
-                        const barColor = d.pct >= 70 ? '#81c784' : d.pct >= 50 ? '#4fc3f7' : d.pct >= 35 ? '#ffb74d' : '#f06292';
-                        return (
-                          <div key={d.dokLevel}>
-                            <div className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-2">
-                              {dokLabels[d.dokLevel] || `DOK ${d.dokLevel}`}
-                            </div>
-                            <div className="flex items-center gap-2">
-                              <span className="w-[70px] text-xs text-gray-600 shrink-0">Overall</span>
-                              <div className="flex-1 h-2 bg-gray-200 rounded overflow-hidden">
-                                <div
-                                  className="h-full rounded transition-all min-w-[2px]"
-                                  style={{ width: `${Math.min(100, d.pct)}%`, backgroundColor: barColor }}
-                                />
-                              </div>
-                              <span className={`text-xs font-mono w-9 text-right shrink-0 ${colorClass}`}>{d.pct}%</span>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  {/* Summary */}
-                  {dokSummaryText && (
-                    <div className="mt-6 bg-gray-50 border border-gray-200 rounded-lg p-4">
-                      <h3 className="text-sm font-semibold text-gray-900 mb-2">Summary</h3>
-                      <p className="text-sm text-gray-700 leading-relaxed">
-                        {dokSummaryText}
-                      </p>
-                    </div>
-                  )}
-                </>
-              ) : (
+              ) : !dokOverview?.dokLevels?.length ||
+                (dokOverview.dokLevels || []).every((d) => Number(d.total ?? 0) <= 0) ? (
                 <p className="text-sm text-gray-500 py-8 text-center">
-                  No DOK data available for your current filters. Try selecting a different grade, section, or subject.
+                  No DOK data available for your current filters. Try selecting a different grade or subject.
                 </p>
+              ) : (
+                (() => {
+                  const levels = [1, 2, 3, 4].map((dokLevel) => {
+                    const row = dokOverview.dokLevels.find((d) => d.dokLevel === dokLevel);
+                    return {
+                      dokLevel,
+                      pct: row?.pct ?? 0,
+                    };
+                  });
+
+                  const pctByLevel = new Map(levels.map((l) => [l.dokLevel, l.pct]));
+                  const d3 = pctByLevel.get(3) ?? 0;
+                  const d4 = pctByLevel.get(4) ?? 0;
+
+                  const snapshot = (
+                    <span>
+                      <strong>DOK Snapshot:</strong> Students perform best at DOK 1 &amp; 2 (recall &amp; skills).
+                      {` DOK 3 is at ${d3}% — a key gap.`} {`DOK 4 is at ${d4}%.`}{' '}
+                      <strong>Integrate more open‑ended tasks and project work</strong> to build higher‑order thinking.
+                    </span>
+                  );
+
+                  const levelMeta: Record<number, { title: string; desc: string; tone: 'good' | 'ok' | 'warn' | 'crit' }> = {
+                    1: { title: 'DOK 1 — Recall & Reproduction', desc: 'Recall facts, identify terms, list information.', tone: 'good' },
+                    2: { title: 'DOK 2 — Skills & Concepts', desc: 'Apply procedures, interpret data.', tone: 'ok' },
+                    3: { title: 'DOK 3 — Strategic Thinking', desc: 'Analyse, compare, justify reasoning.', tone: 'warn' },
+                    4: { title: 'DOK 4 — Extended Thinking', desc: 'Research, synthesise, design solutions.', tone: 'crit' },
+                  };
+
+                  const colorForPct = (pct: number) =>
+                    pct >= 70 ? '#81c784' : pct >= 55 ? '#4fc3f7' : pct >= 40 ? '#ffb74d' : '#f06292';
+
+                  // Optional: per-section DOK if backend provides it. Fallback uses overall for all sections.
+                  const bySectionRaw =
+                    (dokOverview as any).dokBySection ||
+                    (dokOverview as any).dokByGradeSection ||
+                    (dokOverview as any).dokBySectionName ||
+                    null;
+
+                  const hasSectionBreakdown = Array.isArray(bySectionRaw) && bySectionRaw.length > 0;
+
+                  const sectionLevels: Array<{ sectionName: string; levels: Record<number, number> }> = hasSectionBreakdown
+                    ? bySectionRaw
+                        .map((s: any) => {
+                          const name = String(s.sectionName || s.name || s.section || '');
+                          const m: Record<number, number> = { 1: 0, 2: 0, 3: 0, 4: 0 };
+                          const lvls = s.dokLevels || s.levels || [];
+                          if (Array.isArray(lvls)) {
+                            lvls.forEach((d: any) => {
+                              const k = Number(d.dokLevel ?? d.level);
+                              if (k >= 1 && k <= 4) m[k] = Number(d.pct ?? 0);
+                            });
+                          }
+                          return { sectionName: name, levels: m };
+                        })
+                        .filter((x: any) => x.sectionName)
+                        .slice(0, 6)
+                    : [];
+
+                  const groupedChartData = hasSectionBreakdown
+                    ? [1, 2, 3, 4].map((k) => {
+                        const row: any = { name: `DOK ${k}` };
+                        sectionLevels.forEach((s) => {
+                          row[s.sectionName] = s.levels[k] ?? 0;
+                        });
+                        return row;
+                      })
+                    : [];
+
+                  const matrixRows = hasSectionBreakdown
+                    ? sectionLevels.slice(0, 8).map((s) => {
+                        const avg = Math.round((s.levels[1] + s.levels[2] + s.levels[3] + s.levels[4]) / 4);
+                        const gap =
+                          s.levels[4] < 40 && s.levels[3] < 50
+                            ? '⚑ All DOK 2+'
+                            : s.levels[4] < 40
+                            ? '↗ Extend DOK 4'
+                            : s.levels[3] < 55
+                            ? '↗ DOK 3+4'
+                            : '✓ Maintain';
+                        const gapTone =
+                          gap.startsWith('⚑') ? 'rose' : gap.includes('DOK 3') ? 'amber' : gap.includes('DOK 4') ? 'sky' : 'emerald';
+                        return { ...s, avg, gap, gapTone };
+                      })
+                    : [];
+
+                  const cellClass = (pct: number) =>
+                    pct >= 70
+                      ? 'bg-emerald-50 text-emerald-700'
+                      : pct >= 55
+                      ? 'bg-sky-50 text-sky-700'
+                      : pct >= 40
+                      ? 'bg-amber-50 text-amber-700'
+                      : 'bg-rose-50 text-rose-700';
+
+                  return (
+                    <>
+                      <div className="bg-sky-50/70 border border-sky-200/60 rounded-lg py-2.5 px-4 mb-4 flex gap-2.5 items-start text-[13px] text-gray-800 leading-relaxed">
+                        <span className="text-sky-600 mt-0.5 shrink-0">◈</span>
+                        {snapshot}
+                      </div>
+
+                      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6">
+                        {levels.map((l) => {
+                          const col = colorForPct(l.pct);
+                          const lbl =
+                            l.dokLevel === 1
+                              ? 'DOK 1 — Recall'
+                              : l.dokLevel === 2
+                              ? 'DOK 2 — Skills & Concepts'
+                              : l.dokLevel === 3
+                              ? 'DOK 3 — Strategic Thinking'
+                              : 'DOK 4 — Extended Thinking';
+                          return (
+                            <div key={l.dokLevel} className="bg-white border border-gray-200 rounded-lg px-4 py-3.5 shadow-sm">
+                              <div className="text-[26px] font-bold font-mono leading-none mb-1.5" style={{ color: col }}>
+                                {l.pct}%
+                              </div>
+                              <div className="text-[11px] text-gray-500">{lbl}</div>
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-6">
+                        <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-sm">
+                          <div className="text-sm font-semibold text-gray-900 mb-0.5">DOK % Correct by Section</div>
+                          <div className="text-[11px] text-gray-500 mb-3">
+                            Each group = one DOK level · bars = sections
+                          </div>
+                          {sectionLevels.length > 0 ? (
+                            <ResponsiveContainer width="100%" height={240}>
+                              <BarChart data={groupedChartData}>
+                                <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" vertical={false} />
+                                <XAxis dataKey="name" tick={{ fontSize: 11, fill: '#374151' }} />
+                                <YAxis domain={[0, 100]} tick={{ fontSize: 11, fill: '#6b7280' }} />
+                                <Tooltip formatter={(v: unknown) => `${v != null ? v : '—'}%`} />
+                                <Legend wrapperStyle={{ fontSize: 11 }} />
+                                {sectionLevels.map((s, idx) => (
+                                  <Bar
+                                    key={s.sectionName}
+                                    dataKey={s.sectionName}
+                                    fill={COLORS[idx % COLORS.length]}
+                                    radius={[4, 4, 0, 0]}
+                                  />
+                                ))}
+                              </BarChart>
+                            </ResponsiveContainer>
+                          ) : (
+                            <div className="text-sm text-gray-500 py-10 text-center">
+                              Section-level DOK breakdown isn’t available from the current API response, so the per‑section chart can’t be shown.
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-sm">
+                          <div className="text-sm font-semibold text-gray-900 mb-3">DOK Level Breakdown — All Sections</div>
+                          <div className="flex flex-col gap-4">
+                            {levels.map((l) => {
+                              const meta = levelMeta[l.dokLevel];
+                              const barColor = colorForPct(l.pct);
+                              const toneText =
+                                meta.tone === 'good'
+                                  ? 'Strong'
+                                  : meta.tone === 'ok'
+                                  ? 'Solidifying'
+                                  : meta.tone === 'warn'
+                                  ? 'Gap area'
+                                  : 'Needs development';
+                              return (
+                                <div key={l.dokLevel}>
+                                  <div className="flex items-center justify-between mb-1">
+                                    <span className="text-[12px] font-semibold text-gray-900">{meta.title}</span>
+                                    <span className="font-mono font-bold" style={{ color: barColor }}>{l.pct}%</span>
+                                  </div>
+                                  <div className="h-2.5 rounded-full bg-gray-100 overflow-hidden">
+                                    <div className="h-full rounded-full" style={{ width: `${Math.min(100, l.pct)}%`, backgroundColor: barColor }} />
+                                  </div>
+                                  <div className="text-[11px] text-gray-500 mt-1">
+                                    {meta.desc}{' '}
+                                    <span style={{ color: barColor, fontWeight: 600 }}>{toneText}</span>
+                                    {l.dokLevel === 3 ? ' — add written arguments and discussion tasks.' : ''}
+                                    {l.dokLevel === 4 ? ' — introduce project-based units.' : ''}
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      </div>
+
+                      {matrixRows.length > 0 && (
+                      <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-sm mb-6">
+                        <div className="text-sm font-semibold text-gray-900 mb-3">Section × DOK Performance Matrix</div>
+                        <div className="overflow-x-auto">
+                          <table className="min-w-full text-xs">
+                            <thead>
+                              <tr className="bg-gray-50 border-y border-gray-200">
+                                <th className="px-3 py-2 text-left font-semibold text-gray-700">Section</th>
+                                <th className="px-3 py-2 text-center font-semibold text-gray-700">DOK 1</th>
+                                <th className="px-3 py-2 text-center font-semibold text-gray-700">DOK 2</th>
+                                <th className="px-3 py-2 text-center font-semibold text-gray-700">DOK 3</th>
+                                <th className="px-3 py-2 text-center font-semibold text-gray-700">DOK 4</th>
+                                <th className="px-3 py-2 text-center font-semibold text-gray-700">Avg</th>
+                                <th className="px-3 py-2 text-center font-semibold text-gray-700">Priority Gap</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-gray-100">
+                              {matrixRows.map((r, idx) => (
+                                <tr key={r.sectionName} className={idx % 2 === 0 ? 'bg-white' : 'bg-gray-50/40'}>
+                                  <td className="px-3 py-2 font-semibold text-gray-900 whitespace-nowrap">
+                                    {r.sectionName}
+                                  </td>
+                                  {[1, 2, 3, 4].map((k) => (
+                                    <td key={k} className="px-3 py-2 text-center">
+                                      <span className={`inline-flex items-center justify-center min-w-[42px] px-2 py-0.5 rounded-md text-[11px] font-semibold ${cellClass(r.levels[k] ?? 0)}`}>
+                                        {Math.round(r.levels[k] ?? 0)}%
+                                      </span>
+                                    </td>
+                                  ))}
+                                  <td className="px-3 py-2 text-center font-mono font-bold text-gray-900">{r.avg}%</td>
+                                  <td className="px-3 py-2 text-center">
+                                    <span
+                                      className={
+                                        r.gapTone === 'rose'
+                                          ? 'inline-flex items-center px-2 py-0.5 rounded-full border text-[11px] font-semibold bg-rose-50 text-rose-700 border-rose-200'
+                                          : r.gapTone === 'amber'
+                                          ? 'inline-flex items-center px-2 py-0.5 rounded-full border text-[11px] font-semibold bg-amber-50 text-amber-700 border-amber-200'
+                                          : r.gapTone === 'sky'
+                                          ? 'inline-flex items-center px-2 py-0.5 rounded-full border text-[11px] font-semibold bg-sky-50 text-sky-700 border-sky-200'
+                                          : 'inline-flex items-center px-2 py-0.5 rounded-full border text-[11px] font-semibold bg-emerald-50 text-emerald-700 border-emerald-200'
+                                      }
+                                    >
+                                      {r.gap}
+                                    </span>
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                      )}
+
+                      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                        {(() => {
+                          const gradeLevels = assignedGrades
+                            .map((g: any) => Number(g.gradeLevel ?? g.grade_level ?? 0))
+                            .filter((n: number) => !Number.isNaN(n) && n > 0);
+                          const minAssigned = gradeLevels.length ? Math.min(...gradeLevels) : null;
+                          const maxAssigned = gradeLevels.length ? Math.max(...gradeLevels) : null;
+
+                          const selected = selectedGrade
+                            ? Number(
+                                dashboardData?.assigned_grades?.find((g: any) => g.id === selectedGrade)?.gradeLevel ??
+                                  dashboardData?.assigned_grades?.find((g: any) => g.id === selectedGrade)?.grade_level ??
+                                  0
+                              )
+                            : null;
+
+                          const bandBase = selected && selected > 0 ? selected : (minAssigned ?? null);
+                          const band: 'primary' | 'middle' | 'secondary' | 'unknown' =
+                            bandBase == null
+                              ? 'unknown'
+                              : bandBase <= 3
+                              ? 'primary'
+                              : bandBase <= 8
+                              ? 'middle'
+                              : 'secondary';
+
+                          const gradeRangeLabel =
+                            selected && selected > 0
+                              ? `Gr ${selected}`
+                              : minAssigned != null && maxAssigned != null
+                              ? `Gr ${minAssigned}–${maxAssigned}`
+                              : 'your grades';
+
+                          const dok3Bullets =
+                            band === 'primary'
+                              ? [
+                                  `Picture-based “why” questions + sentence frames (${gradeRangeLabel})`,
+                                  'Think‑pair‑share with “because…” justification',
+                                  'Sort & explain: choose the best evidence card',
+                                  'Teacher think‑alouds with guided reasoning prompts',
+                                  'Exit tickets: 1 “justify your answer” prompt'
+                                ]
+                              : band === 'middle'
+                              ? [
+                                  `Structured discussion protocols (${gradeRangeLabel})`,
+                                  'Written claim‑evidence‑reasoning tasks',
+                                  'Compare/contrast organizers + short constructed responses',
+                                  'Annotation routines for informational texts',
+                                  'Weekly “justify your reasoning” exit tickets'
+                                ]
+                              : band === 'secondary'
+                              ? [
+                                  `Socratic seminars / academic discussions (${gradeRangeLabel})`,
+                                  'Evidence-based argument writing (claims + counterclaims)',
+                                  'Text-dependent analysis with citations',
+                                  'Multi-step problem solving with written justification',
+                                  'Rubric-based feedback on reasoning quality'
+                                ]
+                              : [
+                                  'Add discussion routines that require justification',
+                                  'Use claim‑evidence‑reasoning writing tasks',
+                                  'Increase constructed-response items',
+                                  'Model reasoning with think‑alouds',
+                                  'Track growth with weekly exit tickets'
+                                ];
+
+                          const dok4Bullets =
+                            band === 'primary'
+                              ? [
+                                  `Mini research projects (1–2 weeks) with teacher scaffolds (${gradeRangeLabel})`,
+                                  'Create‑and‑explain tasks (posters, models, simple experiments)',
+                                  'Story retell + extension: change an outcome and justify',
+                                  'Project checkpoints with small-group coaching',
+                                  'Share-out presentations using sentence starters'
+                                ]
+                              : band === 'middle'
+                              ? [
+                                  `2–4 week cross-curricular inquiry project (${gradeRangeLabel})`,
+                                  'Portfolio writing with revision cycles',
+                                  'Student-led presentations synthesising multiple sources',
+                                  'Literature circles with independent analysis journals',
+                                  'Introduce with structured scaffolding and checkpoints'
+                                ]
+                              : band === 'secondary'
+                              ? [
+                                  `4–6 week research project with multiple sources (${gradeRangeLabel})`,
+                                  'Debate / panel presentations with citations',
+                                  'Project-based learning with authentic products',
+                                  'Independent analysis journals + peer review cycles',
+                                  'Capstone-style tasks for top performers'
+                                ]
+                              : [
+                                  'Introduce project-based units with checkpoints',
+                                  'Increase extended-response tasks',
+                                  'Use multi-source synthesis writing',
+                                  'Add presentations with rubrics',
+                                  'Plan a longer-term inquiry project'
+                                ];
+
+                          return (
+                            <>
+                              <div className="bg-white border border-sky-200 rounded-xl p-4 shadow-sm">
+                                <div className="text-sm font-semibold text-sky-800 mb-2">
+                                  ↗ Boost DOK 3 — Strategic Thinking
+                                </div>
+                                <ul className="text-xs text-gray-700 list-disc pl-5 space-y-1">
+                                  {dok3Bullets.map((b) => (
+                                    <li key={b}>{b}</li>
+                                  ))}
+                                </ul>
+                              </div>
+                              <div className="bg-white border border-violet-200 rounded-xl p-4 shadow-sm">
+                                <div className="text-sm font-semibold text-violet-800 mb-2">
+                                  ★ Build DOK 4 — Extended Thinking
+                                </div>
+                                <ul className="text-xs text-gray-700 list-disc pl-5 space-y-1">
+                                  {dok4Bullets.map((b) => (
+                                    <li key={b}>{b}</li>
+                                  ))}
+                                </ul>
+                              </div>
+                            </>
+                          );
+                        })()}
+                      </div>
+                    </>
+                  );
+                })()
               )}
             </div>
           </div>

@@ -1077,12 +1077,17 @@ export const teacherDashboardAPI = {
     return response.data;
   },
 
-  getDokOverview: async (filters?: { gradeId?: number; subjectId?: number }) => {
+  getDokOverview: async (filters?: { gradeId?: number; subjectId?: number; sectionId?: number; sectionIds?: number[] }) => {
     const params = new URLSearchParams();
     if (filters?.gradeId) params.append('gradeId', filters.gradeId.toString());
+    if (filters?.sectionIds?.length) filters.sectionIds.forEach((id) => params.append('sectionIds', String(id)));
+    else if (filters?.sectionId) params.append('sectionId', filters.sectionId.toString());
     if (filters?.subjectId) params.append('subjectId', filters.subjectId.toString());
+    params.append('_t', Date.now().toString());
     const q = params.toString();
-    const response = await api.get(q ? `/teacher/dok-report?${q}` : '/teacher/dok-report');
+    const response = await api.get(q ? `/teacher/dok-report?${q}` : '/teacher/dok-report', {
+      headers: { 'Cache-Control': 'no-cache, no-store, must-revalidate', Pragma: 'no-cache', Expires: '0' }
+    });
     return response.data as {
       dokLevels: Array<{ dokLevel: number; total: number; correct: number; pct: number }>;
       dokBySchool?: Array<{ schoolId: number; schoolName: string; dokLevels: Array<{ dokLevel: number; total: number; correct: number; pct: number }> }>;

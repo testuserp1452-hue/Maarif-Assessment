@@ -127,12 +127,77 @@ export const getTeacherDokOverview = async (req, res) => {
     }
 
     const teacherId = user.id;
-    const { gradeId } = req.query;
+    const { gradeId, sectionId } = req.query;
+    const rawSectionIds = req.query.sectionIds;
+    const sectionIds =
+      rawSectionIds == null
+        ? []
+        : (Array.isArray(rawSectionIds) ? rawSectionIds : [rawSectionIds])
+            .map((v) => parseInt(v, 10))
+            .filter((n) => !isNaN(n));
 
     // Ensure teacher only sees their own school and (optionally) assigned grade
     delete req.query.schoolIds;
     delete req.query.gradeIds;
     req.query.schoolId = user.school_id;
+
+    if (sectionIds.length > 0) {
+      // Validate all sections exist and belong to grades this teacher can access
+      const placeholders = sectionIds.map(() => '?').join(',');
+      const sectionRows = await executeQuery(
+        `SELECT id, grade_id FROM grade_sections WHERE id IN (${placeholders})`,
+        sectionIds
+      );
+      const found = new Set(sectionRows.map((r) => Number(r.id)));
+      const missing = sectionIds.filter((id) => !found.has(Number(id)));
+      if (missing.length) {
+        return res.status(404).json({ error: 'Section not found', code: 'SECTION_NOT_FOUND', missing });
+      }
+      const gradeIdsForSections = Array.from(new Set(sectionRows.map((r) => Number(r.grade_id))));
+      for (const gid of gradeIdsForSections) {
+        const ok = await executeQuery(
+          'SELECT 1 FROM teacher_grade_assignments WHERE teacher_id = ? AND grade_id = ? LIMIT 1',
+          [teacherId, gid]
+        );
+        if (!ok.length) {
+          return res.status(403).json({ error: 'Access denied to this section', code: 'ACCESS_DENIED' });
+        }
+      }
+      if (gradeId && gradeIdsForSections.some((gid) => Number(gid) !== Number(gradeId))) {
+        return res.status(400).json({ error: 'One or more sections do not belong to selected grade', code: 'INVALID_FILTERS' });
+      }
+      // If grade not selected, and all sections share a grade, align gradeId to that grade
+      if (!gradeId && gradeIdsForSections.length === 1) {
+        req.query.gradeId = gradeIdsForSections[0];
+      }
+      // Normalize to sectionIds (plural) for downstream
+      delete req.query.sectionId;
+      req.query.sectionIds = sectionIds;
+    }
+
+    if (sectionId) {
+      const sectionRows = await executeQuery(
+        'SELECT id, grade_id, display_name, name FROM grade_sections WHERE id = ? LIMIT 1',
+        [sectionId]
+      );
+      if (!sectionRows.length) {
+        return res.status(404).json({ error: 'Section not found', code: 'SECTION_NOT_FOUND' });
+      }
+      const sectionGradeId = Number(sectionRows[0].grade_id);
+      const gradeCheck = await executeQuery(
+        'SELECT 1 FROM teacher_grade_assignments WHERE teacher_id = ? AND grade_id = ? LIMIT 1',
+        [teacherId, sectionGradeId]
+      );
+      if (gradeCheck.length === 0) {
+        return res.status(403).json({ error: 'Access denied to this section', code: 'ACCESS_DENIED' });
+      }
+      if (gradeId && Number(gradeId) !== sectionGradeId) {
+        return res.status(400).json({ error: 'Section does not belong to selected grade', code: 'INVALID_FILTERS' });
+      }
+      // Align gradeId to the section's grade for consistent filtering
+      req.query.gradeId = sectionGradeId;
+      req.query.sectionId = sectionId;
+    }
 
     if (gradeId) {
       const gradeCheck = await executeQuery(
@@ -144,7 +209,8 @@ export const getTeacherDokOverview = async (req, res) => {
       }
       req.query.gradeId = gradeId;
     } else {
-      delete req.query.gradeId;
+      // If sectionId/sectionIds were provided, gradeId may be aligned above.
+      if (!sectionId && sectionIds.length === 0) delete req.query.gradeId;
     }
 
     return getDokReport(req, res);
