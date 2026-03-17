@@ -10,13 +10,12 @@ import {
   User, BookOpen, TrendingUp, FileText,
   CheckCircle, XCircle, Loader2,
   Users, Target, X, Search, ChevronLeft, ChevronRight,
-  Brain, BarChart as BarChartIcon, Timer, Eye
+  Brain, BarChart as BarChartIcon, Timer, Eye, ChevronDown
 } from 'lucide-react';
 import { 
   BarChart, Bar, LineChart, Line, XAxis, YAxis, CartesianGrid, 
   Tooltip, ResponsiveContainer, Legend, ReferenceArea,
   RadarChart, Radar, PolarGrid, PolarAngleAxis, PolarRadiusAxis,
-  PieChart, Pie, Cell
 } from 'recharts';
 import GrowthOverTimeChart from '../components/GrowthOverTimeChart';
 import MultiSelectDropdown from '../components/MultiSelectDropdown';
@@ -101,6 +100,7 @@ const TeacherDashboard: React.FC = () => {
   const [detailedReportTab, setDetailedReportTab] = useState<'overview' | 'questions' | 'lexile' | 'dok' | 'growth' | 'competency' | 'timing'>('overview');
   const [upcomingAssignments, setUpcomingAssignments] = useState<any[]>([]);
   const [competencyHeatmap, setCompetencyHeatmap] = useState<{ rows: any[]; columns: { id: number; name: string }[] }>({ rows: [], columns: [] });
+  const [competencyOverviewExpanded, setCompetencyOverviewExpanded] = useState<Set<number>>(new Set());
 
   // Teacher-level analytics (mirroring Admin overview reports)
   const [dokOverview, setDokOverview] = useState<{ dokLevels: Array<{ dokLevel: number; total: number; correct: number; pct: number }> } | null>(null);
@@ -461,95 +461,303 @@ const TeacherDashboard: React.FC = () => {
     return total ? (Number(c.proficient_count || 0) / total) * 100 : 0;
   };
 
+  const getCompetencyTotals = (c: any) => {
+    const proficient = Number(c.proficient_count || 0);
+    const developing = Number(c.developing_count || 0);
+    const struggling = Number(c.struggling_count || 0);
+    const total = proficient + developing + struggling;
+    return { proficient, total };
+  };
+
+  /** Parent score is derived from children (weighted by totals). */
+  const getDerivedCompetencyPct = (competencyId: number, masteryList: any[]) => {
+    const idSet = new Set<number>((masteryList || []).map((m: any) => Number(m.competency_id)));
+    const byId = new Map<number, any>((masteryList || []).map((m: any) => [Number(m.competency_id), m]));
+
+    const dfs = (id: number): { proficient: number; total: number } => {
+      const children = allCompetencies.filter((c) => (c.parent_id ?? 0) === id && idSet.has(Number(c.id)));
+      if (children.length > 0) {
+        return children.reduce(
+          (acc, ch) => {
+            const t = dfs(Number(ch.id));
+            acc.proficient += t.proficient;
+            acc.total += t.total;
+            return acc;
+          },
+          { proficient: 0, total: 0 }
+        );
+      }
+      const leaf = byId.get(id);
+      if (!leaf) return { proficient: 0, total: 0 };
+      return getCompetencyTotals(leaf);
+    };
+
+    const t = dfs(Number(competencyId));
+    return t.total > 0 ? Math.round((t.proficient / t.total) * 100) : 0;
+  };
+
   // Section comparison is now controlled via MultiSelectDropdown; helper removed.
 
-  const competencyHealthSummary = useMemo(() => {
-    if (!masteryForFramework.length) return null;
-    let strong = 0;
-    let developing = 0;
-    let needsSupport = 0;
-    let sumPct = 0;
-    masteryForFramework.forEach((c: any) => {
-      const pct = getCompetencyPct(c);
-      sumPct += pct;
-      if (pct >= 75) strong += 1;
-      else if (pct >= 50) developing += 1;
-      else needsSupport += 1;
-    });
-    const total = strong + developing + needsSupport;
-    if (!total) return null;
-    const toPct = (v: number) => Math.round((v / total) * 100);
-    const overallPct = Math.round(sumPct / masteryForFramework.length);
-    return {
-      overallPct,
-      donutData: [
-        { name: 'Strong (≥75%)', value: toPct(strong), color: '#22c55e' },
-        { name: 'Developing (50–74%)', value: toPct(developing), color: '#f97316' },
-        { name: 'Needs Support (<50%)', value: toPct(needsSupport), color: '#ef4444' },
-      ],
-    };
-  }, [masteryForFramework]);
-
   const competencyRadarData = useMemo(() => {
-    if (
-      !competencyHeatmap.rows.length ||
-      competencyCompareSections.length !== 2 ||
-      !selectedFrameworkId ||
-      !allCompetencies.length
-    ) {
-      return { data: [] as any[], sectionAName: '', sectionBName: '' };
-    }
-    const [sectionAId, sectionBId] = competencyCompareSections;
-
-    // Only use top-level children of the selected framework (same as admin radar)
-    const directChildren = allCompetencies.filter(
-      (c) => (c.parent_id ?? 0) === selectedFrameworkId
-    );
-    if (!directChildren.length) {
-      return { data: [] as any[], sectionAName: '', sectionBName: '' };
+    if (!competencyHeatmap.rows.length) {
+      return { data: [] as any[], sectionNames: [] as string[] };
     }
 
-    const rowsA = competencyHeatmap.rows.filter((r: any) => r.sectionId === sectionAId);
-    const rowsB = competencyHeatmap.rows.filter((r: any) => r.sectionId === sectionBId);
+    const sectionNames = Array.from(
+      new Map(
+        (competencyHeatmap.rows as any[]).map((r) => [
+          r.sectionName,
+          r.sectionName as string
+        ])
+      ).values()
+    )
+      .filter(Boolean)
+      .sort((a, b) => a.localeCompare(b))
+      .slice(0, 6);
 
-    const getSectionChildPct = (sectionRows: any[], competencyId: number) => {
-      const matches = sectionRows.filter(
-        (r) => Number(r.competencyId) === Number(competencyId)
+    // Prefer top-level children of selected framework; fallback to heatmap columns
+    const directChildren =
+      selectedFrameworkId && allCompetencies.length
+        ? allCompetencies.filter((c) => (c.parent_id ?? 0) === selectedFrameworkId)
+        : [];
+
+    const competencies =
+      directChildren.length > 0
+        ? directChildren.map((c) => ({ id: c.id, name: c.name || c.code || `C${c.id}` }))
+        : (competencyHeatmap.columns || []).map((c) => ({ id: c.id, name: c.name }));
+
+    const getPct = (sectionName: string, competencyId: number) => {
+      const matches = (competencyHeatmap.rows as any[]).filter(
+        (r) =>
+          r.sectionName === sectionName && Number(r.competencyId) === Number(competencyId)
       );
-      if (!matches.length) return 0;
-      const sum = matches.reduce(
-        (acc, r) => acc + Number(r.proficientPct ?? 0),
-        0
-      );
-      return Math.round(sum / matches.length);
+      if (!matches.length) return null;
+      const nums = matches
+        .map((m) => (m.proficientPct != null ? Number(m.proficientPct) : null))
+        .filter((v) => v != null && !Number.isNaN(v as number)) as number[];
+      if (!nums.length) return null;
+      return Math.round(nums.reduce((a, b) => a + b, 0) / nums.length);
     };
 
-    const data: any[] = directChildren.map((c) => {
-      const label = (c.name || c.code || `C${c.id}`) as string;
-      const shortLabel = label.length > 18 ? `${label.slice(0, 18)}…` : label;
+    const data: any[] = competencies.slice(0, 8).map((c) => {
+      const label = c.name.length > 18 ? `${c.name.slice(0, 18)}…` : c.name;
+      const row: any = { competency: label };
+      sectionNames.forEach((sec) => {
+        row[sec] = getPct(sec, c.id);
+      });
+      return row;
+    });
+
+    return { data, sectionNames };
+  }, [competencyHeatmap, selectedFrameworkId, allCompetencies]);
+
+  const competencyGroupedBySection = useMemo(() => {
+    if (!competencyHeatmap?.rows?.length) return { sections: [] as string[], data: [] as any[] };
+
+    const sectionNames = Array.from(
+      new Map(
+        (competencyHeatmap.rows as any[]).map((r) => [
+          r.sectionName,
+          r.sectionName as string
+        ])
+      ).values()
+    ).sort((a, b) => a.localeCompare(b));
+
+    // Prefer top-level children of the selected framework; fallback to heatmap columns
+    const directChildren =
+      selectedFrameworkId && allCompetencies.length
+        ? allCompetencies.filter((c) => (c.parent_id ?? 0) === selectedFrameworkId)
+        : [];
+
+    const competencies =
+      directChildren.length > 0
+        ? directChildren.map((c) => ({ id: c.id, name: c.name || c.code || `C${c.id}` }))
+        : (competencyHeatmap.columns || []).map((c) => ({ id: c.id, name: c.name }));
+
+    const getPct = (sectionName: string, competencyId: number) => {
+      const matches = (competencyHeatmap.rows as any[]).filter(
+        (r) =>
+          r.sectionName === sectionName && Number(r.competencyId) === Number(competencyId)
+      );
+      if (!matches.length) return null;
+      const nums = matches
+        .map((m) => (m.proficientPct != null ? Number(m.proficientPct) : null))
+        .filter((v) => v != null && !Number.isNaN(v as number)) as number[];
+      if (!nums.length) return null;
+      return Math.round(nums.reduce((a, b) => a + b, 0) / nums.length);
+    };
+
+    const data = competencies.slice(0, 8).map((c) => {
+      const label = c.name.length > 18 ? `${c.name.slice(0, 18)}…` : c.name;
+      const row: any = { competency: label };
+      sectionNames.forEach((sec) => {
+        row[sec] = getPct(sec, c.id);
+      });
+      return row;
+    });
+
+    return { sections: sectionNames, data };
+  }, [competencyHeatmap, selectedFrameworkId, allCompetencies]);
+
+  const competencySnapshot = useMemo(() => {
+    if (!competencyHeatmap?.rows?.length) return null;
+
+    const byComp = new Map<
+      string,
+      { sum: number; count: number; min: number; minSection: string | null }
+    >();
+
+    for (const r of competencyHeatmap.rows as any[]) {
+      const name = String(r.competencyName || r.competency || '').trim();
+      const pct = r?.proficientPct != null ? Number(r.proficientPct) : null;
+      if (!name) continue;
+      if (pct == null || Number.isNaN(pct)) continue;
+      const rec = byComp.get(name) ?? { sum: 0, count: 0, min: 101, minSection: null as string | null };
+      rec.sum += pct;
+      rec.count += 1;
+      if (pct < rec.min) {
+        rec.min = pct;
+        rec.minSection = String(r.sectionName || '');
+      }
+      byComp.set(name, rec);
+    }
+
+    const avgs = Array.from(byComp.entries())
+      .map(([name, v]) => ({ name, avg: v.count ? Math.round(v.sum / v.count) : null, min: v.min, minSection: v.minSection }))
+      .filter((x) => x.avg != null) as Array<{ name: string; avg: number; min: number; minSection: string | null }>;
+
+    if (!avgs.length) return null;
+    const weakest = [...avgs].sort((a, b) => a.avg - b.avg)[0];
+    const strongest = [...avgs].sort((a, b) => b.avg - a.avg)[0];
+    return { weakest, strongest };
+  }, [competencyHeatmap]);
+
+  const competencySectionMatrix = useMemo(() => {
+    if (!competencyHeatmap?.rows?.length || !competencyHeatmap?.columns?.length) {
+      return null as null | {
+        sectionNames: string[];
+        rows: Array<{
+          competencyId: number;
+          competencyName: string;
+          values: Array<number | null>;
+          avg: number | null;
+          action: 'Sustain' | 'Maintain' | 'Reinforce' | 'Priority';
+        }>;
+        focus: {
+          weakest: { name: string; avg: number } | null;
+          strongest: { name: string; avg: number } | null;
+          weakSections: Array<{ sectionName: string; pct: number }>;
+        };
+        recommendations: Array<{ title: string; avg: number; tone: 'priority' | 'reinforce' | 'maintain'; bullets: string[] }>;
+      };
+    }
+
+    const sectionNames = Array.from(
+      new Map(
+        (competencyHeatmap.rows as any[]).map((r) => [r.sectionName, r.sectionName as string])
+      ).values()
+    )
+      .filter(Boolean)
+      .sort((a, b) => a.localeCompare(b))
+      .slice(0, 6);
+
+    const comps = competencyHeatmap.columns; // already top N by frequency
+
+    const getCellPct = (sectionName: string, competencyId: number) => {
+      const matches = (competencyHeatmap.rows as any[]).filter(
+        (r) =>
+          r.sectionName === sectionName && Number(r.competencyId) === Number(competencyId)
+      );
+      if (!matches.length) return null;
+      const nums = matches
+        .map((m) => (m.proficientPct != null ? Number(m.proficientPct) : null))
+        .filter((v) => v != null && !Number.isNaN(v as number)) as number[];
+      if (!nums.length) return null;
+      return Math.round(nums.reduce((a, b) => a + b, 0) / nums.length);
+    };
+
+    const actionFromAvg = (avg: number | null) => {
+      if (avg == null) return 'Maintain' as const;
+      if (avg >= 70) return 'Sustain' as const;
+      if (avg >= 55) return 'Maintain' as const;
+      if (avg >= 40) return 'Reinforce' as const;
+      return 'Priority' as const;
+    };
+
+    const rows = comps.map((c) => {
+      const values = sectionNames.map((sec) => getCellPct(sec, c.id));
+      const nums = values.filter((v): v is number => v != null);
+      const avg = nums.length ? Math.round(nums.reduce((a, b) => a + b, 0) / nums.length) : null;
       return {
-        competency: shortLabel,
-        sectionA: getSectionChildPct(rowsA, c.id),
-        sectionB: getSectionChildPct(rowsB, c.id),
+        competencyId: c.id,
+        competencyName: c.name,
+        values,
+        avg,
+        action: actionFromAvg(avg)
       };
     });
 
-    const sectionAName =
-      sections.find((s: any) => s.id === sectionAId)?.display_name ||
-      sections.find((s: any) => s.id === sectionAId)?.name ||
-      'Section A';
-    const sectionBName =
-      sections.find((s: any) => s.id === sectionBId)?.display_name ||
-      sections.find((s: any) => s.id === sectionBId)?.name ||
-      'Section B';
-    return { data, sectionAName, sectionBName };
-  }, [
-    competencyHeatmap,
-    competencyCompareSections,
-    selectedFrameworkId,
-    allCompetencies,
-    sections,
-  ]);
+    const ranked = rows
+      .filter((r) => r.avg != null)
+      .map((r) => ({ name: r.competencyName, avg: r.avg as number, id: r.competencyId }))
+      .sort((a, b) => a.avg - b.avg);
+
+    const weakest = ranked[0] ?? null;
+    const strongest = ranked.length ? ranked[ranked.length - 1] : null;
+
+    const weakSections =
+      weakest != null
+        ? sectionNames
+            .map((sec, idx) => ({ sectionName: sec, pct: rows.find((r) => r.competencyId === weakest.id)?.values[idx] }))
+            .filter((x): x is { sectionName: string; pct: number } => x.pct != null)
+            .filter((x) => x.pct < 55)
+            .sort((a, b) => a.pct - b.pct)
+            .slice(0, 3)
+        : [];
+
+    const recommendations = ranked.slice(0, 3).map((r) => {
+      const tone = r.avg < 45 ? 'priority' : r.avg < 55 ? 'reinforce' : 'maintain';
+      const bullets =
+        tone === 'priority'
+          ? [
+              '2 explicit lessons per week for 2–4 weeks',
+              'Sentence-combining + error-analysis practice',
+              'Use short daily checks (5 questions) to track growth',
+              'Reteach the most-missed subskills first'
+            ]
+          : tone === 'reinforce'
+          ? [
+              'Mix spiral review into warm-ups (10 minutes/day)',
+              'Small-group rotations using targeted practice sets',
+              'Use retrieval practice + quick exit tickets',
+              'Reassess after 2 weeks and adjust'
+            ]
+          : [
+              'Maintain current approach; add stretch tasks for top 20%',
+              'Share effective strategies across sections',
+              'Monitor lower quartile students closely',
+              'Keep weekly checks to sustain performance'
+            ];
+      return {
+        title:
+          tone === 'priority'
+            ? `${r.name} — Priority (avg ${r.avg}%)`
+            : tone === 'reinforce'
+            ? `${r.name} — Reinforce (avg ${r.avg}%)`
+            : `${r.name} — Maintain (avg ${r.avg}%)`,
+        avg: r.avg,
+        tone,
+        bullets
+      };
+    });
+
+    return {
+      sectionNames,
+      rows,
+      focus: { weakest: weakest ? { name: weakest.name, avg: weakest.avg } : null, strongest: strongest ? { name: strongest.name, avg: strongest.avg } : null, weakSections },
+      recommendations
+    };
+  }, [competencyHeatmap]);
 
   const loadDashboard = async () => {
     try {
@@ -3950,163 +4158,444 @@ const TeacherDashboard: React.FC = () => {
                   Loading competency data…
                 </p>
               ) : (
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
-                  {/* Competency Health donut */}
-                  <div className="bg-white rounded-xl border border-gray-200 p-6 flex flex-col items-center">
-                    <p className="text-sm font-semibold text-gray-800 mb-4 text-center">Competency Health</p>
-                    {competencyHealthSummary ? (
-                      <>
-                        <div className="relative w-40 h-40">
-                          <ResponsiveContainer width="100%" height="100%">
-                            <PieChart>
-                              <Pie
-                                data={competencyHealthSummary.donutData}
-                                cx="50%"
-                                cy="50%"
-                                innerRadius={36}
-                                outerRadius={64}
-                                paddingAngle={2}
-                                dataKey="value"
-                                startAngle={90}
-                                endAngle={-270}
-                              >
-                                {competencyHealthSummary.donutData.map((entry, index) => (
-                                  <Cell key={`cell-${index}`} fill={entry.color} stroke="#fff" strokeWidth={2} />
-                                ))}
-                              </Pie>
-                              <Tooltip formatter={(value: unknown) => `${value != null ? value : '—'}%`} />
-                            </PieChart>
-                          </ResponsiveContainer>
-                          <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
-                            <span className="text-2xl font-bold text-gray-900">
-                              {competencyHealthSummary.overallPct}%
-                            </span>
-                            <span className="text-xs text-gray-500">Overall</span>
-                          </div>
-                        </div>
-                        <div className="w-full mt-4 space-y-2">
-                          {competencyHealthSummary.donutData.map((d: any) => (
-                            <div key={d.name} className="flex justify-between items-center text-sm">
-                              <span className="text-gray-700 truncate flex-1">{d.name}</span>
-                              <span className="font-medium ml-2" style={{ color: d.color }}>
-                                {d.value}%
-                              </span>
-                            </div>
-                          ))}
-                        </div>
-                      </>
-                    ) : (
-                      <p className="text-sm text-gray-500 py-8 text-center">
-                        No competency data for the selected filters.
+                <>
+                  {competencySnapshot && (
+                    <div className="mb-4 bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm text-slate-700">
+                      <strong className="text-slate-900">Competency Snapshot:</strong>{' '}
+                      <span>
+                        <span className="font-semibold text-rose-700">
+                          {competencySnapshot.weakest.name} (avg {competencySnapshot.weakest.avg}%)
+                        </span>{' '}
+                        is the weakest competency across all sections
+                        {competencySnapshot.weakest.minSection && (
+                          <>
+                            {' '}
+                            —{' '}
+                            <span className="font-semibold text-rose-700">
+                              {competencySnapshot.weakest.minSection} at {Math.round(competencySnapshot.weakest.min)}%
+                            </span>{' '}
+                            {competencySnapshot.weakest.min < 45 ? 'is critical.' : 'needs attention.'}
+                          </>
+                        )}
+                        {' '}
+                        <span className="font-semibold text-emerald-700">
+                          {competencySnapshot.strongest.name} (avg {competencySnapshot.strongest.avg}%)
+                        </span>{' '}
+                        is your strongest. Select 2 sections above to see a side‑by‑side radar comparison.
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+                    {/* % Proficient by Competency — Grouped by Section */}
+                    <div className="bg-white rounded-xl border border-gray-200 p-6">
+                      <p className="text-sm font-semibold text-gray-800 mb-1">
+                        % Proficient by Competency — Grouped by Section
                       </p>
-                    )}
+                      <p className="text-xs text-gray-500 mb-3">
+                        Each group is one competency; bars are sections.
+                      </p>
+                      {competencyGroupedBySection.data.length > 0 &&
+                      competencyGroupedBySection.sections.length > 0 ? (
+                        <div className="h-72">
+                          <ResponsiveContainer width="100%" height="100%">
+                            <BarChart data={competencyGroupedBySection.data}>
+                              <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
+                              <XAxis dataKey="competency" tick={{ fontSize: 10 }} interval={0} height={50} />
+                              <YAxis domain={[0, 100]} tick={{ fontSize: 10 }} />
+                              <Tooltip
+                                formatter={(value: unknown, name: unknown) => [
+                                  value == null ? '—' : `${value}%`,
+                                  String(name)
+                                ]}
+                                contentStyle={{
+                                  backgroundColor: 'white',
+                                  border: '1px solid #e5e7eb',
+                                  fontSize: 11
+                                }}
+                              />
+                              <Legend wrapperStyle={{ fontSize: 10 }} />
+                              {competencyGroupedBySection.sections.slice(0, 6).map((sec, idx) => (
+                                <Bar
+                                  key={sec}
+                                  dataKey={sec}
+                                  fill={COLORS[idx % COLORS.length]}
+                                  radius={[4, 4, 0, 0]}
+                                />
+                              ))}
+                            </BarChart>
+                          </ResponsiveContainer>
+                        </div>
+                      ) : (
+                        <p className="text-sm text-gray-500 py-8 text-center">
+                          No competency heatmap data for the selected filters.
+                        </p>
+                      )}
+                    </div>
+
+                    {/* Competency Radar — All Sections (compare 2 sections) */}
+                    <div className="bg-white rounded-xl border border-gray-200 p-6">
+                      <p className="text-sm font-semibold text-gray-800 mb-2">
+                        Competency Radar — All Sections
+                      </p>
+                      <p className="text-xs text-gray-500 mb-3">
+                        Compare section proficiency across key competencies.
+                      </p>
+                      {competencyRadarData.data.length > 0 &&
+                      competencyRadarData.sectionNames.length > 0 ? (
+                        <div className="h-64">
+                          <ResponsiveContainer width="100%" height="100%">
+                            <RadarChart
+                              data={competencyRadarData.data}
+                              margin={{ top: 48, right: 20, left: 10, bottom: 10 }}
+                            >
+                              <PolarGrid />
+                              <PolarAngleAxis dataKey="competency" tick={{ fontSize: 11, dy: 6 }} />
+                              <PolarRadiusAxis angle={90} domain={[0, 100]} tick={{ fontSize: 10 }} />
+                              {competencyRadarData.sectionNames.map((sec, idx) => (
+                                <Radar
+                                  key={sec}
+                                  name={sec}
+                                  dataKey={sec}
+                                  stroke={COLORS[idx % COLORS.length]}
+                                  fill={COLORS[idx % COLORS.length]}
+                                  fillOpacity={0.12}
+                                  strokeWidth={2}
+                                  connectNulls
+                                />
+                              ))}
+                              <Legend />
+                              <Tooltip />
+                            </RadarChart>
+                          </ResponsiveContainer>
+                        </div>
+                      ) : (
+                        <p className="text-sm text-gray-500 py-8 text-center">
+                          No competency heatmap data available for the selected filters.
+                        </p>
+                      )}
+                    </div>
                   </div>
 
-                  {/* Competency Radar: Section A vs Section B */}
-                  <div className="bg-white rounded-xl border border-gray-200 p-6">
-                    <p className="text-sm font-semibold text-gray-800 mb-2">
-                      {competencyCompareSections.length === 2
-                        ? `${competencyRadarData.sectionAName} vs ${competencyRadarData.sectionBName} — Competency Radar`
-                        : 'Competency Radar'}
-                    </p>
-                    {competencyCompareSections.length === 2 &&
-                    competencyRadarData.data.length > 0 ? (
-                      <div className="h-64">
-                        <ResponsiveContainer width="100%" height="100%">
-                          <RadarChart
-                            data={competencyRadarData.data}
-                            margin={{ top: 20, right: 30, left: 20, bottom: 10 }}
-                          >
-                            <PolarGrid />
-                            <PolarAngleAxis dataKey="competency" tick={{ fontSize: 11 }} />
-                            <PolarRadiusAxis angle={90} domain={[0, 100]} tick={{ fontSize: 10 }} />
-                            <Radar
-                              name={competencyRadarData.sectionAName}
-                              dataKey="sectionA"
-                              stroke="#4fc3f7"
-                              fill="#4fc3f7"
-                              fillOpacity={0.3}
-                              strokeWidth={2}
-                            />
-                            <Radar
-                              name={competencyRadarData.sectionBName}
-                              dataKey="sectionB"
-                              stroke="#f06292"
-                              fill="#f06292"
-                              fillOpacity={0.3}
-                              strokeWidth={2}
-                            />
-                            <Legend />
-                            <Tooltip />
-                          </RadarChart>
-                        </ResponsiveContainer>
+                  {/* Competency × Section Matrix + Teaching Recommendations */}
+                  {competencySectionMatrix && (
+                    <div className="mt-6 space-y-4">
+                      <div className="bg-white rounded-xl border border-gray-200 p-5 shadow-sm">
+                        <div className="flex items-center justify-between gap-4 mb-3">
+                          <div>
+                            <h3 className="text-sm font-semibold text-gray-900">
+                              Competency × Section Matrix — with Teaching Actions
+                            </h3>
+                            <p className="text-xs text-gray-500">
+                              % Proficient by competency (rows) across sections (columns). Avg is across sections.
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="overflow-x-auto">
+                          <table className="min-w-full text-xs">
+                            <thead>
+                              <tr className="bg-gray-50 border-y border-gray-200">
+                                <th className="px-3 py-2 text-left font-semibold text-gray-700 whitespace-nowrap">
+                                  Competency
+                                </th>
+                                {competencySectionMatrix.sectionNames.map((sec) => (
+                                  <th
+                                    key={sec}
+                                    className="px-3 py-2 text-center font-semibold text-gray-700 whitespace-nowrap"
+                                    title={sec}
+                                  >
+                                    {sec}
+                                  </th>
+                                ))}
+                                <th className="px-3 py-2 text-center font-semibold text-gray-700 whitespace-nowrap">
+                                  Avg
+                                </th>
+                                <th className="px-3 py-2 text-center font-semibold text-gray-700 whitespace-nowrap">
+                                  Action
+                                </th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-gray-100">
+                              {competencySectionMatrix.rows.map((row, idx) => {
+                                const pillClassForPct = (pct: number | null) => {
+                                  let cls =
+                                    'inline-flex items-center justify-center min-w-[40px] px-2 py-0.5 rounded-md text-[11px] font-semibold';
+                                  if (pct == null) return `${cls} bg-gray-50 text-gray-400`;
+                                  if (pct >= 70) return `${cls} bg-emerald-50 text-emerald-700`;
+                                  if (pct >= 55) return `${cls} bg-sky-50 text-sky-700`;
+                                  if (pct >= 40) return `${cls} bg-amber-50 text-amber-700`;
+                                  return `${cls} bg-rose-50 text-rose-700`;
+                                };
+
+                                const actionChip =
+                                  row.action === 'Sustain'
+                                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                    : row.action === 'Maintain'
+                                    ? 'bg-sky-50 text-sky-700 border-sky-200'
+                                    : row.action === 'Reinforce'
+                                    ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                    : 'bg-rose-50 text-rose-700 border-rose-200';
+
+                                const actionLabel =
+                                  row.action === 'Sustain'
+                                    ? '✓ Sustain'
+                                    : row.action === 'Maintain'
+                                    ? '↗ Maintain'
+                                    : row.action === 'Reinforce'
+                                    ? '↗ Reinforce'
+                                    : '⚑ Priority';
+
+                                return (
+                                  <tr key={row.competencyId} className={idx % 2 === 0 ? 'bg-white' : 'bg-gray-50/40'}>
+                                    <td className="px-3 py-2 text-sm font-semibold text-gray-900 whitespace-nowrap">
+                                      {row.competencyName}
+                                    </td>
+                                    {row.values.map((pct, i) => (
+                                      <td key={`${row.competencyId}-${i}`} className="px-3 py-2 text-center">
+                                        <span className={pillClassForPct(pct)}>
+                                          {pct == null ? '—' : `${pct}%`}
+                                        </span>
+                                      </td>
+                                    ))}
+                                    <td className="px-3 py-2 text-center">
+                                      <span className={pillClassForPct(row.avg)}>
+                                        {row.avg == null ? '—' : `${row.avg}%`}
+                                      </span>
+                                    </td>
+                                    <td className="px-3 py-2 text-center">
+                                      <span className={`inline-flex items-center px-2 py-0.5 rounded-full border text-[11px] font-semibold ${actionChip}`}>
+                                        {actionLabel}
+                                      </span>
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+
+                        {/* Instructional focus */}
+                        <div className="mt-4 bg-slate-50 border border-slate-200 rounded-lg p-3 text-sm text-slate-700">
+                          <div className="font-semibold text-slate-900 mb-1">Instructional Focus</div>
+                          <ul className="text-xs text-slate-700 list-disc pl-5 space-y-1">
+                            {competencySectionMatrix.focus.weakest && (
+                              <li>
+                                <span className="font-semibold text-rose-700">
+                                  Weakest competency: {competencySectionMatrix.focus.weakest.name}
+                                </span>{' '}
+                                — baseline {competencySectionMatrix.focus.weakest.avg}%.
+                              </li>
+                            )}
+                            {competencySectionMatrix.focus.strongest && (
+                              <li>
+                                <span className="font-semibold text-emerald-700">
+                                  Strongest competency: {competencySectionMatrix.focus.strongest.name}
+                                </span>{' '}
+                                — maintain and add enrichment for top performers.
+                              </li>
+                            )}
+                            {competencySectionMatrix.focus.weakSections.length > 0 && competencySectionMatrix.focus.weakest && (
+                              <li>
+                                Sections below 55% in {competencySectionMatrix.focus.weakest.name}:{' '}
+                                <span className="font-semibold">
+                                  {competencySectionMatrix.focus.weakSections
+                                    .map((s) => `${s.sectionName} (${s.pct}%)`)
+                                    .join(' · ')}
+                                </span>
+                                .
+                              </li>
+                            )}
+                          </ul>
+                        </div>
                       </div>
-                    ) : (
-                      <p className="text-sm text-gray-500 py-8 text-center">
-                        Select 2 sections in the filters above to compare in the radar chart.
-                      </p>
-                    )}
-                  </div>
-                </div>
+
+                      {/* Competency-Based Teaching Recommendations */}
+                      <div className="bg-white rounded-xl border border-gray-200 p-5 shadow-sm">
+                        <h3 className="text-sm font-semibold text-gray-900 mb-3">
+                          Competency‑Based Teaching Recommendations
+                        </h3>
+                        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+                          {competencySectionMatrix.recommendations.map((rec) => {
+                            const border =
+                              rec.tone === 'priority'
+                                ? 'border-rose-200'
+                                : rec.tone === 'reinforce'
+                                ? 'border-amber-200'
+                                : 'border-sky-200';
+                            const title =
+                              rec.tone === 'priority'
+                                ? 'text-rose-800'
+                                : rec.tone === 'reinforce'
+                                ? 'text-amber-800'
+                                : 'text-sky-800';
+                            const bg =
+                              rec.tone === 'priority'
+                                ? 'bg-rose-50/40'
+                                : rec.tone === 'reinforce'
+                                ? 'bg-amber-50/40'
+                                : 'bg-sky-50/40';
+                            return (
+                              <div key={rec.title} className={`rounded-xl border ${border} ${bg} p-4`}>
+                                <div className={`text-sm font-semibold mb-2 ${title}`}>{rec.title}</div>
+                                <ul className="text-xs text-gray-700 list-disc pl-5 space-y-1">
+                                  {rec.bullets.map((b) => (
+                                    <li key={b}>{b}</li>
+                                  ))}
+                                </ul>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </>
               )}
             </div>
 
-            {/* Reuse competency bar chart by framework */}
-            <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-sm">
-              <div className="flex items-center justify-between gap-4 mb-3">
-                <p className="text-sm font-semibold text-gray-900">
-                  Competency bar chart by framework
+            {/* Competency Overview (expandable hierarchy; parent score derived from children) */}
+            <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
+              <div className="p-4 pb-2">
+                <h3 className="text-lg font-bold text-gray-900">Competency Overview</h3>
+                <p className="text-sm text-gray-500">
+                  Expand a parent competency to view child competencies. Parent % is derived from child results.
                 </p>
               </div>
+
               {competencyMasteryLoading ? (
-                <p className="text-sm text-gray-500 py-8 text-center">
-                  Loading competency data…
-                </p>
-              ) : masteryForFramework.length > 0 ? (
-                <div className="overflow-x-auto">
-                  <div className="min-w-[520px] flex flex-col gap-4">
-                    {masteryForFramework
-                      .sort((a: any, b: any) =>
-                        (a.competency_code || '').localeCompare(b.competency_code || '')
-                      )
-                      .map((c: any) => {
-                        const pct = getCompetencyPct(c);
-                        const color =
-                          pct >= 70 ? '#22c55e' : pct >= 50 ? '#f97316' : '#ef4444';
-                        return (
-                          <div key={c.competency_id} className="flex items-center gap-3">
-                            <div
-                              className="w-40 flex-shrink-0 text-xs text-gray-600 truncate"
-                              title={c.competency_name}
-                            >
-                              {c.competency_code || c.competency_name}
-                            </div>
-                            <div className="flex-1 flex items-center gap-2">
-                              <div className="flex-1 h-4 rounded overflow-hidden bg-gray-100">
-                                <div
-                                  className="h-full rounded transition-all min-w-[2px]"
-                                  style={{
-                                    width: `${Math.min(100, pct)}%`,
-                                    backgroundColor: color,
-                                  }}
-                                />
-                              </div>
-                              <span
-                                className="text-sm font-medium w-10 text-right"
-                                style={{ color }}
-                              >
-                                {pct.toFixed(0)}%
-                              </span>
-                            </div>
-                          </div>
-                        );
-                      })}
-                  </div>
-                </div>
+                <p className="text-sm text-gray-500 py-8 text-center">Loading competency data…</p>
+              ) : masteryForFramework.length === 0 || selectedFrameworkId == null ? (
+                <p className="text-sm text-gray-500 py-8 text-center">No competency data for the selected filters.</p>
               ) : (
-                <p className="text-sm text-gray-500 py-8 text-center">
-                  No competency data for the selected filters.
-                </p>
+                (() => {
+                  type TreeNode = { competency: { id: number; name?: string; code?: string }; children: TreeNode[] };
+                  const idSet = new Set<number>(masteryForFramework.map((m: any) => Number(m.competency_id)));
+
+                  const buildTree = (parentId: number): TreeNode[] => {
+                    return allCompetencies
+                      .filter((c) => (c.parent_id ?? 0) === parentId && idSet.has(Number(c.id)))
+                      .sort((a, b) => (a.code || '').localeCompare(b.code || ''))
+                      .map((c) => ({
+                        competency: { id: c.id, name: c.name, code: c.code },
+                        children: buildTree(c.id)
+                      }));
+                  };
+
+                  const framework = allCompetencies.find((c) => c.id === selectedFrameworkId);
+                  const rootChildren = buildTree(selectedFrameworkId);
+
+                  const toggleOverview = (id: number) => {
+                    setCompetencyOverviewExpanded((prev) => {
+                      const next = new Set(prev);
+                      if (next.has(id)) next.delete(id);
+                      else next.add(id);
+                      return next;
+                    });
+                  };
+
+                  const scoreBg = (pct: number) =>
+                    pct >= 75
+                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                      : pct >= 50
+                      ? 'bg-amber-50 text-amber-700 border-amber-200'
+                      : 'bg-rose-50 text-rose-700 border-rose-200';
+
+                  const renderRow = (node: TreeNode, depth: number, rowIndex: { current: number }): React.ReactNode => {
+                    const c = node.competency;
+                    const pct = getDerivedCompetencyPct(c.id, masteryForFramework);
+                    const hasChildren = node.children.length > 0;
+                    const isExpanded = competencyOverviewExpanded.has(c.id);
+                    const isEven = rowIndex.current++ % 2 === 0;
+                    return (
+                      <React.Fragment key={c.id}>
+                        <tr className={isEven ? 'bg-white' : 'bg-gray-50/50'} style={{ borderBottom: '1px solid #f3f4f6' }}>
+                          <td className="py-3 px-4 text-gray-800 align-middle">
+                            <div className="flex items-center gap-1" style={{ paddingLeft: depth * 20 }}>
+                              {hasChildren ? (
+                                <button
+                                  type="button"
+                                  onClick={() => toggleOverview(c.id)}
+                                  className="p-0.5 rounded hover:bg-gray-200 text-gray-600"
+                                  aria-label={isExpanded ? 'Collapse' : 'Expand'}
+                                >
+                                  {isExpanded ? (
+                                    <ChevronDown className="h-4 w-4 shrink-0" />
+                                  ) : (
+                                    <ChevronRight className="h-4 w-4 shrink-0" />
+                                  )}
+                                </button>
+                              ) : (
+                                <span className="w-5 inline-block" />
+                              )}
+                              <span className="font-medium text-gray-900">{c.name || c.code || '—'}</span>
+                              {c.code && (
+                                <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-gray-200 text-gray-700">
+                                  {c.code}
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="py-3 px-4 text-center align-middle">
+                            <span className={`inline-block px-3 py-1 rounded-full border text-sm font-semibold ${scoreBg(pct)}`}>
+                              {pct}%
+                            </span>
+                          </td>
+                        </tr>
+                        {hasChildren && isExpanded && node.children.map((child) => renderRow(child, depth + 1, rowIndex))}
+                      </React.Fragment>
+                    );
+                  };
+
+                  const rowIndex = { current: 0 };
+                  const overallPct = getDerivedCompetencyPct(selectedFrameworkId, masteryForFramework);
+                  const frameworkExpanded = competencyOverviewExpanded.has(selectedFrameworkId);
+
+                  return (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-sm">
+                        <thead>
+                          <tr className="bg-gray-600 text-white">
+                            <th className="text-left py-3 px-4 font-semibold">Competency</th>
+                            <th className="text-center py-3 px-4 font-semibold w-28">Score %</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          <tr className="bg-white border-b border-gray-100">
+                            <td className="py-3 px-4 text-gray-800 align-middle">
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => toggleOverview(selectedFrameworkId)}
+                                  className="p-0.5 rounded hover:bg-gray-200 text-gray-600"
+                                  aria-label={frameworkExpanded ? 'Collapse' : 'Expand'}
+                                >
+                                  {frameworkExpanded ? (
+                                    <ChevronDown className="h-4 w-4 shrink-0" />
+                                  ) : (
+                                    <ChevronRight className="h-4 w-4 shrink-0" />
+                                  )}
+                                </button>
+                                <span className="font-medium text-gray-900">{framework?.name ?? 'Framework'}</span>
+                                {framework?.code && (
+                                  <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-gray-200 text-gray-700">
+                                    {framework.code}
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+                            <td className="py-3 px-4 text-center align-middle">
+                              <span className={`inline-block px-3 py-1 rounded-full border text-sm font-semibold ${scoreBg(overallPct)}`}>
+                                {overallPct}%
+                              </span>
+                            </td>
+                          </tr>
+                          {frameworkExpanded && rootChildren.map((node) => renderRow(node, 1, rowIndex))}
+                        </tbody>
+                      </table>
+                    </div>
+                  );
+                })()
               )}
             </div>
           </div>
