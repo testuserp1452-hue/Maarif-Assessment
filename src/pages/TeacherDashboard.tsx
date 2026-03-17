@@ -2863,7 +2863,7 @@ const TeacherDashboard: React.FC = () => {
             <div className="bg-white rounded-lg shadow p-6">
               <div className="flex items-center justify-between mb-4">
                 <div>
-                  <h2 className="text-xl font-bold text-gray-900">Growth Over Time</h2>
+                  <h2 className="text-xl font-bold text-gray-900">Growth Trajectory — All Sections</h2>
                   <p className="text-sm text-gray-600 mt-1">
                     Growth Metric Score progression across assessment periods for your assigned grades.
                   </p>
@@ -2911,6 +2911,369 @@ const TeacherDashboard: React.FC = () => {
                 />
               )}
             </div>
+
+            {/* Growth & Progress layout (matches reference) */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              {/* Left: EOY + growth list */}
+              <div className="bg-white border border-gray-200 rounded-xl p-5 shadow-sm">
+                <div className="flex items-center justify-between mb-3">
+                  <h3 className="text-sm font-semibold text-gray-900">EOY Score · Growth by Section</h3>
+                  {(() => {
+                    const growthValues = sectionPerformanceSummary.rows
+                      .map((r: any) => r.growth)
+                      .filter((g: any) => g != null && !Number.isNaN(Number(g))) as number[];
+                    const avgGrowth =
+                      growthValues.length > 0
+                        ? Math.round(growthValues.reduce((a, b) => a + b, 0) / growthValues.length)
+                        : null;
+                    return (
+                      <div className="text-xs text-gray-500">
+                        <span className="font-semibold text-gray-900">
+                          {avgGrowth != null ? `${avgGrowth > 0 ? '+' : ''}${avgGrowth}` : '—'}
+                        </span>{' '}
+                        Avg Growth (filtered)
+                      </div>
+                    );
+                  })()}
+                </div>
+                <div className="divide-y divide-gray-100">
+                  {[...sectionPerformanceSummary.rows]
+                    .sort((a: any, b: any) => (b.growth ?? -999) - (a.growth ?? -999))
+                    .map((r: any, idx: number) => {
+                      const growthPill =
+                        r.growth == null
+                          ? 'bg-gray-50 text-gray-600 border-gray-200'
+                          : r.growth >= 18
+                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                          : r.growth >= 12
+                          ? 'bg-sky-50 text-sky-700 border-sky-200'
+                          : r.growth >= 0
+                          ? 'bg-amber-50 text-amber-700 border-amber-200'
+                          : 'bg-rose-50 text-rose-700 border-rose-200';
+
+                      const scorePill =
+                        r.eoyAvg == null
+                          ? 'bg-gray-50 text-gray-600 border-gray-200'
+                          : 'bg-slate-50 text-slate-700 border-slate-200';
+
+                      return (
+                        <div
+                          key={r.sectionName}
+                          className={`py-2.5 ${idx === 0 ? 'pt-0' : ''}`}
+                        >
+                          <div className="flex items-center justify-between gap-3">
+                            <div className="min-w-0">
+                              <div className="text-sm font-semibold text-gray-900 truncate">
+                                {r.sectionName}
+                              </div>
+                              <div className="text-[11px] text-gray-500">
+                                EOY{' '}
+                                {r.eoyAvg != null ? (
+                                  <span className="font-semibold text-gray-700">{r.eoyAvg}</span>
+                                ) : (
+                                  '—'
+                                )}{' '}
+                                · Growth{' '}
+                                {r.growth != null ? (
+                                  <span className="font-semibold text-gray-700">
+                                    {r.growth > 0 ? '+' : ''}
+                                    {r.growth}
+                                  </span>
+                                ) : (
+                                  '—'
+                                )}
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-2 shrink-0">
+                              <span
+                                className={`inline-flex items-center justify-center min-w-[46px] px-2 py-0.5 rounded-full border text-xs font-semibold ${scorePill}`}
+                                title="EOY average score"
+                              >
+                                {r.eoyAvg != null ? r.eoyAvg : '—'}
+                              </span>
+                              <span
+                                className={`inline-flex items-center justify-center min-w-[46px] px-2 py-0.5 rounded-full border text-xs font-semibold ${growthPill}`}
+                                title="BOY→EOY growth"
+                              >
+                                {r.growth != null ? `${r.growth > 0 ? '+' : ''}${r.growth}` : '—'}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                </div>
+              </div>
+
+              {/* Right: Band shift + YoY directly under it */}
+              <div className="space-y-4">
+                <div className="bg-white border border-gray-200 rounded-xl p-5 shadow-sm">
+                  <h3 className="text-sm font-semibold text-gray-900 mb-2">BOY → EOY Band Shift</h3>
+                  {!bandShift ? (
+                    <div className="text-sm text-gray-500">Not enough BOY/EOY data to compute band shift.</div>
+                  ) : (
+                    <>
+                      <div className="space-y-3">
+                        {[bandShift.earlier, bandShift.later].map((cohort: any, idx: number) => (
+                          <div key={idx}>
+                            <div className="flex items-center justify-between text-[11px] text-gray-600 mb-1">
+                              <span>
+                                {cohort.label} · Avg{' '}
+                                <span className="font-semibold text-gray-900">{cohort.avg}</span>
+                              </span>
+                            </div>
+                            <div className="flex h-3 rounded-full overflow-hidden bg-gray-100">
+                              {cohort.bands.map((v: number, i: number) => (
+                                <div
+                                  key={BAND_LABELS[i]}
+                                  style={{
+                                    width: `${v}%`,
+                                    backgroundColor: BAND_COLORS[BAND_LABELS[i]]
+                                  }}
+                                  title={`${BAND_LABELS[i]}: ${v}%`}
+                                />
+                              ))}
+                            </div>
+                            <div className="mt-1 grid grid-cols-5 gap-1 text-[10px] text-gray-500">
+                              {cohort.bands.map((v: number, i: number) => (
+                                <div key={`${idx}-${i}`} className="text-center">
+                                  {v}%
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+
+                      {(() => {
+                        const earlierBeg = bandShift.earlier.bands[0];
+                        const laterBeg = bandShift.later.bands[0];
+                        const earlierProfPlus = bandShift.earlier.bands[3] + bandShift.earlier.bands[4];
+                        const laterProfPlus = bandShift.later.bands[3] + bandShift.later.bands[4];
+                        const begDelta = laterBeg - earlierBeg;
+                        const profDelta = laterProfPlus - earlierProfPlus;
+                        const improved = profDelta > 0 && begDelta < 0;
+                        return (
+                          <div className="mt-3 text-xs text-gray-700">
+                            Beginning{' '}
+                            <span className={begDelta < 0 ? 'text-emerald-700' : begDelta > 0 ? 'text-rose-700' : ''}>
+                              {begDelta < 0 ? '↓' : begDelta > 0 ? '↑' : '→'} {Math.abs(begDelta)}%
+                            </span>{' '}
+                            · Proficient+{' '}
+                            <span className={profDelta > 0 ? 'text-emerald-700' : profDelta < 0 ? 'text-rose-700' : ''}>
+                              {profDelta > 0 ? '↑' : profDelta < 0 ? '↓' : '→'} {Math.abs(profDelta)}%
+                            </span>{' '}
+                            — {improved ? 'strong overall class improvement this year.' : 'mixed performance change.'}
+                          </div>
+                        );
+                      })()}
+                    </>
+                  )}
+                </div>
+
+                <div className="bg-white border border-gray-200 rounded-xl p-5 shadow-sm">
+                  <h3 className="text-sm font-semibold text-gray-900 mb-3">YoY Growth by Section</h3>
+                  {(() => {
+                    const rows = [...sectionPerformanceSummary.rows].sort((a: any, b: any) => (b.growth ?? -999) - (a.growth ?? -999));
+                    const max = Math.max(1, ...rows.map((r: any) => Math.max(0, Number(r.growth ?? 0))));
+                    const barColors = ['bg-sky-400', 'bg-violet-400', 'bg-emerald-400', 'bg-teal-400', 'bg-pink-400', 'bg-amber-400'];
+                    return (
+                      <div className="space-y-3">
+                        {rows.map((r: any, idx: number) => {
+                          const g = r.growth != null ? Number(r.growth) : null;
+                          const pct = g == null ? 0 : Math.round((Math.max(0, g) / max) * 100);
+                          return (
+                            <div key={r.sectionName} className="space-y-1">
+                              <div className="flex items-center justify-between text-xs">
+                                <span className="font-semibold text-gray-800">{r.sectionName}</span>
+                                <span className="font-semibold text-gray-900">{g == null ? '—' : `${g > 0 ? '+' : ''}${g}`}</span>
+                              </div>
+                              <div className="h-2.5 w-full bg-gray-100 rounded-full overflow-hidden">
+                                <div className={`h-full ${barColors[idx % barColors.length]} rounded-full`} style={{ width: `${pct}%` }} />
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    );
+                  })()}
+                </div>
+              </div>
+            </div>
+
+            <div className="bg-white border border-gray-200 rounded-xl p-5 shadow-sm">
+              <div className="flex items-center justify-between mb-3">
+                <h3 className="text-sm font-semibold text-gray-900">Section Performance Breakdown</h3>
+                <p className="text-xs text-gray-500">BOY/EOY from reports · Prof+/Completion from roster & submissions</p>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="min-w-full text-xs">
+                  <thead>
+                    <tr className="bg-gray-50 border-y border-gray-200">
+                      <th className="px-3 py-2 text-left font-semibold text-gray-700 whitespace-nowrap">Section</th>
+                      <th className="px-3 py-2 text-right font-semibold text-gray-700 whitespace-nowrap">Students</th>
+                      <th className="px-3 py-2 text-right font-semibold text-gray-700 whitespace-nowrap">BOY Avg</th>
+                      <th className="px-3 py-2 text-right font-semibold text-gray-700 whitespace-nowrap">EOY Avg</th>
+                      <th className="px-3 py-2 text-right font-semibold text-gray-700 whitespace-nowrap">Growth</th>
+                      <th className="px-3 py-2 text-right font-semibold text-gray-700 whitespace-nowrap">Proficient+</th>
+                      <th className="px-3 py-2 text-right font-semibold text-gray-700 whitespace-nowrap">Completion</th>
+                      <th className="px-3 py-2 text-right font-semibold text-gray-700 whitespace-nowrap">vs School Avg</th>
+                      <th className="px-3 py-2 text-left font-semibold text-gray-700 whitespace-nowrap">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100">
+                    {(() => {
+                      const rows = sectionPerformanceSummary.rows as any[];
+                      const growthValues = rows
+                        .map(r => r.growth)
+                        .filter((g: any) => g != null && !Number.isNaN(Number(g))) as number[];
+                      const avgGrowth =
+                        growthValues.length > 0
+                          ? Math.round(growthValues.reduce((a, b) => a + b, 0) / growthValues.length)
+                          : null;
+                      return rows.map((r, idx) => {
+                        const delta = avgGrowth != null && r.growth != null ? Math.round(Number(r.growth) - avgGrowth) : null;
+                        const action = r.action as string | null;
+                        const actionCls =
+                          action === 'Maintain'
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            : action === 'Urgent'
+                            ? 'bg-rose-50 text-rose-700 border-rose-200'
+                            : action === 'Priority'
+                            ? 'bg-fuchsia-50 text-fuchsia-700 border-fuchsia-200'
+                            : 'bg-sky-50 text-sky-700 border-sky-200';
+                        const actionIcon =
+                          action === 'Maintain' ? '✓' : action === 'Priority' ? '⚑' : action === 'Urgent' ? '⚑' : '↗';
+                        const growthChip =
+                          r.growth == null
+                            ? 'bg-gray-50 text-gray-600 border-gray-200'
+                            : Number(r.growth) >= 18
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            : Number(r.growth) >= 12
+                            ? 'bg-sky-50 text-sky-700 border-sky-200'
+                            : 'bg-amber-50 text-amber-700 border-amber-200';
+                        const profChip =
+                          r.profPlusPct == null
+                            ? 'bg-gray-50 text-gray-600 border-gray-200'
+                            : 'bg-sky-50 text-sky-700 border-sky-200';
+                        const completionChip =
+                          r.completionPct == null
+                            ? 'bg-gray-50 text-gray-600 border-gray-200'
+                            : Number(r.completionPct) < 70
+                            ? 'bg-amber-50 text-amber-700 border-amber-200'
+                            : 'bg-emerald-50 text-emerald-700 border-emerald-200';
+                        const deltaChip =
+                          delta == null
+                            ? 'bg-gray-50 text-gray-600 border-gray-200'
+                            : delta >= 0
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            : 'bg-rose-50 text-rose-700 border-rose-200';
+                        return (
+                          <tr key={r.sectionName} className={idx % 2 === 0 ? 'bg-gray-50/40' : ''}>
+                            <td className="px-3 py-2 font-semibold text-gray-900 whitespace-nowrap">{r.sectionName}</td>
+                            <td className="px-3 py-2 text-right text-gray-700">{r.students}</td>
+                            <td className="px-3 py-2 text-right font-mono text-gray-900">{r.boyAvg ?? '—'}</td>
+                            <td className="px-3 py-2 text-right font-mono text-gray-900">{r.eoyAvg ?? '—'}</td>
+                            <td className="px-3 py-2 text-right">
+                              <span className={`inline-flex items-center justify-center min-w-[40px] px-2 py-0.5 rounded-full border text-[11px] font-semibold ${growthChip}`}>
+                                {r.growth != null ? `${r.growth > 0 ? '+' : ''}${r.growth}` : '—'}
+                              </span>
+                            </td>
+                            <td className="px-3 py-2 text-right">
+                              <span className={`inline-flex items-center justify-center min-w-[40px] px-2 py-0.5 rounded-full border text-[11px] font-semibold ${profChip}`}>
+                                {r.profPlusPct != null ? `${r.profPlusPct}%` : '—'}
+                              </span>
+                            </td>
+                            <td className="px-3 py-2 text-right">
+                              <span className={`inline-flex items-center justify-center min-w-[40px] px-2 py-0.5 rounded-full border text-[11px] font-semibold ${completionChip}`}>
+                                {r.completionPct != null ? `${r.completionPct}%` : '—'}
+                              </span>
+                            </td>
+                            <td className="px-3 py-2 text-right">
+                              <span className={`inline-flex items-center justify-center min-w-[36px] px-2 py-0.5 rounded-full border text-[11px] font-semibold ${deltaChip}`}>
+                                {delta != null ? `${delta > 0 ? '+' : ''}${delta}` : '—'}
+                              </span>
+                            </td>
+                            <td className="px-3 py-2 text-left">
+                              {action ? (
+                                <span className={`inline-flex items-center px-2 py-0.5 rounded-full border text-xs font-semibold ${actionCls}`}>
+                                  {actionIcon} {action}
+                                </span>
+                              ) : (
+                                <span className="text-gray-400">—</span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      });
+                    })()}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            {/* Insights row (3 cards) */}
+            {(() => {
+              const rows = sectionPerformanceSummary.rows.filter((r: any) => r.growth != null) as any[];
+              const growthValues = rows.map(r => Number(r.growth)).filter(n => !Number.isNaN(n));
+              const avgGrowth =
+                growthValues.length > 0 ? growthValues.reduce((a, b) => a + b, 0) / growthValues.length : null;
+              const sorted = [...rows].sort((a, b) => (Number(b.growth) - Number(a.growth)));
+              const leader = sorted[0];
+              const below = avgGrowth == null ? [] : rows.filter(r => Number(r.growth) < avgGrowth - 3);
+              const onTrack = avgGrowth == null ? [] : rows.filter(r => Math.abs(Number(r.growth) - avgGrowth) <= 3);
+
+              return (
+                <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+                  <div className="bg-white border border-rose-200 rounded-xl p-5 shadow-sm">
+                    <div className="text-sm font-semibold text-rose-700 mb-1">⚑ Below-average Growth Sections</div>
+                    <div className="text-xs text-gray-600 mb-2">
+                      {below.length
+                        ? below.map(r => `${r.sectionName} (${r.growth > 0 ? '+' : ''}${r.growth} pts)`).join(' · ')
+                        : 'None flagged for current filters.'}
+                    </div>
+                    <ul className="text-xs text-gray-700 list-disc pl-5 space-y-1">
+                      <li>Increase formative assessment frequency — weekly check-ins</li>
+                      <li>Identify students with &lt;5pt growth for 1-on-1 intervention</li>
+                      <li>Review BOY→EOY instructional coverage gaps</li>
+                      <li>Set incremental +4pt targets per period</li>
+                    </ul>
+                  </div>
+
+                  <div className="bg-white border border-sky-200 rounded-xl p-5 shadow-sm">
+                    <div className="text-sm font-semibold text-sky-700 mb-1">↗ On-Track Sections</div>
+                    <div className="text-xs text-gray-600 mb-2">
+                      {onTrack.length
+                        ? onTrack.map(r => `${r.sectionName} (${r.growth > 0 ? '+' : ''}${r.growth} pts)`).join(' · ')
+                        : '—'}
+                    </div>
+                    <ul className="text-xs text-gray-700 list-disc pl-5 space-y-1">
+                      <li>Maintain pacing and instructional strategies</li>
+                      <li>Introduce stretch activities for top 20%</li>
+                      <li>Share strategies with lower-growth sections</li>
+                      <li>Monitor lower quartile students closely</li>
+                    </ul>
+                  </div>
+
+                  <div className="bg-white border border-emerald-200 rounded-xl p-5 shadow-sm">
+                    <div className="text-sm font-semibold text-emerald-700 mb-1">★ Leading Section</div>
+                    <div className="text-xs text-gray-600 mb-2">
+                      {leader
+                        ? `${leader.sectionName} (${leader.growth > 0 ? '+' : ''}${leader.growth} pts)${
+                            leader.profPlusPct != null ? ` · ${leader.profPlusPct}% Proficient+` : ''
+                          }`
+                        : '—'}
+                    </div>
+                    <ul className="text-xs text-gray-700 list-disc pl-5 space-y-1">
+                      <li>Document and share effective strategies</li>
+                      <li>Use as peer-tutoring / enrichment resource</li>
+                      <li>Consider advanced enrichment pathways</li>
+                      <li>Sustain momentum in later periods</li>
+                    </ul>
+                  </div>
+                </div>
+              );
+            })()}
           </div>
         )}
 
