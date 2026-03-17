@@ -6,10 +6,10 @@ import { Subject } from '../types';
 import Navigation from '../components/Navigation';
 import TeacherSidebar from '../components/TeacherSidebar';
 import { getScoreInterpretation } from '../utils/scoreInterpretation';
-import { 
+import {
   User, BookOpen, TrendingUp, FileText,
   CheckCircle, XCircle, Loader2,
-  Users, Target, X, Search, ChevronLeft, ChevronRight,
+  Users, Target, Search, ChevronLeft, ChevronRight,
   Brain, BarChart as BarChartIcon, Timer, Eye, ChevronDown
 } from 'lucide-react';
 import { 
@@ -26,25 +26,16 @@ interface Student {
   lastName: string;
   username: string;
   grade: { id: number; name: string };
+  gradeSectionId?: number | null;
+  gradeSectionName?: string | null;
+  gradeSection?: { id: number; name: string } | null;
+  grade_section_name?: string | null;
+  studentId?: string | number | null;
   assessmentCount: number;
   averageGrowthMetricScore: number | null;
   maxGrowthMetricScore: number | null;
   minGrowthMetricScore: number | null;
-}
-
-interface ComparisonData {
-  student: {
-    id: number;
-    firstName: string;
-    lastName: string;
-    username: string;
-  };
-  grade: { id: number; name: string };
-  subject: { id: number; name: string };
-  averageGrowthMetric: number;
-  assessmentCount: number;
-  maxGrowthMetric: number;
-  minGrowthMetric: number;
+  yoyGrowth?: number | null;
 }
 
 const COLORS = ['#3B82F6', '#10B981', '#F59E0B', '#EF4444', '#8B5CF6', '#EC4899', '#06B6D4'];
@@ -76,9 +67,15 @@ const TeacherDashboard: React.FC = () => {
   // New states for analytical dashboard
   const [students, setStudents] = useState<Student[]>([]);
   const [loadingStudents, setLoadingStudents] = useState(false);
-  const [comparisonData, setComparisonData] = useState<ComparisonData[]>([]);
   const [selectedStudents, setSelectedStudents] = useState<number[]>([]);
   const [studentReports, setStudentReports] = useState<Record<number, any[]>>({});
+  const [studentSubtab, setStudentSubtab] = useState<'roster' | 'profile' | 'compare'>('roster');
+  const [studentRosterQuery, setStudentRosterQuery] = useState('');
+  const [studentRosterBand, setStudentRosterBand] = useState<string>('All Bands');
+  const [studentRosterPage, setStudentRosterPage] = useState(1);
+  const [compareStudentAId, setCompareStudentAId] = useState<number | null>(null);
+  const [compareStudentBId, setCompareStudentBId] = useState<number | null>(null);
+  const [compareStudentReports, setCompareStudentReports] = useState<Record<number, any | null>>({});
   const initialTab = (searchParams.get('tab') as 'overview' | 'reports' | 'students' | 'competencies' | 'dok' | 'lexile' | 'growth' | null) || 'overview';
   const [activeView, setActiveView] = useState<'overview' | 'reports' | 'students' | 'competencies' | 'dok' | 'lexile' | 'growth'>(initialTab);
   const [searchTerm, setSearchTerm] = useState('');
@@ -147,7 +144,7 @@ const TeacherDashboard: React.FC = () => {
 
   // Single-student profile summary (used in Students tab when exactly one student is selected)
   const [studentProfileReport, setStudentProfileReport] = useState<any | null>(null);
-  const [studentProfileLoading, setStudentProfileLoading] = useState(false);
+  const [, setStudentProfileLoading] = useState(false);
 
   // Load single-student profile report (latest assessment) for Students tab
   useEffect(() => {
@@ -287,9 +284,13 @@ const TeacherDashboard: React.FC = () => {
     if (grades.length > 0) {
       loadStudents();
       loadReports();
-      loadComparisons();
     }
   }, [selectedGrade, selectedSection, selectedSubject, dashboardData]);
+
+  useEffect(() => {
+    // When filters change, keep the student selection coherent with the new roster.
+    clearSelection();
+  }, [selectedGrade, selectedSection, selectedSubject]);
 
   useEffect(() => {
     if (!dashboardData?.assigned_grades?.length) return;
@@ -779,12 +780,26 @@ const TeacherDashboard: React.FC = () => {
         selectedSection ?? undefined,
         selectedSubject || undefined
       );
-      // Map the response to use Growth Metric Score naming
+      // Map the response to use Growth Metric Score naming and normalized section fields
       const mappedStudents = (response.students || []).map((s: any) => ({
-        ...s,
+        id: s.id,
+        firstName: s.firstName,
+        lastName: s.lastName,
+        username: s.username,
+        grade: s.grade,
+        gradeSectionId: s.gradeSectionId ?? null,
+        gradeSectionName: s.gradeSectionName ?? null,
+        gradeSection:
+          s.gradeSectionId != null
+            ? { id: s.gradeSectionId, name: s.gradeSectionName || `Section ${s.gradeSectionId}` }
+            : null,
+        grade_section_name: s.gradeSectionName ?? null,
+        studentId: s.studentId ?? null,
+        assessmentCount: s.assessmentCount,
         averageGrowthMetricScore: s.averageRitScore,
         maxGrowthMetricScore: s.maxRitScore,
-        minGrowthMetricScore: s.minRitScore
+        minGrowthMetricScore: s.minRitScore,
+        yoyGrowth: s.yoyGrowth ?? null,
       }));
       setStudents(mappedStudents);
     } catch (error) {
@@ -814,27 +829,6 @@ const TeacherDashboard: React.FC = () => {
     }
   };
 
-  const loadComparisons = async () => {
-    try {
-      const response = await teacherDashboardAPI.getComparisons({
-        gradeId: selectedGrade ?? undefined,
-        subjectId: selectedSubject || undefined,
-        sectionId: selectedSection ?? undefined
-      });
-      // Map comparison data to use Growth Metric naming
-      const mappedComparisons = (response.comparisons || []).map((c: any) => ({
-        ...c,
-        averageGrowthMetric: c.averageRit,
-        maxGrowthMetric: c.maxRit,
-        minGrowthMetric: c.minRit
-      }));
-      setComparisonData(mappedComparisons);
-    } catch (error) {
-      console.error('Error loading comparisons:', error);
-      setComparisonData([]);
-    }
-  };
-
   useEffect(() => {
     loadReports();
   }, [selectedSubject, selectedPeriod, selectedYear]);
@@ -847,6 +841,74 @@ const TeacherDashboard: React.FC = () => {
       setStudentReports({});
     }
   }, [selectedStudents, selectedGrade, selectedSubject]);
+
+  useEffect(() => {
+    // Do NOT auto-navigate away from the roster when users are checkbox-selecting.
+    // Only enforce valid states when the current subtab becomes impossible.
+    if (selectedStudents.length === 0) {
+      setStudentSubtab('roster');
+      return;
+    }
+    if (studentSubtab === 'profile' && selectedStudents.length !== 1) {
+      setStudentSubtab('roster');
+      return;
+    }
+    if (studentSubtab === 'compare' && selectedStudents.length < 2) {
+      setStudentSubtab('roster');
+      return;
+    }
+  }, [selectedStudents.length, studentSubtab]);
+
+  useEffect(() => {
+    if (studentSubtab !== 'compare') return;
+    const ids = selectedStudents.slice(0, 4);
+    if (ids.length >= 2) {
+      setCompareStudentAId((prev) => (prev && ids.includes(prev) ? prev : ids[0]));
+      setCompareStudentBId((prev) => (prev && ids.includes(prev) ? prev : ids[1]));
+    } else {
+      setCompareStudentAId(null);
+      setCompareStudentBId(null);
+    }
+  }, [studentSubtab, selectedStudents]);
+
+  useEffect(() => {
+    if (studentSubtab !== 'compare') return;
+    const aId = compareStudentAId;
+    const bId = compareStudentBId;
+    const ids = [aId, bId].filter((x): x is number => typeof x === 'number' && Number.isFinite(x));
+    if (ids.length === 0) return;
+
+    let cancelled = false;
+    (async () => {
+      const next: Record<number, any | null> = {};
+      for (const sid of ids) {
+        const list = studentReports[sid] || [];
+        const sorted = [...list].sort((x: any, y: any) => {
+          const dx = x.dateTaken ? new Date(x.dateTaken).getTime() : 0;
+          const dy = y.dateTaken ? new Date(y.dateTaken).getTime() : 0;
+          return dy - dx;
+        });
+        const latest = sorted.find((r: any) => r?.id);
+        if (!latest?.id) {
+          next[sid] = null;
+          continue;
+        }
+        try {
+          const data = await teacherDashboardAPI.getDetailedReport(latest.id, sid);
+          next[sid] = data;
+        } catch {
+          next[sid] = null;
+        }
+      }
+      if (!cancelled) {
+        setCompareStudentReports((prev) => ({ ...prev, ...next }));
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [studentSubtab, compareStudentAId, compareStudentBId, studentReports]);
 
   // ---------------------------------------------------------------------------
   // Dashboard computations (used for design-integrated "My Dashboard" blocks)
@@ -1526,65 +1588,10 @@ const TeacherDashboard: React.FC = () => {
   const clearSelection = () => {
     setSelectedStudents([]);
     setStudentReports({});
+    setStudentSubtab('roster');
   };
 
-  // Prepare chart data for comparison
-  const getComparisonChartData = () => {
-    if (selectedStudents.length === 0 || !selectedSubject) return [];
-
-    const selectedComparisons = comparisonData.filter(c => 
-      selectedStudents.includes(c.student.id) && c.subject.id === selectedSubject
-    );
-
-    return selectedComparisons.map(c => ({
-      name: `${c.student.firstName} ${c.student.lastName}`,
-      averageRit: Math.round(c.averageGrowthMetric),
-      maxRit: c.maxGrowthMetric,
-      minRit: c.minGrowthMetric,
-      assessmentCount: c.assessmentCount
-    }));
-  };
-
-  // Prepare performance over time data
-  const getPerformanceOverTimeData = () => {
-    if (selectedStudents.length === 0) return [];
-
-    const dataMap: Record<string, Record<number, number[]>> = {};
-
-    selectedStudents.forEach(studentId => {
-      const reports = studentReports[studentId] || [];
-      reports.forEach((report: any) => {
-        const dateKey = report.dateTaken ? new Date(report.dateTaken).toLocaleDateString('en-US', { 
-          month: 'short', 
-          day: 'numeric' 
-        }) : 'Unknown';
-        
-        if (!dataMap[dateKey]) {
-          dataMap[dateKey] = {};
-        }
-        if (!dataMap[dateKey][studentId]) {
-          dataMap[dateKey][studentId] = [];
-        }
-        if (report.ritScore) {
-          dataMap[dateKey][studentId].push(report.ritScore);
-        }
-      });
-    });
-
-    return Object.keys(dataMap).sort().map(date => {
-      const entry: any = { date };
-      selectedStudents.forEach(studentId => {
-        const student = students.find(s => s.id === studentId);
-        const scores = dataMap[date][studentId] || [];
-        const avgScore = scores.length > 0 
-          ? scores.reduce((a, b) => a + b, 0) / scores.length 
-          : null;
-        entry[`student_${studentId}`] = avgScore ? Math.round(avgScore) : null;
-        entry[`name_${studentId}`] = student ? `${student.firstName} ${student.lastName}` : '';
-      });
-      return entry;
-    });
-  };
+  // (Student compare/profile charts are built inline to match the redesign.)
 
   // Filter students based on search term
   const filteredStudents = students.filter(student => {
@@ -1604,6 +1611,37 @@ const TeacherDashboard: React.FC = () => {
   useEffect(() => {
     setCurrentPage(1);
   }, [searchTerm, selectedGrade]);
+
+  const rosterFilteredStudents = useMemo(() => {
+    const q = studentRosterQuery.trim().toLowerCase();
+    return students.filter((s) => {
+      const name = ([s.firstName, s.lastName].filter(Boolean).join(' ') || s.username || '').toLowerCase();
+      if (q && !name.includes(q)) return false;
+      if (studentRosterBand !== 'All Bands') {
+        const score = s.averageGrowthMetricScore != null ? Number(s.averageGrowthMetricScore) : null;
+        if (score == null || Number.isNaN(score)) return false;
+        const band = getScoreInterpretation(score).label;
+        if (band !== studentRosterBand) return false;
+      }
+      return true;
+    });
+  }, [students, studentRosterQuery, studentRosterBand]);
+
+  const rosterTotalPages = Math.max(1, Math.ceil(rosterFilteredStudents.length / studentsPerPage));
+  const rosterStartIndex = (studentRosterPage - 1) * studentsPerPage;
+  const rosterEndIndex = rosterStartIndex + studentsPerPage;
+  const rosterPaginatedStudents = rosterFilteredStudents.slice(rosterStartIndex, rosterEndIndex);
+
+  useEffect(() => {
+    setStudentRosterPage(1);
+  }, [studentRosterQuery, studentRosterBand, selectedGrade, selectedSection, selectedSubject]);
+
+  const handleRosterPageChange = (newPage: number) => {
+    if (newPage >= 1 && newPage <= rosterTotalPages) {
+      setStudentRosterPage(newPage);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
 
   // Paginate reports
   const reportsTotalPages = Math.ceil(reports.length / reportsPerPage);
@@ -3480,624 +3518,1610 @@ const TeacherDashboard: React.FC = () => {
         {activeView === 'students' && (
           <>
           <div className="space-y-6">
-            {(() => {
-              const saMode =
-                selectedStudents.length === 0
-                  ? 'roster'
-                  : selectedStudents.length === 1
-                  ? 'profile'
-                  : 'compare';
-              const totalStudents = students.length;
-              const totalWithScores = Object.values(studentBandCounts).reduce(
-                (acc, n) => acc + n,
-                0
-              );
-              return (
-                <div className="bg-white rounded-lg shadow p-6 border border-sky-100">
-                  <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 mb-3">
+            <div className="bg-white rounded-lg shadow border border-slate-200">
+              <div className="flex items-center gap-1 border-b border-slate-200 px-4 pt-4">
+                {(
+                  [
+                    { id: 'roster', label: 'Student Roster' },
+                    { id: 'profile', label: 'Individual Profile' },
+                    { id: 'compare', label: 'Compare Students' },
+                  ] as const
+                ).map((t) => {
+                  const active = studentSubtab === t.id;
+                  const disabled =
+                    (t.id === 'profile' && selectedStudents.length !== 1) ||
+                    (t.id === 'compare' && selectedStudents.length < 2);
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => {
+                        if (disabled) return;
+                        setStudentSubtab(t.id);
+                      }}
+                      className={[
+                        'pb-2 px-4 text-sm font-semibold border-b-2 -mb-px transition-colors',
+                        active ? 'border-slate-900 text-slate-900' : 'border-transparent text-slate-500 hover:text-slate-900',
+                        disabled ? 'opacity-50 cursor-not-allowed hover:text-slate-500' : '',
+                      ].join(' ')}
+                      aria-disabled={disabled}
+                    >
+                      {t.label}
+                    </button>
+                  );
+                })}
+                <div className="flex-1" />
+                {selectedStudents.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={clearSelection}
+                    className="text-xs text-slate-500 hover:text-slate-900 font-semibold pb-2 px-4"
+                  >
+                    ✕ Clear
+                  </button>
+                )}
+              </div>
+
+              {studentSubtab === 'roster' && (
+                <div className="p-6">
+                  <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 mb-6">
                     <div>
-                      <h2 className="text-xl font-bold text-gray-900">Student Analysis</h2>
-                      <p className="text-sm text-gray-600 mt-1">
-                        Individual student performance for your current filters. Select students to
-                        view profiles or compare side by side.
+                      <h2 className="text-2xl font-bold tracking-tight text-slate-900">
+                        Student Performance Roster
+                      </h2>
+                      <p className="text-slate-500 text-sm mt-1">
+                        Click any student row to view their detailed profile.
                       </p>
                     </div>
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <input
+                        value={studentRosterQuery}
+                        onChange={(e) => setStudentRosterQuery(e.target.value)}
+                        type="text"
+                        placeholder="Search students..."
+                        className="px-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900/5 w-full sm:w-56"
+                      />
+                      <select
+                        value={studentRosterBand}
+                        onChange={(e) => setStudentRosterBand(e.target.value)}
+                        className="px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white"
+                      >
+                        <option>All Bands</option>
+                        {BAND_LABELS.map((b) => (
+                          <option key={b} value={b}>
+                            {b}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 mb-6">
+                    <div className="rounded-xl border border-slate-200 bg-white p-4 text-center">
+                      <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-1">
+                        Total Students
+                      </p>
+                      <p className="text-2xl font-bold text-slate-900">{students.length}</p>
+                    </div>
+                    <div className="rounded-xl border border-emerald-100 bg-white p-4 text-center border-l-4 border-l-emerald-500">
+                      <p className="text-[10px] font-bold uppercase tracking-widest text-emerald-600 mb-1">
+                        At / Above Grade
+                      </p>
+                      <p className="text-2xl font-bold text-emerald-700">
+                        {(studentBandCounts.Proficient || 0) + (studentBandCounts.Advanced || 0)}
+                      </p>
+                      <p className="text-xs text-slate-500">{bandKpis.profPlusPct}%</p>
+                    </div>
+                    <div className="rounded-xl border border-blue-100 bg-white p-4 text-center border-l-4 border-l-blue-500">
+                      <p className="text-[10px] font-bold uppercase tracking-widest text-blue-600 mb-1">
+                        Approaching
+                      </p>
+                      <p className="text-2xl font-bold text-blue-700">
+                        {studentBandCounts.Approaching || 0}
+                      </p>
+                      <p className="text-xs text-slate-500">
+                        {Object.values(studentBandCounts).reduce((a, n) => a + n, 0)
+                          ? Math.round(
+                              ((studentBandCounts.Approaching || 0) /
+                                Object.values(studentBandCounts).reduce((a, n) => a + n, 0)) *
+                                100
+                            )
+                          : 0}
+                        %
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-rose-100 bg-white p-4 text-center border-l-4 border-l-rose-500">
+                      <p className="text-[10px] font-bold uppercase tracking-widest text-rose-600 mb-1">
+                        Needs Support
+                      </p>
+                      <p className="text-2xl font-bold text-rose-700">
+                        {(studentBandCounts.Beginning || 0) + (studentBandCounts.Developing || 0)}
+                      </p>
+                      <p className="text-xs text-slate-500">
+                        {Object.values(studentBandCounts).reduce((a, n) => a + n, 0)
+                          ? Math.round(
+                              (((studentBandCounts.Beginning || 0) +
+                                (studentBandCounts.Developing || 0)) /
+                                Object.values(studentBandCounts).reduce((a, n) => a + n, 0)) *
+                                100
+                            )
+                          : 0}
+                        %
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-slate-200 bg-white p-4 text-center">
+                      <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-1">
+                        Avg Growth
+                      </p>
+                      <p className="text-2xl font-bold text-emerald-600">
+                        {avgYoYGrowth != null ? `+${avgYoYGrowth}` : '—'}
+                      </p>
+                      <p className="text-xs text-slate-500">since BOY</p>
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl border border-slate-200 overflow-hidden">
+                    <div className="flex gap-2 m-4">
+                      <button
+                        type="button"
+                        className="px-4 py-2 text-xs font-semibold bg-slate-900 text-white rounded-lg hover:bg-slate-800 disabled:opacity-50 disabled:cursor-not-allowed"
+                        disabled={selectedStudents.length < 2}
+                        onClick={() => setStudentSubtab('compare')}
+                      >
+                        Compare Selected
+                      </button>
+                    </div> 
+                    <table className="w-full text-left text-sm">
+                      <thead>
+                        <tr className="bg-slate-50 border-b border-slate-100">
+                          <th className="p-4 text-[10px] font-bold text-slate-400 uppercase w-8">
+                            <input
+                              type="checkbox"
+                              className="rounded"
+                              checked={
+                                students.length > 0 &&
+                                selectedStudents.length > 0 &&
+                                selectedStudents.length === students.length
+                              }
+                              onChange={(e) => {
+                                if (e.target.checked) setSelectedStudents(students.map((s) => s.id).slice(0, 4));
+                                else clearSelection();
+                              }}
+                            />
+                          </th>
+                          <th className="p-4 text-[10px] font-bold text-slate-400 uppercase">Student</th>
+                          <th className="p-4 text-[10px] font-bold text-slate-400 uppercase text-center">Score</th>
+                          <th className="p-4 text-[10px] font-bold text-slate-400 uppercase text-center">Band</th>
+                          <th className="p-4 text-[10px] font-bold text-slate-400 uppercase text-center">Growth</th>
+                          <th className="p-4 text-[10px] font-bold text-slate-400 uppercase text-center">Section</th>
+                          <th className="p-4 text-[10px] font-bold text-slate-400 uppercase text-right">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-50">
+                        {rosterPaginatedStudents.map((s) => {
+                            const selected = selectedStudents.includes(s.id);
+                            const fullName =
+                              [s.firstName, s.lastName].filter(Boolean).join(' ') || s.username || `Student ${s.id}`;
+                            const initials = `${s.firstName?.[0] ?? ''}${s.lastName?.[0] ?? ''}`.toUpperCase();
+                            const score =
+                              s.averageGrowthMetricScore != null ? Number(s.averageGrowthMetricScore) : null;
+                            const scoreBand =
+                              score == null || Number.isNaN(score) ? null : getScoreInterpretation(score);
+                            const bandLabel = scoreBand?.label ?? '—';
+                            const bandColor = scoreBand?.color ?? '#64748b';
+                            const growth = s.yoyGrowth != null ? Number(s.yoyGrowth) : null;
+
+                            return (
+                              <tr
+                                key={s.id}
+                                className="hover:bg-slate-50/50 transition-colors cursor-pointer"
+                                onClick={() => {
+                                  setSelectedStudents([s.id]);
+                                  setStudentSubtab('profile');
+                                }}
+                              >
+                                <td className="p-4" onClick={(e) => e.stopPropagation()}>
+                                  <input
+                                    type="checkbox"
+                                    className="rounded"
+                                    checked={selected}
+                                    onChange={(e) => {
+                                      const next = new Set(selectedStudents);
+                                      if (e.target.checked) next.add(s.id);
+                                      else next.delete(s.id);
+                                      setSelectedStudents(Array.from(next).slice(0, 4));
+                                    }}
+                                  />
+                                </td>
+                                <td className="p-4">
+                                  <div className="flex items-center gap-3">
+                                    <div className="w-8 h-8 rounded-full bg-violet-100 flex items-center justify-center text-violet-700 text-xs font-bold">
+                                      {initials || 'S'}
+                                    </div>
+                                    <div>
+                                      <p className="font-medium text-slate-900">{fullName}</p>
+                                      <p className="text-[10px] text-slate-400">ID: {s.studentId || s.id}</p>
+                                    </div>
+                                  </div>
+                                </td>
+                                <td className="p-4 text-center">
+                                  <span className="font-bold text-lg text-slate-900">
+                                    {score != null && !Number.isNaN(score) ? Math.round(score) : '—'}
+                                  </span>
+                                </td>
+                                <td className="p-4 text-center">
+                                  <span
+                                    className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-tight border"
+                                    style={{
+                                      backgroundColor: `${bandColor}12`,
+                                      borderColor: `${bandColor}22`,
+                                      color: bandColor,
+                                    }}
+                                  >
+                                    <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: bandColor }} />
+                                    {bandLabel}
+                                  </span>
+                                </td>
+                                <td className="p-4 text-center">
+                                  {growth == null || Number.isNaN(growth) ? (
+                                    <span className="text-slate-500">—</span>
+                                  ) : (
+                                    <span className={growth >= 0 ? 'text-emerald-600 font-bold' : 'text-rose-600 font-bold'}>
+                                      {growth >= 0 ? `↑ +${Math.round(growth)}` : `↓ ${Math.round(growth)}`}
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="p-4 text-center text-slate-500">
+                                  {s.gradeSection?.name || s.grade_section_name || '—'}
+                                </td>
+                                <td className="p-4 text-right" onClick={(e) => e.stopPropagation()}>
+                                  <button
+                                    type="button"
+                                    className="text-slate-400 hover:text-slate-900 text-xs font-bold"
+                                    onClick={() => {
+                                      setSelectedStudents([s.id]);
+                                      setStudentSubtab('profile');
+                                    }}
+                                  >
+                                    View →
+                                  </button>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  <div className="mt-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        className="px-4 py-2 text-xs font-semibold bg-slate-900 text-white rounded-lg hover:bg-slate-800 disabled:opacity-50 disabled:cursor-not-allowed"
+                        disabled={selectedStudents.length < 2}
+                        onClick={() => setStudentSubtab('compare')}
+                      >
+                        Compare Selected
+                      </button>
+                    </div>
+                    <span className="text-xs text-slate-500">
+                      Showing {rosterPaginatedStudents.length} of {rosterFilteredStudents.length}{' '}
+                      student{rosterFilteredStudents.length === 1 ? '' : 's'}
+                    </span>
+                  </div>
+
+                  <div className="mt-4 flex justify-center">
                     <div className="flex items-center gap-2">
-                      <span
-                        className={`text-xs font-semibold px-2 py-1 rounded-lg ${
-                          saMode === 'roster'
-                            ? 'bg-sky-100 text-sky-700'
-                            : saMode === 'profile'
-                            ? 'bg-emerald-100 text-emerald-700'
-                            : 'bg-violet-100 text-violet-700'
+                      <button
+                        type="button"
+                        onClick={() => handleRosterPageChange(studentRosterPage - 1)}
+                        disabled={studentRosterPage === 1}
+                        className={`px-3 py-2 text-sm rounded-md border ${
+                          studentRosterPage === 1
+                            ? 'text-gray-400 border-gray-200 cursor-not-allowed'
+                            : 'text-gray-700 border-gray-300 hover:bg-gray-50'
                         }`}
                       >
-                        {saMode === 'roster'
-                          ? 'Roster View'
-                          : saMode === 'profile'
-                          ? 'Student Profile'
-                          : `Comparing ${selectedStudents.length} Students`}
-                      </span>
-                      {selectedStudents.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={clearSelection}
-                          className="text-xs text-gray-500 hover:text-gray-700 border border-gray-300 rounded-lg px-2 py-1"
-                        >
-                          ✕ Deselect all
-                        </button>
-                      )}
+                        <ChevronLeft className="h-4 w-4" />
+                      </button>
+
+                      {Array.from({ length: Math.min(5, rosterTotalPages) }, (_, i) => {
+                        let pageNum: number;
+                        if (rosterTotalPages <= 5) {
+                          pageNum = i + 1;
+                        } else if (studentRosterPage <= 3) {
+                          pageNum = i + 1;
+                        } else if (studentRosterPage >= rosterTotalPages - 2) {
+                          pageNum = rosterTotalPages - 4 + i;
+                        } else {
+                          pageNum = studentRosterPage - 2 + i;
+                        }
+                        return (
+                          <button
+                            key={pageNum}
+                            type="button"
+                            onClick={() => handleRosterPageChange(pageNum)}
+                            className={`px-3 py-2 text-sm rounded-md border ${
+                              studentRosterPage === pageNum
+                                ? 'bg-blue-600 text-white border-blue-600'
+                                : 'text-gray-700 border-gray-300 hover:bg-gray-50'
+                            }`}
+                          >
+                            {pageNum}
+                          </button>
+                        );
+                      })}
+
+                      <button
+                        type="button"
+                        onClick={() => handleRosterPageChange(studentRosterPage + 1)}
+                        disabled={studentRosterPage === rosterTotalPages}
+                        className={`px-3 py-2 text-sm rounded-md border ${
+                          studentRosterPage === rosterTotalPages
+                            ? 'text-gray-400 border-gray-200 cursor-not-allowed'
+                            : 'text-gray-700 border-gray-300 hover:bg-gray-50'
+                        }`}
+                      >
+                        <ChevronRight className="h-4 w-4" />
+                      </button>
                     </div>
                   </div>
-                  <div className="bg-sky-50 border border-sky-200 rounded-lg p-3 mb-3 text-sm text-gray-700">
-                    <strong className="text-sky-700">Key takeaway:</strong>{' '}
-                    {saMode === 'roster' && (
-                      <>
-                        {totalStudents
-                          ? `${totalWithScores} student${
-                              totalWithScores === 1 ? '' : 's'
-                            } with Growth Metric scores · ${bandKpis.beginning} in Beginning · ${
-                              bandKpis.profPlusPct
-                            }% Proficient+.`
-                          : 'Insights will appear as students complete assessments.'}
-                      </>
-                    )}
-                    {saMode === 'profile' && selectedStudentObjects[0] && (
-                      <>
-                        {selectedStudentObjects[0].firstName}{' '}
-                        {selectedStudentObjects[0].lastName} — focus on this learner’s trends and
-                        assessments below.
-                      </>
-                    )}
-                    {saMode === 'compare' && selectedStudentObjects.length > 0 && (
-                      <>
-                        Comparing{' '}
-                        {selectedStudentObjects
-                          .map((s) => `${s.firstName} ${s.lastName}`)
-                          .join(' · ')}{' '}
-                        across Growth Metric and assessment history below.
-                      </>
-                    )}
-                  </div>
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-sm">
-                    <div className="bg-white rounded-lg border border-gray-100 p-3">
-                      <div className="text-xs font-semibold text-gray-500 mb-1">
-                        Band Health Snapshot
-                      </div>
-                      <div className="space-y-1">
-                        {BAND_LABELS.map((b) => {
-                          const n = studentBandCounts[b] || 0;
-                          const pct =
-                            totalWithScores > 0 ? Math.round((n / totalWithScores) * 100) : 0;
-                          return (
-                            <div key={b} className="flex items-center gap-2">
-                              <span
-                                className="text-[11px] w-20 shrink-0"
-                                style={{ color: BAND_COLORS[b] }}
+                </div>
+              )}
+
+              {studentSubtab === 'roster' && (
+                <div className="px-6 pb-6">
+                  {(() => {
+                    const saMode =
+                      selectedStudents.length === 0
+                        ? 'roster'
+                        : selectedStudents.length === 1
+                        ? 'profile'
+                        : 'compare';
+                    const totalStudents = students.length;
+                    const totalWithScores = Object.values(studentBandCounts).reduce(
+                      (acc, n) => acc + n,
+                      0
+                    );
+                    return (
+                      <div className="bg-white rounded-lg shadow p-6 border border-sky-100">
+                        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 mb-3">
+                          <div>
+                            <h2 className="text-xl font-bold text-gray-900">Student Analysis</h2>
+                            <p className="text-sm text-gray-600 mt-1">
+                              Individual student performance for your current filters. Select students to
+                              view profiles or compare side by side.
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <span
+                              className={`text-xs font-semibold px-2 py-1 rounded-lg ${
+                                saMode === 'roster'
+                                  ? 'bg-sky-100 text-sky-700'
+                                  : saMode === 'profile'
+                                  ? 'bg-emerald-100 text-emerald-700'
+                                  : 'bg-violet-100 text-violet-700'
+                              }`}
+                            >
+                              {saMode === 'roster'
+                                ? 'Roster View'
+                                : saMode === 'profile'
+                                ? 'Student Profile'
+                                : `Comparing ${selectedStudents.length} Students`}
+                            </span>
+                            {selectedStudents.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={clearSelection}
+                                className="text-xs text-gray-500 hover:text-gray-700 border border-gray-300 rounded-lg px-2 py-1"
                               >
-                                {b}
-                              </span>
-                              <div className="flex-1 h-1.5 bg-gray-100 rounded overflow-hidden">
-                                <div
-                                  className="h-full rounded"
-                                  style={{
-                                    width: `${pct}%`,
-                                    backgroundColor: BAND_COLORS[b],
-                                  }}
-                                />
-                              </div>
-                              <span
-                                className="text-[11px] font-mono w-10 text-right"
-                                style={{ color: BAND_COLORS[b] }}
-                              >
-                                {n}
-                              </span>
+                                ✕ Deselect all
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                        <div className="bg-sky-50 border border-sky-200 rounded-lg p-3 mb-3 text-sm text-gray-700">
+                          <strong className="text-sky-700">Key takeaway:</strong>{' '}
+                          {saMode === 'roster' && (
+                            <>
+                              {totalStudents
+                                ? `${totalWithScores} student${
+                                    totalWithScores === 1 ? '' : 's'
+                                  } with Growth Metric scores · ${bandKpis.beginning} in Beginning · ${
+                                    bandKpis.profPlusPct
+                                  }% Proficient+.`
+                                : 'Insights will appear as students complete assessments.'}
+                            </>
+                          )}
+                          {saMode === 'profile' && selectedStudentObjects[0] && (
+                            <>
+                              {selectedStudentObjects[0].firstName}{' '}
+                              {selectedStudentObjects[0].lastName} — focus on this learner’s trends and
+                              assessments below.
+                            </>
+                          )}
+                          {saMode === 'compare' && selectedStudentObjects.length > 0 && (
+                            <>
+                              Comparing{' '}
+                              {selectedStudentObjects
+                                .map((s) => `${s.firstName} ${s.lastName}`)
+                                .join(' · ')}{' '}
+                              across Growth Metric and assessment history below.
+                            </>
+                          )}
+                        </div>
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-sm">
+                          <div className="bg-white rounded-lg border border-gray-100 p-3">
+                            <div className="text-xs font-semibold text-gray-500 mb-1">
+                              Band Health Snapshot
                             </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                    <div className="bg-white rounded-lg border border-gray-100 p-3">
-                      <div className="text-xs font-semibold text-gray-500 mb-1">
-                        At a Glance
-                      </div>
-                      <div className="space-y-1">
-                        <div className="flex items-baseline justify-between">
-                          <span className="text-xs text-gray-500">Beginning</span>
-                          <span className="text-sm font-semibold text-rose-600">
-                            {bandKpis.beginning}
-                          </span>
+                            <div className="space-y-1">
+                              {BAND_LABELS.map((b) => {
+                                const n = studentBandCounts[b] || 0;
+                                const pct =
+                                  totalWithScores > 0 ? Math.round((n / totalWithScores) * 100) : 0;
+                                return (
+                                  <div key={b} className="flex items-center gap-2">
+                                    <span
+                                      className="text-[11px] w-20 shrink-0"
+                                      style={{ color: BAND_COLORS[b] }}
+                                    >
+                                      {b}
+                                    </span>
+                                    <div className="flex-1 h-1.5 bg-gray-100 rounded overflow-hidden">
+                                      <div
+                                        className="h-full rounded"
+                                        style={{
+                                          width: `${pct}%`,
+                                          backgroundColor: BAND_COLORS[b],
+                                        }}
+                                      />
+                                    </div>
+                                    <span
+                                      className="text-[11px] font-mono w-10 text-right"
+                                      style={{ color: BAND_COLORS[b] }}
+                                    >
+                                      {n}
+                                    </span>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                          <div className="bg-white rounded-lg border border-gray-100 p-3">
+                            <div className="text-xs font-semibold text-gray-500 mb-1">
+                              At a Glance
+                            </div>
+                            <div className="space-y-1">
+                              <div className="flex items-baseline justify-between">
+                                <span className="text-xs text-gray-500">Beginning</span>
+                                <span className="text-sm font-semibold text-rose-600">
+                                  {bandKpis.beginning}
+                                </span>
+                              </div>
+                              <div className="flex items-baseline justify-between">
+                                <span className="text-xs text-gray-500">Advanced</span>
+                                <span className="text-sm font-semibold text-emerald-600">
+                                  {bandKpis.advanced}
+                                </span>
+                              </div>
+                              <div className="flex items-baseline justify-between">
+                                <span className="text-xs text-gray-500">Proficient+</span>
+                                <span className="text-sm font-semibold text-sky-700">
+                                  {bandKpis.profPlusPct}%
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+                          <div className="bg-white rounded-lg border border-amber-100 p-3">
+                            <div className="text-xs font-semibold text-amber-700 mb-1">
+                              Suggested Next Step
+                            </div>
+                            <p className="text-xs text-amber-800">
+                              Use the student selector below to pull up individual profiles or compare a
+                              small group for targeted instruction planning.
+                            </p>
+                          </div>
                         </div>
-                        <div className="flex items-baseline justify-between">
-                          <span className="text-xs text-gray-500">Advanced</span>
-                          <span className="text-sm font-semibold text-emerald-600">
-                            {bandKpis.advanced}
-                          </span>
-                        </div>
-                        <div className="flex items-baseline justify-between">
-                          <span className="text-xs text-gray-500">Proficient+</span>
-                          <span className="text-sm font-semibold text-sky-700">
-                            {bandKpis.profPlusPct}%
-                          </span>
-                        </div>
                       </div>
-                    </div>
-                    <div className="bg-white rounded-lg border border-amber-100 p-3">
-                      <div className="text-xs font-semibold text-amber-700 mb-1">
-                        Suggested Next Step
-                      </div>
-                      <p className="text-xs text-amber-800">
-                        Use the student selector below to pull up individual profiles or compare a
-                        small group for targeted instruction planning.
-                      </p>
-                    </div>
-                  </div>
+                    );
+                  })()}
                 </div>
-              );
-            })()}
-            {selectedStudents.length === 0 ? (
-              <div className="bg-white rounded-lg shadow p-8">
-                <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+              )}
+
+              {studentSubtab !== 'roster' && selectedStudents.length === 0 && (
+                <div className="p-6">
                   <div className="flex items-start gap-3">
-                    <Users className="h-10 w-10 text-gray-300" />
+                    <Users className="h-10 w-10 text-slate-200" />
                     <div>
-                      <h3 className="text-lg font-semibold text-gray-900">No Students Selected</h3>
-                      <p className="text-sm text-gray-600">
-                        Use the dropdown to choose up to 4 students and view their reports side by side.
+                      <h3 className="text-lg font-semibold text-slate-900">
+                        Select a student to view reports
+                      </h3>
+                      <p className="text-sm text-slate-600 mt-1">
+                        Pick 1 student for an individual profile, or select 2+ to compare.
                       </p>
                     </div>
-                  </div>
-                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 w-full md:w-auto">
-                    <div className="min-w-[260px]">
-                      <label className="block text-xs font-medium text-gray-700 mb-1">
-                        Students
-                      </label>
-                      <MultiSelectDropdown
-                        label=""
-                        options={students.map((s) => ({
-                          id: s.id,
-                          name: s.username,
-                          display_name:
-                            [s.firstName, s.lastName].filter(Boolean).join(' ') || s.username,
-                        }))}
-                        selectedIds={selectedStudents}
-                        onChange={(ids) => {
-                          const limited = ids.slice(0, 4);
-                          setSelectedStudents(limited);
-                        }}
-                        placeholder="Select students"
-                        getLabel={(o: any) => o.display_name || o.name || `Student ${o.id}`}
-                      />
-                      <p className="mt-1 text-[11px] text-gray-500">
-                        You can select up to 4 students at a time.
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => handleViewChange('overview')}
-                      className="px-4 py-2 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 text-sm"
-                    >
-                      Go to Overview
-                    </button>
                   </div>
                 </div>
-              </div>
-            ) : (
+              )}
+            </div>
+
+            {studentSubtab !== 'roster' && selectedStudents.length > 0 && (
               <>
-                {(() => {
-                  const isSingle = selectedStudents.length === 1;
-                  const headerStudent = isSingle
-                    ? students.find((s) => s.id === selectedStudents[0]) || null
-                    : null;
-                  const headerTitle = isSingle
-                    ? 'Student Profile'
-                    : `Comparing ${selectedStudents.length} Students`;
-                  const headerSubtitle = isSingle && headerStudent
-                    ? 'Profile view · use the selector to switch or add more students to compare.'
-                    : 'Use the selector to adjust which students are included in this comparison.';
+                {studentSubtab === 'profile' && (() => {
+                  const sid = selectedStudents[0];
+                  const s = students.find((x) => x.id === sid) || null;
+                  if (!s) return null;
+
+                  const fullName =
+                    [s.firstName, s.lastName].filter(Boolean).join(' ') || s.username || `Student ${s.id}`;
+                  const initials = `${s.firstName?.[0] ?? ''}${s.lastName?.[0] ?? ''}`.toUpperCase();
+                  const subjectName =
+                    selectedSubject ? subjects.find((sub) => sub.id === selectedSubject)?.name : null;
+
+                  const studentReportsForHeader = studentReports[s.id] || [];
+                  const sortedByTime = [...studentReportsForHeader].sort((a: any, b: any) => {
+                    const da = a.dateTaken ? new Date(a.dateTaken).getTime() : 0;
+                    const db = b.dateTaken ? new Date(b.dateTaken).getTime() : 0;
+                    if (da && db && da !== db) return da - db;
+                    const ya = Number(a.year) || 0;
+                    const yb = Number(b.year) || 0;
+                    if (ya !== yb) return ya - yb;
+                    const order = { BOY: 1, MOY: 2, EOY: 3 } as Record<string, number>;
+                    const pa = String(a.assessmentPeriod || a.assessment_period || '').toUpperCase();
+                    const pb = String(b.assessmentPeriod || b.assessment_period || '').toUpperCase();
+                    return (order[pa] || 0) - (order[pb] || 0);
+                  });
+                  const periodKey = (r: any) =>
+                    `${String(r?.assessmentPeriod || r?.assessment_period || '').toUpperCase()}-${Number(r?.year) || 0}`;
+                  const dedupLatestByPeriod = (list: any[]) => {
+                    const m = new Map<string, any>();
+                    for (const r of list) {
+                      const k = periodKey(r);
+                      if (!k || k === ' -0' || k === '-0') continue;
+                      const t = r?.dateTaken ? new Date(r.dateTaken).getTime() : 0;
+                      const prev = m.get(k);
+                      const pt = prev?.dateTaken ? new Date(prev.dateTaken).getTime() : 0;
+                      if (!prev || (t && (!pt || t > pt)) || (!pt && t)) m.set(k, r);
+                    }
+                    const order = { BOY: 1, MOY: 2, EOY: 3 } as Record<string, number>;
+                    return Array.from(m.values()).sort((a, b) => {
+                      const ya = Number(a.year) || 0;
+                      const yb = Number(b.year) || 0;
+                      if (ya !== yb) return ya - yb;
+                      const pa = String(a.assessmentPeriod || a.assessment_period || '').toUpperCase();
+                      const pb = String(b.assessmentPeriod || b.assessment_period || '').toUpperCase();
+                      return (order[pa] || 0) - (order[pb] || 0);
+                    });
+                  };
+                  const latestByPeriodForStudent = dedupLatestByPeriod(sortedByTime);
+                  const latestReport = sortedByTime[sortedByTime.length - 1] || null;
+                  const prevReport = sortedByTime.length > 1 ? sortedByTime[sortedByTime.length - 2] : null;
+                  const latestScore =
+                    latestReport?.ritScore != null
+                      ? Math.round(Number(latestReport.ritScore))
+                      : s.averageGrowthMetricScore != null
+                      ? Math.round(Number(s.averageGrowthMetricScore))
+                      : null;
+                  const prevScore = prevReport?.ritScore != null ? Math.round(Number(prevReport.ritScore)) : null;
+                  const deltaScore = latestScore != null && prevScore != null ? latestScore - prevScore : null;
+
+                  const band =
+                    latestScore != null ? getScoreInterpretation(latestScore) : null;
+
+                  const dokDist: any[] = studentProfileReport?.distributions?.dok || [];
+                  const competencyDist: any[] = studentProfileReport?.distributions?.competency || [];
+                  const lexileScore = studentProfileReport?.assessment?.lexile ?? null;
+                  const lexileLow = studentProfileReport?.assessment?.lexileLow ?? studentProfileReport?.assessment?.lexile_low ?? null;
+                  const lexileHigh = studentProfileReport?.assessment?.lexileHigh ?? studentProfileReport?.assessment?.lexile_high ?? null;
+
+                  const growthSeries = latestByPeriodForStudent
+                    .map((r: any) => {
+                      const score = r?.ritScore != null ? Number(r.ritScore) : null;
+                      const label =
+                        r?.label ||
+                        (r?.assessmentPeriod && r?.year
+                          ? `${String(r.assessmentPeriod).toUpperCase()} ${r.year}`
+                          : r?.dateTaken
+                          ? new Date(r.dateTaken).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+                          : '—');
+                      if (score == null || Number.isNaN(score)) return null;
+                      return { label, score: Math.round(score) };
+                    })
+                    .filter(Boolean) as Array<{ label: string; score: number }>;
+
+                  const getPeriodLabel = (r: any) =>
+                    r?.assessmentPeriod && r?.year
+                      ? `${String(r.assessmentPeriod).toUpperCase()} ${r.year}`
+                      : r?.dateTaken
+                      ? new Date(r.dateTaken).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+                      : null;
+
+                  const periodClassScores: Record<string, number[]> = {};
+                  const periodGradeScores: Record<string, number[]> = {};
+                  // newest attempt per student per period-year, then average
+                  const latestAttempt = new Map<string, any>();
+                  (reports || []).forEach((r: any) => {
+                    const rit = r?.ritScore ?? r?.rit_score;
+                    if (rit == null || Number.isNaN(Number(rit))) return;
+                    const label = getPeriodLabel(r);
+                    if (!label) return;
+                    const gradeId = r?.grade?.id ?? r?.grade_id;
+                    const studentId = r?.student?.id ?? r?.student_id ?? null;
+                    if (!studentId) return;
+                    const sameGrade = gradeId != null && gradeId === s.grade?.id;
+                    if (!sameGrade) return;
+                    const key = `${studentId}-${label}`;
+                    const t = r?.dateTaken ? new Date(r.dateTaken).getTime() : 0;
+                    const prev = latestAttempt.get(key);
+                    const pt = prev?.dateTaken ? new Date(prev.dateTaken).getTime() : 0;
+                    if (!prev || (t && (!pt || t > pt)) || (!pt && t)) latestAttempt.set(key, r);
+                  });
+
+                  for (const r of latestAttempt.values()) {
+                    const rit = Number(r?.ritScore ?? r?.rit_score);
+                    const label = getPeriodLabel(r);
+                    if (!label) continue;
+                    const sectionId = r?.gradeSection?.id ?? r?.grade_section_id ?? null;
+                    const sameSection = s.gradeSectionId != null
+                      ? sectionId === s.gradeSectionId
+                      : (s.gradeSectionName != null && (r?.gradeSection?.name ?? r?.grade_section_name) === s.gradeSectionName);
+                    if (!periodGradeScores[label]) periodGradeScores[label] = [];
+                    periodGradeScores[label].push(rit);
+                    if (sameSection) {
+                      if (!periodClassScores[label]) periodClassScores[label] = [];
+                      periodClassScores[label].push(rit);
+                    }
+                  }
+
+                  const growthWithBenchmarks = growthSeries.map(({ label, score }) => {
+                    const classScores = periodClassScores[label] || [];
+                    const gradeScores = periodGradeScores[label] || [];
+                    const classAvg = classScores.length > 0
+                      ? Math.round(classScores.reduce((a, b) => a + b, 0) / classScores.length)
+                      : null;
+                    const gradeAvg = gradeScores.length > 0
+                      ? Math.round(gradeScores.reduce((a, b) => a + b, 0) / gradeScores.length)
+                      : null;
+                    return { label, score, classAvg, gradeAvg, nationalAvg: gradeAvg };
+                  });
+
+                  const competencyRadar = competencyDist
+                    .filter((c: any) => (c?.accuracy ?? c?.pct) != null)
+                    .slice(0, 8)
+                    .map((c: any) => ({
+                      competency: c.competencyName || c.competencyCode || '—',
+                      value: Number(c.accuracy ?? c.pct) || 0,
+                    }));
 
                   return (
-                    <div className="bg-white rounded-lg shadow p-6">
-                      <div className="flex items-center justify-between mb-4">
-                        <div>
-                          <h2 className="text-xl font-bold text-gray-900">
-                            {headerTitle}
-                          </h2>
-                          {isSingle && headerStudent && (
-                            <p className="text-sm text-gray-600 mt-1">
-                              {headerStudent.firstName} {headerStudent.lastName}{' '}
-                              {headerStudent.grade?.name
-                                ? `· ${headerStudent.grade.name}`
-                                : null}
-                            </p>
-                          )}
-                          {!isSingle && (
-                            <p className="text-sm text-gray-600 mt-1">
-                              {headerSubtitle}
-                            </p>
-                          )}
+                    <div className="space-y-4">
+                      <button
+                        type="button"
+                        onClick={() => setStudentSubtab('roster')}
+                        className="text-xs text-slate-500 hover:text-slate-900 font-semibold"
+                      >
+                        ← Back to Roster
+                      </button>
+
+                      <div className="rounded-xl border border-slate-200 bg-white p-6">
+                        <div className="flex items-start justify-between gap-4">
+                          <div className="flex items-center gap-5">
+                            <div className="w-16 h-16 rounded-full bg-violet-100 flex items-center justify-center text-violet-700 text-xl font-bold border-2 border-violet-200">
+                              {initials || 'S'}
+                            </div>
+                            <div>
+                              <h2 className="text-2xl font-bold tracking-tight text-slate-900">
+                                {fullName}
+                              </h2>
+                              <p className="text-slate-500 text-sm">
+                                {s.grade?.name ? `${s.grade.name}` : '—'}
+                                {s.gradeSection?.name ? ` · Section ${s.gradeSection.name}` : ''}
+                                {subjectName ? ` · ${subjectName}` : ''}
+                                {s.studentId ? ` · ID: ${s.studentId}` : ''}
+                              </p>
+                              <div className="flex flex-wrap gap-3 mt-2">
+                                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-violet-50 text-violet-700 text-xs font-bold border border-violet-100">
+                                  <span className="w-2 h-2 rounded-full bg-violet-500" />
+                                  {band?.label || '—'}
+                                  {latestScore != null ? ` (${latestScore})` : ''}
+                                </span>
+                                {deltaScore != null && (
+                                  <span className="text-xs text-emerald-600 font-bold">
+                                    {deltaScore >= 0 ? `↑ +${deltaScore}` : `↓ ${Math.abs(deltaScore)}`} growth
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                          {/* <div className="flex gap-2">
+                            <button
+                              type="button"
+                              onClick={() => window.print()}
+                              className="px-3 py-2 text-xs font-semibold border border-slate-200 rounded-lg hover:bg-slate-50"
+                            >
+                              Print Report
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => window.print()}
+                              className="px-3 py-2 text-xs font-semibold border border-slate-200 rounded-lg hover:bg-slate-50"
+                            >
+                              Export PDF
+                            </button>
+                          </div> */}
                         </div>
-                        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
-                          <div className="min-w-[220px]">
-                            <label className="block text-xs font-medium text-gray-700 mb-1">
-                              Students
-                            </label>
-                            <MultiSelectDropdown
-                              label=""
-                              options={students.map((s) => ({
-                                id: s.id,
-                                name: s.username,
-                                display_name:
-                                  [s.firstName, s.lastName].filter(Boolean).join(' ') ||
-                                  s.username,
-                              }))}
-                              selectedIds={selectedStudents}
-                              onChange={(ids) => {
-                                const limited = ids.slice(0, 4);
-                                setSelectedStudents(limited);
+                      </div>
+
+                      <div className="grid grid-cols-12 gap-4">
+                        <div className="col-span-12 lg:col-span-3 rounded-xl border border-slate-200 bg-white p-5 text-center">
+                          <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-2">
+                            Growth Metric Score
+                          </p>
+                          <p className="text-5xl font-bold text-violet-700">
+                            {latestScore != null ? latestScore : '—'}
+                          </p>
+                          <div className="mt-3 h-2 w-full bg-slate-100 rounded-full overflow-hidden">
+                            <div
+                              className="h-full rounded-full"
+                              style={{
+                                width: latestScore != null ? `${Math.max(0, Math.min(100, ((latestScore - 100) / 250) * 100))}%` : '0%',
+                                background:
+                                  'linear-gradient(90deg, #f43f5e 0%, #f59e0b 20%, #3b82f6 40%, #10b981 60%, #8b5cf6 80%)',
                               }}
-                              placeholder="Select students"
-                              getLabel={(o: any) =>
-                                o.display_name || o.name || `Student ${o.id}`
-                              }
                             />
                           </div>
-                          {!isSingle && (
-                            <div className="flex items-center gap-2">
-                              <label
-                                htmlFor="comparison-subject-select"
-                                className="text-xs font-medium text-gray-700"
-                              >
-                                Subject
-                              </label>
-                              <select
-                                id="comparison-subject-select"
-                                value={selectedSubject || ''}
-                                onChange={(e) =>
-                                  setSelectedSubject(
-                                    e.target.value ? parseInt(e.target.value) : null
-                                  )
+                        </div>
+
+                        <div className="col-span-12 lg:col-span-3 rounded-xl border border-slate-200 bg-white p-5">
+                          <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-3">
+                            Vs. Benchmarks
+                          </p>
+                          {(() => {
+                            // Class = same school, same grade, same section (one class)
+                            const sameGradeAndSection = (x: Student) =>
+                              x.grade?.id === s.grade?.id &&
+                              (s.gradeSectionId != null
+                                ? x.gradeSectionId === s.gradeSectionId
+                                : s.gradeSectionName != null
+                                ? x.gradeSectionName === s.gradeSectionName
+                                : true);
+                            const classScores = students
+                              .filter((x) => sameGradeAndSection(x))
+                              .map((x) => (x.averageGrowthMetricScore != null ? Number(x.averageGrowthMetricScore) : null))
+                              .filter((n): n is number => n != null && !Number.isNaN(n));
+                            const classAvg = classScores.length > 0
+                              ? Math.round(classScores.reduce((a, b) => a + b, 0) / classScores.length)
+                              : null;
+
+                            // Grade = same school, same grade, all sections combined
+                            const gradeScores = students
+                              .filter((x) => x.grade?.id === s.grade?.id)
+                              .map((x) => (x.averageGrowthMetricScore != null ? Number(x.averageGrowthMetricScore) : null))
+                              .filter((n): n is number => n != null && !Number.isNaN(n));
+                            const gradeAvg = gradeScores.length > 0
+                              ? Math.round(gradeScores.reduce((a, b) => a + b, 0) / gradeScores.length)
+                              : null;
+
+                            const diffClass = latestScore != null && classAvg != null ? latestScore - classAvg : null;
+                            const diffGrade = latestScore != null && gradeAvg != null ? latestScore - gradeAvg : null;
+                            return (
+                              <div className="space-y-3 text-xs">
+                                <div className="flex justify-between items-center">
+                                  <span className="text-slate-500">Class Avg</span>
+                                  <span className="font-bold text-slate-900">{classAvg ?? '—'}</span>
+                                  {diffClass != null ? (
+                                    <span className={`text-[10px] font-bold ${diffClass >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
+                                      {diffClass >= 0 ? `+${diffClass} above` : `${diffClass} below`}
+                                    </span>
+                                  ) : (
+                                    <span className="text-[10px] text-slate-400 font-bold">—</span>
+                                  )}
+                                </div>
+                                <div className="flex justify-between items-center">
+                                  <span className="text-slate-500">Grade Avg</span>
+                                  <span className="font-bold text-slate-900">{gradeAvg ?? '—'}</span>
+                                  {diffGrade != null ? (
+                                    <span className={`text-[10px] font-bold ${diffGrade >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
+                                      {diffGrade >= 0 ? `+${diffGrade} above` : `${diffGrade} below`}
+                                    </span>
+                                  ) : (
+                                    <span className="text-[10px] text-slate-400 font-bold">—</span>
+                                  )}
+                                </div>
+                                <div className="flex justify-between items-center">
+                                  <span className="text-slate-500">National</span>
+                                  <span className="font-bold text-slate-900">{gradeAvg ?? '—'}</span>
+                                  {diffGrade != null ? (
+                                    <span className={`text-[10px] font-bold ${diffGrade >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
+                                      {diffGrade >= 0 ? `+${diffGrade} above` : `${diffGrade} below`}
+                                    </span>
+                                  ) : (
+                                    <span className="text-[10px] text-slate-400 font-bold">—</span>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })()}
+                        </div>
+
+                        <div className="col-span-12 lg:col-span-3 rounded-xl border border-slate-200 bg-white p-5">
+                          <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-3">
+                            Lexile Reading Level
+                          </p>
+                          {lexileScore ? (
+                            (() => {
+                              // Try to compute growth vs previous Lexile for this student
+                              let prevLexile: number | null = null;
+                              const lexileHistory = sortedByTime
+                                .map((r: any) => {
+                                  const lx = r?.estimatedLexile ?? r?.estimated_lexile ?? r?.lexile ?? null;
+                                  if (lx == null || Number.isNaN(Number(lx))) return null;
+                                  return { date: r.dateTaken, value: Number(lx) };
+                                })
+                                .filter(Boolean) as Array<{ date: any; value: number }>;
+                              if (lexileHistory.length > 1) {
+                                prevLexile = lexileHistory[lexileHistory.length - 2].value;
+                              }
+                              const lexileDelta =
+                                prevLexile != null ? Math.round(lexileScore - prevLexile) : null;
+
+                              // Try to find benchmark band for this grade
+                              let benchmarkText: string | null = null;
+                              if (lexileAggregate && s.grade?.name) {
+                                const gradeNum = parseInt(String(s.grade.name).replace(/\D/g, ''), 10);
+                                const gradeRow =
+                                  lexileAggregate.grades.find((g) => g.gradeLevel === gradeNum) || null;
+                                if (gradeRow && gradeRow.benchmarkMin != null && gradeRow.benchmarkMax != null) {
+                                  const floor = gradeRow.benchmarkMin;
+                                  const target = gradeRow.benchmarkMax;
+                                  const within = lexileScore >= floor && lexileScore <= target;
+                                  const above = lexileScore > target;
+                                  const status = within
+                                    ? 'at benchmark'
+                                    : above
+                                    ? 'above benchmark'
+                                    : 'below benchmark';
+                                  benchmarkText = `\u2713 ${status} for Grade ${gradeRow.gradeLevel} (${floor} - ${target}L)`;
                                 }
-                                className="px-4 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-                              >
-                                <option value="">All Subjects</option>
-                                {subjects.map((subject) => (
-                                  <option key={subject.id} value={subject.id}>
-                                    {subject.name}
-                                  </option>
-                                ))}
-                              </select>
-                              <button
-                                onClick={clearSelection}
-                                className="px-4 py-2 text-sm border border-gray-300 rounded-lg hover:bg-gray-50 text-gray-700 flex items-center gap-2"
-                              >
-                                <X className="h-4 w-4" />
-                                Clear Selection
-                              </button>
-                            </div>
+                              }
+
+                              return (
+                                <>
+                                  <p className="text-3xl font-bold text-blue-700">{lexileScore}L</p>
+                                  {lexileLow != null && lexileHigh != null && (
+                                    <p className="text-xs text-slate-500 mt-1">
+                                      Range: {lexileLow}L - {lexileHigh}L
+                                    </p>
+                                  )}
+                                  {lexileDelta != null && (
+                                    <p className="text-xs text-emerald-600 font-bold mt-2">
+                                      {lexileDelta >= 0 ? `\u2191 +${lexileDelta}L since previous test` : `- ${Math.abs(lexileDelta)}L vs previous test`}
+                                    </p>
+                                  )}
+                                  {benchmarkText && (
+                                    <p className="mt-2 px-2 py-1 bg-emerald-50 rounded text-[10px] text-emerald-700 font-semibold">
+                                      {benchmarkText}
+                                    </p>
+                                  )}
+                                  {!benchmarkText && (
+                                    <p className="text-xs text-slate-500 mt-1">
+                                      Latest available reading assessment.
+                                    </p>
+                                  )}
+                                </>
+                              );
+                            })()
+                          ) : (
+                            <p className="text-xs text-slate-500">
+                              Lexile scores are only available for English/Reading assessments.
+                            </p>
                           )}
+                        </div>
+
+                        <div className="col-span-12 lg:col-span-3 rounded-xl border border-slate-200 bg-white p-5">
+                          <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-3">
+                            Assessment Summary
+                          </p>
+                          <div className="space-y-2 text-xs">
+                            <div className="flex justify-between">
+                              <span className="text-slate-500">Period</span>
+                              <span className="font-bold text-slate-900">
+                                {latestReport?.assessmentPeriod ? String(latestReport.assessmentPeriod).toUpperCase() : '—'}{' '}
+                                {latestReport?.year ?? ''}
+                              </span>
+                            </div>
+                            <div className="flex justify-between">
+                              <span className="text-slate-500">Date</span>
+                              <span className="font-bold text-slate-900">
+                                {latestReport?.dateTaken ? new Date(latestReport.dateTaken).toLocaleDateString() : '—'}
+                              </span>
+                            </div>
+                            <div className="flex justify-between">
+                              <span className="text-slate-500">Mode</span>
+                              <span className="font-bold text-slate-900">
+                                {latestReport?.mode ?? latestReport?.assessment_mode ?? studentProfileReport?.assessment?.assessmentMode ?? '—'}
+                              </span>
+                            </div>
+                          </div>
                         </div>
                       </div>
 
-                      {/* Selected Students Tags */}
-                      <div className="flex flex-wrap gap-2">
-                        {selectedStudents.map((studentId) => {
-                          const student = students.find((s) => s.id === studentId);
-                          if (!student) return null;
-                          return (
-                            <div
-                              key={studentId}
-                              className="px-3 py-1 bg-blue-100 text-blue-800 rounded-full text-sm font-medium flex items-center gap-2"
-                            >
-                              {student.firstName} {student.lastName}
-                              <button
-                                onClick={() => toggleStudentSelection(studentId)}
-                                className="hover:bg-blue-200 rounded-full p-0.5"
-                              >
-                                <X className="h-3 w-3" />
-                              </button>
-                            </div>
-                          );
-                        })}
-                      </div>
-
-                      {isSingle && headerStudent && (() => {
-                        const studentComps = comparisonData.filter(
-                          (c) => c.student.id === headerStudent.id
-                        );
-                        const studentReportsForHeader = studentReports[headerStudent.id] || [];
-                        const sortedByTime = [...studentReportsForHeader].sort((a: any, b: any) => {
-                          const da = a.dateTaken ? new Date(a.dateTaken).getTime() : 0;
-                          const db = b.dateTaken ? new Date(b.dateTaken).getTime() : 0;
-                          if (da && db && da !== db) return da - db;
-                          const ya = Number(a.year) || 0;
-                          const yb = Number(b.year) || 0;
-                          if (ya !== yb) return ya - yb;
-                          const order = { BOY: 1, MOY: 2, EOY: 3 } as Record<string, number>;
-                          const pa = String(a.assessmentPeriod || a.assessment_period || '').toUpperCase();
-                          const pb = String(b.assessmentPeriod || b.assessment_period || '').toUpperCase();
-                          return (order[pa] || 0) - (order[pb] || 0);
-                        });
-                        const latestReport = sortedByTime[sortedByTime.length - 1];
-                        const prevReport = sortedByTime.length > 1 ? sortedByTime[sortedByTime.length - 2] : null;
-                        const latestScore =
-                          latestReport?.ritScore != null
-                            ? Math.round(Number(latestReport.ritScore))
-                            : headerStudent.averageGrowthMetricScore != null
-                            ? Math.round(Number(headerStudent.averageGrowthMetricScore))
-                            : null;
-                        const prevScore =
-                          prevReport?.ritScore != null
-                            ? Math.round(Number(prevReport.ritScore))
-                            : null;
-                        const deltaScore =
-                          latestScore != null && prevScore != null ? latestScore - prevScore : null;
-                        const overallAvg = latestScore;
-                        const best = studentComps.reduce(
-                          (bestSoFar: any, c: any) =>
-                            !bestSoFar ||
-                            Number(c.averageGrowthMetric) >
-                              Number(bestSoFar.averageGrowthMetric)
-                              ? c
-                              : bestSoFar,
-                          null
-                        );
-                        const band =
-                          overallAvg != null
-                            ? getScoreInterpretation(overallAvg).label
-                            : null;
-                        const dokDist: any[] =
-                          studentProfileReport?.distributions?.dok || [];
-                        const competencyDist: any[] =
-                          studentProfileReport?.distributions?.competency || [];
-                        const lexileScore =
-                          studentProfileReport?.assessment?.lexile ?? null;
-
-                        return (
-                          <div className="mt-4 space-y-3">
-                            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-sm">
-                              <div className="bg-blue-50 border border-blue-100 rounded-lg p-3">
-                                <div className="text-xs font-semibold text-blue-800 mb-1">
-                                  Current Growth Metric (latest test)
-                                </div>
-                                <div className="text-2xl font-semibold text-blue-900">
-                                  {overallAvg != null ? overallAvg : '—'}
-                                </div>
-                                {deltaScore != null && (
-                                  <div className="mt-1 text-xs text-blue-800">
-                                    {deltaScore >= 0 ? '↑' : '↓'} {Math.abs(deltaScore)} vs previous test
-                                  </div>
-                                )}
-                                {band && (
-                                  <div className="mt-1 inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-white text-blue-800 border border-blue-100">
-                                    {band}
-                                  </div>
-                                )}
-                              </div>
-                              <div className="bg-emerald-50 border border-emerald-100 rounded-lg p-3">
-                                <div className="text-xs font-semibold text-emerald-800 mb-1">
-                                  Strength Area
-                                </div>
-                                <p className="text-xs text-emerald-900">
-                                  {best
-                                    ? `${best.subject.name}: avg ${Math.round(
-                                        best.averageGrowthMetric
-                                      )} across ${best.assessmentCount} assessment${
-                                        best.assessmentCount === 1 ? '' : 's'
-                                      }.`
-                                    : 'Strength subjects will appear once this student has completed assessments.'}
-                                </p>
-                              </div>
-                              <div className="bg-amber-50 border border-amber-100 rounded-lg p-3">
-                                <div className="text-xs font-semibold text-amber-800 mb-1">
-                                  Planning Note
-                                </div>
-                                <p className="text-xs text-amber-900">
-                                  Use the chart and table below to check this learner’s trajectory and
-                                  identify which subjects require extra practice.
-                                </p>
-                              </div>
-                            </div>
-
-                            {studentProfileLoading && (
-                              <div className="text-xs text-gray-500">
-                                Loading latest competency, DOK, and Lexile details…
-                              </div>
-                            )}
-
-                            {!studentProfileLoading && studentProfileReport && (
-                              <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
-                                <div className="bg-white border border-gray-100 rounded-lg p-3">
-                                  <div className="text-[11px] font-semibold text-gray-600 mb-1">
-                                    DOK Performance (latest test)
-                                  </div>
-                                  {dokDist && dokDist.length > 0 ? (
-                                    <div className="space-y-1">
-                                      {dokDist.map((d) => (
-                                        <div
-                                          key={d.label}
-                                          className="flex items-center justify-between"
-                                        >
-                                          <span className="text-[11px] text-gray-500">
-                                            {d.label}
-                                          </span>
-                                          <span className="text-[11px] font-mono text-emerald-700">
-                                            {d.accuracy ?? d.pct ?? 0}%
-                                          </span>
-                                        </div>
-                                      ))}
-                                    </div>
-                                  ) : (
-                                    <p className="text-[11px] text-gray-500">
-                                      DOK breakdown will appear once this assessment has question-level
-                                      data.
-                                    </p>
-                                  )}
-                                </div>
-
-                                <div className="bg-white border border-gray-100 rounded-lg p-3">
-                                  <div className="text-[11px] font-semibold text-gray-600 mb-1">
-                                    Competency Snapshot
-                                  </div>
-                                  {competencyDist && competencyDist.length > 0 ? (
-                                    <div className="space-y-1 max-h-32 overflow-y-auto">
-                                      {competencyDist.slice(0, 4).map((c) => (
-                                        <div
-                                          key={c.competencyCode || c.competencyName}
-                                          className="flex items-center justify-between"
-                                        >
-                                          <span className="text-[11px] text-gray-500 truncate max-w-[60%]">
-                                            {c.competencyCode || c.competencyName}
-                                          </span>
-                                          <span className="text-[11px] font-mono text-emerald-700">
-                                            {c.accuracy ?? c.pct ?? 0}%
-                                          </span>
-                                        </div>
-                                      ))}
-                                    </div>
-                                  ) : (
-                                    <p className="text-[11px] text-gray-500">
-                                      Competency performance will appear for assessments with mapped
-                                      competencies.
-                                    </p>
-                                  )}
-                                </div>
-
-                                <div className="bg-white border border-gray-100 rounded-lg p-3">
-                                  <div className="text-[11px] font-semibold text-gray-600 mb-1">
-                                    Lexile Progress (latest reading test)
-                                  </div>
-                                  {lexileScore ? (
-                                    <>
-                                      <div className="text-lg font-semibold text-blue-700">
-                                        {lexileScore}L
-                                      </div>
-                                      <p className="mt-1 text-[11px] text-gray-600">
-                                        Based on the most recent assessment with Lexile scoring. Use the
-                                        detailed report to see question-level reading performance.
-                                      </p>
-                                    </>
-                                  ) : (
-                                    <p className="text-[11px] text-gray-500">
-                                      Lexile scores are only available for English/Reading assessments.
-                                    </p>
-                                  )}
-                                </div>
+                      <div className="grid grid-cols-12 gap-4">
+                        <div className="col-span-12 lg:col-span-7 rounded-xl border border-slate-200 bg-white p-6">
+                          <h3 className="text-sm font-semibold text-slate-900 mb-1">Growth Over Time</h3>
+                          <p className="text-xs text-slate-500 mb-4">
+                            Growth Metric score compared to class average across assessment periods
+                          </p>
+                          <div className="h-64">
+                            {growthSeries.length > 0 ? (
+                              <ResponsiveContainer width="100%" height="100%">
+                                <LineChart data={growthWithBenchmarks}>
+                                  <CartesianGrid strokeDasharray="3 3" />
+                                  <XAxis dataKey="label" tick={{ fontSize: 11 }} />
+                                  <YAxis tick={{ fontSize: 11 }} />
+                                  <Tooltip />
+                                  <Legend />
+                                  <Line type="monotone" dataKey="score" name={fullName} stroke="#7c3aed" strokeWidth={2} dot={{ r: 3 }} />
+                                  <Line type="monotone" dataKey="classAvg" name="Class avg" stroke="#64748b" strokeWidth={2} strokeDasharray="5 5" dot={{ r: 2 }} />
+                                  <Line type="monotone" dataKey="gradeAvg" name="Grade avg" stroke="#3b82f6" strokeWidth={2} strokeDasharray="4 4" dot={{ r: 2 }} />
+                                  <Line type="monotone" dataKey="nationalAvg" name="National" stroke="#94a3b8" strokeWidth={1.5} strokeDasharray="2 2" dot={{ r: 1.5 }} />
+                                </LineChart>
+                              </ResponsiveContainer>
+                            ) : (
+                              <div className="h-full flex items-center justify-center text-xs text-slate-500">
+                                No growth trajectory data for this student yet.
                               </div>
                             )}
                           </div>
-                        );
-                      })()}
+                        </div>
+
+                        <div className="col-span-12 lg:col-span-5 rounded-xl border border-slate-200 bg-white p-6">
+                          <h3 className="text-sm font-semibold text-slate-900 mb-1">Competency Profile</h3>
+                          <p className="text-xs text-slate-500 mb-4">
+                            Performance by competency area
+                          </p>
+                          <div className="h-64">
+                            {competencyRadar.length > 0 ? (
+                              <ResponsiveContainer width="100%" height="100%">
+                                <RadarChart data={competencyRadar} outerRadius="70%">
+                                  <PolarGrid />
+                                  <PolarAngleAxis dataKey="competency" tick={{ fontSize: 10 }} />
+                                  <PolarRadiusAxis angle={30} domain={[0, 100]} tick={{ fontSize: 10 }} />
+                                  <Radar dataKey="value" stroke="#7c3aed" fill="#7c3aed" fillOpacity={0.15} />
+                                  <Tooltip />
+                                </RadarChart>
+                              </ResponsiveContainer>
+                            ) : (
+                              <div className="h-full flex items-center justify-center text-xs text-slate-500">
+                                Competency performance will appear for assessments with mapped competencies.
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="rounded-xl border border-slate-200 bg-white p-6">
+                        <h3 className="text-sm font-semibold text-slate-900 mb-1">
+                          Competency Breakdown & Instructional Actions
+                        </h3>
+                        <p className="text-xs text-slate-500 mb-4">
+                          Per-competency performance and suggested next steps
+                        </p>
+                        {competencyDist && competencyDist.length > 0 ? (
+                          <div className="overflow-x-auto">
+                            <table className="w-full text-sm">
+                              <thead>
+                                <tr className="bg-slate-50 border-b border-slate-100">
+                                  <th className="p-3 text-[10px] font-bold text-slate-400 uppercase">Competency</th>
+                                  <th className="p-3 text-[10px] font-bold text-slate-400 uppercase text-center">Score %</th>
+                                  <th className="p-3 text-[10px] font-bold text-slate-400 uppercase">Bar</th>
+                                  <th className="p-3 text-[10px] font-bold text-slate-400 uppercase">Interpretation</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-slate-50">
+                                {competencyDist.slice(0, 8).map((c: any) => {
+                                  const pct = Number(c.accuracy ?? c.pct) || 0;
+                                  const name = c.competencyName || c.competencyCode || '—';
+                                  const color = pct >= 75 ? 'bg-emerald-500' : pct >= 50 ? 'bg-blue-500' : 'bg-amber-500';
+                                  const interpretation =
+                                    (c.interpretation && String(c.interpretation).trim()) ||
+                                    (pct < 50
+                                      ? 'Focus area — assign targeted practice and re-check weekly.'
+                                      : pct < 75
+                                      ? 'On track — reinforce with mixed practice and small-group support.'
+                                      : 'Mastered — consider enrichment and application tasks.');
+                                  return (
+                                    <tr key={name}>
+                                      <td className="p-3 font-medium text-slate-900">{name}</td>
+                                      <td className="p-3 text-center font-bold text-slate-900">{Math.round(pct)}%</td>
+                                      <td className="p-3">
+                                        <div className="w-full bg-slate-100 rounded-full h-2 overflow-hidden">
+                                          <div className={`h-full ${color} rounded-full`} style={{ width: `${Math.max(0, Math.min(100, pct))}%` }} />
+                                        </div>
+                                      </td>
+                                      <td className="p-3 text-xs text-slate-600">
+                                        {interpretation}
+                                      </td>
+                                    </tr>
+                                  );
+                                })}
+                              </tbody>
+                            </table>
+                          </div>
+                        ) : (
+                          <div className="text-xs text-slate-500">
+                            Competency performance will appear for assessments with mapped competencies.
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-12 gap-4">
+                        <div className="col-span-12 lg:col-span-5 rounded-xl border border-slate-200 bg-white p-6">
+                          <h3 className="text-sm font-semibold text-slate-900 mb-1">DOK Breakdown</h3>
+                          <p className="text-xs text-slate-500 mb-4">Depth of Knowledge performance</p>
+                          {dokDist && dokDist.length > 0 ? (
+                            <>
+                              <div className="h-48">
+                                <ResponsiveContainer width="100%" height="100%">
+                                  <BarChart
+                                    data={dokDist.map((d: any) => ({
+                                      ...d,
+                                      displayLabel:
+                                        d.level === 1 ? 'DOK 1 Recall' :
+                                        d.level === 2 ? 'DOK 2 Skill' :
+                                        d.level === 3 ? 'DOK 3 Strategic' :
+                                        d.level === 4 ? 'DOK 4 Extended' :
+                                        d.label || `DOK ${d.level || 0}`,
+                                      pct: d.accuracy ?? d.pct ?? 0,
+                                    }))}
+                                    margin={{ top: 8, right: 8, left: 0, bottom: 24 }}
+                                  >
+                                    <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                                    <XAxis dataKey="displayLabel" tick={{ fontSize: 10 }} interval={0} angle={-12} textAnchor="end" height={44} />
+                                    <YAxis domain={[0, 100]} tick={{ fontSize: 10 }} width={28} />
+                                    <Tooltip formatter={(v: unknown) => (v != null ? [`${Number(v)}%`, 'Correct %'] : [v, 'Correct %'])} />
+                                    <Bar dataKey="pct" fill="#7c3aed" radius={[4, 4, 0, 0]} name="% correct" />
+                                  </BarChart>
+                                </ResponsiveContainer>
+                              </div>
+                              <p className="text-xs text-slate-600 mt-4 p-3 bg-slate-50 rounded-lg">
+                                {dokDist.some((d: any) => (d.accuracy ?? d.pct ?? 0) >= 70) && dokDist.some((d: any) => (d.accuracy ?? d.pct ?? 0) < 60)
+                                  ? 'Strongest at recall (DOK 1) and skill application (DOK 2). Strategic thinking (DOK 3) shows room for growth — assign problems requiring multi-step reasoning.'
+                                  : 'Use the chart above to see depth of knowledge performance by level.'}
+                              </p>
+                            </>
+                          ) : (
+                            <p className="text-xs text-slate-500">
+                              DOK breakdown will appear once this assessment has question-level data.
+                            </p>
+                          )}
+                        </div>
+
+                        <div className="col-span-12 lg:col-span-7 rounded-xl border border-slate-200 bg-white p-6">
+                          <h3 className="text-sm font-semibold text-slate-900 mb-1">Standards-Level Performance</h3>
+                          <p className="text-xs text-slate-500 mb-4">Detailed per-standard breakdown</p>
+                          <div className="text-xs text-slate-500">
+                            Standards-level performance will appear for assessments with mapped standards.
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-12 gap-4">
+                        <div className="col-span-12 lg:col-span-6 rounded-xl border border-slate-200 bg-white p-6">
+                          <h3 className="text-sm font-semibold text-slate-900 mb-3">📋 Instructional Summary</h3>
+                          <div className="space-y-3">
+                            <div className="p-3 bg-violet-50 rounded-lg border border-violet-100">
+                              <p className="text-[10px] font-bold text-violet-800 uppercase tracking-wider mb-1">Next step</p>
+                              <p className="text-xs text-violet-700">
+                                Use the competency breakdown to pick 1–2 focus skills for the next 2 weeks, then re-check progress.
+                              </p>
+                            </div>
+                            {competencyDist?.length ? (
+                              <div className="p-3 bg-amber-50 rounded-lg border border-amber-100">
+                                <p className="text-[10px] font-bold text-amber-800 uppercase tracking-wider mb-1">Focus area</p>
+                                <p className="text-xs text-amber-700">
+                                  Prioritize low-performing competencies first; aim for +10% improvement with short daily practice.
+                                </p>
+                              </div>
+                            ) : null}
+                            {dokDist?.length ? (
+                              <div className="p-3 bg-blue-50 rounded-lg border border-blue-100">
+                                <p className="text-[10px] font-bold text-blue-800 uppercase tracking-wider mb-1">Higher-order thinking</p>
+                                <p className="text-xs text-blue-700">
+                                  Add 1–2 multi-step reasoning tasks weekly to strengthen DOK 3–4 performance.
+                                </p>
+                              </div>
+                            ) : null}
+                          </div>
+                        </div>
+
+                        <div className="col-span-12 lg:col-span-6 rounded-xl border border-slate-200 bg-white p-6">
+                          <h3 className="text-sm font-semibold text-slate-900 mb-3">📊 Assessment History</h3>
+                          {sortedByTime.length > 0 ? (
+                            <div className="overflow-x-auto">
+                              <table className="w-full text-xs">
+                                <thead>
+                                  <tr className="border-b border-slate-100">
+                                    <th className="pb-2 text-left text-[10px] font-bold text-slate-400 uppercase">Period</th>
+                                    <th className="pb-2 text-center text-[10px] font-bold text-slate-400 uppercase">Score</th>
+                                    <th className="pb-2 text-center text-[10px] font-bold text-slate-400 uppercase">Date</th>
+                                    <th className="pb-2 text-center text-[10px] font-bold text-slate-400 uppercase">Change</th>
+                                  </tr>
+                                </thead>
+                                <tbody className="divide-y divide-slate-50">
+                                  {sortedByTime.slice(-8).map((r: any, idx: number) => {
+                                    const score = r?.ritScore != null ? Math.round(Number(r.ritScore)) : null;
+                                    const prev = idx > 0 ? sortedByTime.slice(-8)[idx - 1] : null;
+                                    const prevS = prev?.ritScore != null ? Math.round(Number(prev.ritScore)) : null;
+                                    const delta = score != null && prevS != null ? score - prevS : null;
+                                    const period = r?.assessmentPeriod ? String(r.assessmentPeriod).toUpperCase() : '—';
+                                    const year = r?.year ?? '';
+                                    return (
+                                      <tr key={`${period}-${year}-${idx}`}>
+                                        <td className="py-2">{period} {year}</td>
+                                        <td className="py-2 text-center font-bold">{score != null ? score : '—'}</td>
+                                        <td className="py-2 text-center">{r?.dateTaken ? new Date(r.dateTaken).toLocaleDateString() : '—'}</td>
+                                        <td className="py-2 text-center">
+                                          {delta == null ? '—' : (
+                                            <span className={delta >= 0 ? 'text-emerald-600 font-bold' : 'text-rose-600 font-bold'}>
+                                              {delta >= 0 ? `+${delta}` : `${delta}`}
+                                            </span>
+                                          )}
+                                        </td>
+                                      </tr>
+                                    );
+                                  })}
+                                </tbody>
+                              </table>
+                            </div>
+                          ) : (
+                            <div className="text-xs text-slate-500">No assessment history yet.</div>
+                          )}
+                        </div>
+                      </div>
                     </div>
                   );
                 })()}
 
-                {/* Comparison Charts (multi-student only) */}
-                {selectedStudents.length > 1 &&
-                  selectedSubject &&
-                  getComparisonChartData().length > 0 && (
-                    <div className="bg-white rounded-lg shadow p-6">
-                      <h3 className="text-lg font-semibold text-gray-900 mb-4">
-                        Average Growth Metric Score Comparison
-                      </h3>
-                      <div className="h-80">
-                        <ResponsiveContainer width="100%" height="100%">
-                          <BarChart data={getComparisonChartData()}>
-                            <CartesianGrid strokeDasharray="3 3" />
-                            <XAxis dataKey="name" />
-                            <YAxis />
-                            <Tooltip />
-                            <Legend />
-                            <Bar
-                              dataKey="averageRit"
-                              fill="#3B82F6"
-                              name="Average Growth Metric"
-                            />
-                            <Bar dataKey="maxRit" fill="#10B981" name="Max Growth Metric" />
-                            <Bar dataKey="minRit" fill="#EF4444" name="Min Growth Metric" />
-                          </BarChart>
-                        </ResponsiveContainer>
+                {studentSubtab === 'compare' && (() => {
+                  const aId = compareStudentAId;
+                  const bId = compareStudentBId;
+                  const a = aId ? students.find((x) => x.id === aId) || null : null;
+                  const b = bId ? students.find((x) => x.id === bId) || null : null;
+                  if (!a || !b || a.id === b.id) {
+                    return (
+                      <div className="bg-white rounded-lg shadow p-6 border border-slate-200">
+                        <p className="text-sm text-slate-600">Select two different students to compare.</p>
+                      </div>
+                    );
+                  }
+
+                  const nameA = [a.firstName, a.lastName].filter(Boolean).join(' ') || a.username || `Student ${a.id}`;
+                  const nameB = [b.firstName, b.lastName].filter(Boolean).join(' ') || b.username || `Student ${b.id}`;
+                  const initialsA = `${a.firstName?.[0] ?? ''}${a.lastName?.[0] ?? ''}`.toUpperCase();
+                  const initialsB = `${b.firstName?.[0] ?? ''}${b.lastName?.[0] ?? ''}`.toUpperCase();
+
+                  const reportsA = (studentReports[a.id] || []) as any[];
+                  const reportsB = (studentReports[b.id] || []) as any[];
+                  const toSeries = (list: any[]) =>
+                    [...list]
+                      .sort((x, y) => {
+                        const dx = x.dateTaken ? new Date(x.dateTaken).getTime() : 0;
+                        const dy = y.dateTaken ? new Date(y.dateTaken).getTime() : 0;
+                        return dx - dy;
+                      })
+                      .map((r) => {
+                        const score = r?.ritScore != null ? Number(r.ritScore) : null;
+                        const label =
+                          r?.label ||
+                          (r?.assessmentPeriod && r?.year
+                            ? `${String(r.assessmentPeriod).toUpperCase()} ${r.year}`
+                            : r?.dateTaken
+                            ? new Date(r.dateTaken).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+                            : '—');
+                        if (score == null || Number.isNaN(score)) return null;
+                        return { label, score: Math.round(score) };
+                      })
+                      .filter(Boolean) as Array<{ label: string; score: number }>;
+
+                  const seriesA = toSeries(reportsA);
+                  const seriesB = toSeries(reportsB);
+                  const growthA =
+                    seriesA.length >= 2 ? seriesA[seriesA.length - 1].score - seriesA[seriesA.length - 2].score : null;
+                  const growthB =
+                    seriesB.length >= 2 ? seriesB[seriesB.length - 1].score - seriesB[seriesB.length - 2].score : null;
+
+                  const latestLexileFrom = (list: any[]) => {
+                    const sorted = [...list].sort((x, y) => {
+                      const dx = x.dateTaken ? new Date(x.dateTaken).getTime() : 0;
+                      const dy = y.dateTaken ? new Date(y.dateTaken).getTime() : 0;
+                      return dx - dy;
+                    });
+                    const lexileRows = sorted
+                      .map((r) => ({
+                        lexile: r?.estimatedLexile ?? r?.estimated_lexile ?? r?.lexile ?? null,
+                        low: r?.estimatedLexileLow ?? r?.estimated_lexile_low ?? r?.lexileLow ?? null,
+                        high: r?.estimatedLexileHigh ?? r?.estimated_lexile_high ?? r?.lexileHigh ?? null,
+                      }))
+                      .filter((x) => x.lexile != null && !Number.isNaN(Number(x.lexile)));
+                    if (!lexileRows.length) return null;
+                    const latest = lexileRows[lexileRows.length - 1];
+                    const prev = lexileRows.length > 1 ? lexileRows[lexileRows.length - 2] : null;
+                    return {
+                      lexile: Number(latest.lexile),
+                      low: latest.low != null ? Number(latest.low) : null,
+                      high: latest.high != null ? Number(latest.high) : null,
+                      delta: prev?.lexile != null ? Number(latest.lexile) - Number(prev.lexile) : null,
+                    };
+                  };
+                  const lexA = latestLexileFrom(reportsA);
+                  const lexB = latestLexileFrom(reportsB);
+                  const mergedLabels = Array.from(new Set([...seriesA, ...seriesB].map((d) => d.label)));
+                  const compareGrowth = mergedLabels.map((label) => ({
+                    label,
+                    a: seriesA.find((x) => x.label === label)?.score ?? null,
+                    b: seriesB.find((x) => x.label === label)?.score ?? null,
+                  }));
+
+                  const scoreA = seriesA.length ? seriesA[seriesA.length - 1].score : (a.averageGrowthMetricScore != null ? Math.round(Number(a.averageGrowthMetricScore)) : null);
+                  const scoreB = seriesB.length ? seriesB[seriesB.length - 1].score : (b.averageGrowthMetricScore != null ? Math.round(Number(b.averageGrowthMetricScore)) : null);
+                  const bandA = scoreA != null ? getScoreInterpretation(scoreA) : null;
+                  const bandB = scoreB != null ? getScoreInterpretation(scoreB) : null;
+
+                  const compA: any[] = compareStudentReports[a.id]?.distributions?.competency || [];
+                  const compB: any[] = compareStudentReports[b.id]?.distributions?.competency || [];
+                  const compKeys = Array.from(
+                    new Set(
+                      [...compA, ...compB].map((c: any) => c.competencyName || c.competencyCode).filter(Boolean)
+                    )
+                  ).slice(0, 8);
+                  const compareRadar = compKeys.map((k) => ({
+                    competency: k,
+                    a: Number((compA.find((c: any) => (c.competencyName || c.competencyCode) === k)?.accuracy) ?? 0),
+                    b: Number((compB.find((c: any) => (c.competencyName || c.competencyCode) === k)?.accuracy) ?? 0),
+                  }));
+
+                  return (
+                    <div className="space-y-4">
+                      <button
+                        type="button"
+                        onClick={() => setStudentSubtab('roster')}
+                        className="text-xs text-slate-500 hover:text-slate-900 font-semibold"
+                      >
+                        ← Back to Roster
+                      </button>
+
+                      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+                        <div>
+                          <h2 className="text-2xl font-bold tracking-tight text-slate-900">Student Comparison</h2>
+                          <p className="text-slate-500 text-sm mt-1">
+                            Side-by-side comparison of selected students across key metrics
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap gap-2 items-center">
+                          <select
+                            value={a.id}
+                            onChange={(e) => setCompareStudentAId(Number(e.target.value))}
+                            className="px-3 py-2 text-xs border border-slate-200 rounded-lg font-medium bg-white"
+                          >
+                            {selectedStudents.map((id) => {
+                              const st = students.find((x) => x.id === id);
+                              if (!st) return null;
+                              const nm = [st.firstName, st.lastName].filter(Boolean).join(' ') || st.username;
+                              return (
+                                <option key={id} value={id}>
+                                  {nm}
+                                </option>
+                              );
+                            })}
+                          </select>
+                          <span className="text-xs text-slate-400 font-bold">vs</span>
+                          <select
+                            value={b.id}
+                            onChange={(e) => setCompareStudentBId(Number(e.target.value))}
+                            className="px-3 py-2 text-xs border border-slate-200 rounded-lg font-medium bg-white"
+                          >
+                            {selectedStudents.map((id) => {
+                              const st = students.find((x) => x.id === id);
+                              if (!st) return null;
+                              const nm = [st.firstName, st.lastName].filter(Boolean).join(' ') || st.username;
+                              return (
+                                <option key={id} value={id}>
+                                  {nm}
+                                </option>
+                              );
+                            })}
+                          </select>
+                          <button
+                            type="button"
+                            className="px-4 py-2 text-xs font-semibold bg-slate-900 text-white rounded-lg hover:bg-slate-800"
+                            onClick={() => {
+                              // data reacts automatically; button kept for UI parity with design
+                            }}
+                          >
+                            Update Comparison
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                        <div className="rounded-xl border border-slate-200 bg-white p-6 border-l-4 border-l-blue-500">
+                          <div className="flex items-center gap-3 mb-4">
+                            <div className="w-12 h-12 rounded-full bg-violet-100 flex items-center justify-center text-violet-700 font-bold">
+                              {initialsA || 'S'}
+                            </div>
+                            <div>
+                              <h3 className="font-bold text-lg text-slate-900">{nameA}</h3>
+                              <p className="text-xs text-slate-500">{a.gradeSection?.name ? `Section ${a.gradeSection.name}` : '—'}</p>
+                            </div>
+                          </div>
+                          <div className="grid grid-cols-3 gap-3">
+                            <div className="text-center p-3 bg-slate-50 rounded-lg">
+                              <p className="text-[10px] text-slate-400 font-bold uppercase">Score</p>
+                              <p className="text-2xl font-bold text-violet-700">{scoreA ?? '—'}</p>
+                              <span className="text-[10px] font-semibold text-slate-600">{bandA?.label ?? '—'}</span>
+                            </div>
+                            <div className="text-center p-3 bg-slate-50 rounded-lg">
+                              <p className="text-[10px] text-slate-400 font-bold uppercase">Lexile</p>
+                              <p className="text-2xl font-bold text-blue-700">{lexA ? `${Math.round(lexA.lexile)}L` : '—'}</p>
+                              <span className="text-[10px] text-slate-500 font-bold">
+                                {lexA?.low != null && lexA?.high != null ? `${Math.round(lexA.low)}–${Math.round(lexA.high)}L` : '—'}
+                              </span>
+                            </div>
+                            <div className="text-center p-3 bg-slate-50 rounded-lg">
+                              <p className="text-[10px] text-slate-400 font-bold uppercase">Growth</p>
+                              <p className="text-2xl font-bold text-emerald-600">
+                                {growthA == null ? '—' : growthA >= 0 ? `+${growthA}` : `${growthA}`}
+                              </p>
+                              <span className="text-[10px] text-slate-500">
+                                {growthA == null ? '—' : 'vs previous'}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="rounded-xl border border-slate-200 bg-white p-6 border-l-4 border-l-amber-500">
+                          <div className="flex items-center gap-3 mb-4">
+                            <div className="w-12 h-12 rounded-full bg-rose-100 flex items-center justify-center text-rose-700 font-bold">
+                              {initialsB || 'S'}
+                            </div>
+                            <div>
+                              <h3 className="font-bold text-lg text-slate-900">{nameB}</h3>
+                              <p className="text-xs text-slate-500">{b.gradeSection?.name ? `Section ${b.gradeSection.name}` : '—'}</p>
+                            </div>
+                          </div>
+                          <div className="grid grid-cols-3 gap-3">
+                            <div className="text-center p-3 bg-slate-50 rounded-lg">
+                              <p className="text-[10px] text-slate-400 font-bold uppercase">Score</p>
+                              <p className="text-2xl font-bold text-rose-700">{scoreB ?? '—'}</p>
+                              <span className="text-[10px] font-semibold text-slate-600">{bandB?.label ?? '—'}</span>
+                            </div>
+                            <div className="text-center p-3 bg-slate-50 rounded-lg">
+                              <p className="text-[10px] text-slate-400 font-bold uppercase">Lexile</p>
+                              <p className="text-2xl font-bold text-rose-700">{lexB ? `${Math.round(lexB.lexile)}L` : '—'}</p>
+                              <span className="text-[10px] text-slate-500 font-bold">
+                                {lexB?.low != null && lexB?.high != null ? `${Math.round(lexB.low)}–${Math.round(lexB.high)}L` : '—'}
+                              </span>
+                            </div>
+                            <div className="text-center p-3 bg-slate-50 rounded-lg">
+                              <p className="text-[10px] text-slate-400 font-bold uppercase">Growth</p>
+                              <p className="text-2xl font-bold text-rose-600">
+                                {growthB == null ? '—' : growthB >= 0 ? `+${growthB}` : `${growthB}`}
+                              </p>
+                              <span className="text-[10px] text-slate-500">
+                                {growthB == null ? '—' : 'vs previous'}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-12 gap-4">
+                        <div className="col-span-12 lg:col-span-7 rounded-xl border border-slate-200 bg-white p-6">
+                          <h3 className="text-sm font-semibold text-slate-900 mb-1">Growth Trajectory Comparison</h3>
+                          <p className="text-xs text-slate-500 mb-4">Growth Metric scores over time for both students</p>
+                          <div className="h-56">
+                            <ResponsiveContainer width="100%" height="100%">
+                              <LineChart data={compareGrowth}>
+                                <CartesianGrid strokeDasharray="3 3" />
+                                <XAxis dataKey="label" tick={{ fontSize: 11 }} />
+                                <YAxis tick={{ fontSize: 11 }} />
+                                <Tooltip />
+                                <Line type="monotone" dataKey="a" stroke="#3b82f6" strokeWidth={2} dot={false} name={nameA} />
+                                <Line type="monotone" dataKey="b" stroke="#f59e0b" strokeWidth={2} dot={false} name={nameB} />
+                              </LineChart>
+                            </ResponsiveContainer>
+                          </div>
+                        </div>
+                        <div className="col-span-12 lg:col-span-5 rounded-xl border border-slate-200 bg-white p-6">
+                          <h3 className="text-sm font-semibold text-slate-900 mb-1">Competency Comparison</h3>
+                          <p className="text-xs text-slate-500 mb-4">Radar view of competency strengths</p>
+                          <div className="h-56">
+                            {compareRadar.length > 0 ? (
+                              <ResponsiveContainer width="100%" height="100%">
+                                <RadarChart data={compareRadar} outerRadius="70%">
+                                  <PolarGrid />
+                                  <PolarAngleAxis dataKey="competency" tick={{ fontSize: 10 }} />
+                                  <PolarRadiusAxis angle={30} domain={[0, 100]} tick={{ fontSize: 10 }} />
+                                  <Radar dataKey="a" stroke="#3b82f6" fill="#3b82f6" fillOpacity={0.12} name={nameA} />
+                                  <Radar dataKey="b" stroke="#f59e0b" fill="#f59e0b" fillOpacity={0.12} name={nameB} />
+                                  <Tooltip />
+                                </RadarChart>
+                              </ResponsiveContainer>
+                            ) : (
+                              <div className="h-full flex items-center justify-center text-xs text-slate-500">
+                                Competency comparison will appear for assessments with mapped competencies.
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-12 gap-4">
+                        <div className="col-span-12 lg:col-span-5 rounded-xl border border-slate-200 bg-white p-6">
+                          <h3 className="text-sm font-semibold text-slate-900 mb-1">DOK Comparison</h3>
+                          <p className="text-xs text-slate-500 mb-4">% correct at each depth of knowledge level</p>
+                          {(() => {
+                            const dokA: any[] = compareStudentReports[a.id]?.distributions?.dok || [];
+                            const dokB: any[] = compareStudentReports[b.id]?.distributions?.dok || [];
+                            const levels = [1, 2, 3, 4];
+                            const byLevel = (list: any[]) => {
+                              const m = new Map<number, number>();
+                              for (const d of list) {
+                                const lvl = Number(d.level ?? d.dokLevel ?? d.dok_level);
+                                const pct = Number(d.accuracy ?? d.pct ?? 0);
+                                if (!Number.isFinite(lvl)) continue;
+                                m.set(lvl, Number.isFinite(pct) ? pct : 0);
+                              }
+                              return m;
+                            };
+                            const mA = byLevel(dokA);
+                            const mB = byLevel(dokB);
+                            const hasAny = dokA.length > 0 || dokB.length > 0;
+                            const data = levels.map((lvl) => ({
+                              level: `DOK ${lvl}`,
+                              a: mA.get(lvl) ?? null,
+                              b: mB.get(lvl) ?? null,
+                            }));
+                            if (!hasAny) {
+                              return (
+                                <div className="text-xs text-slate-500">
+                                  DOK comparison will appear once both students have question-level DOK data.
+                                </div>
+                              );
+                            }
+                            return (
+                              <div className="h-48">
+                                <ResponsiveContainer width="100%" height="100%">
+                                  <BarChart data={data} margin={{ top: 8, right: 8, left: 0, bottom: 8 }}>
+                                    <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                                    <XAxis dataKey="level" tick={{ fontSize: 10 }} />
+                                    <YAxis domain={[0, 100]} tick={{ fontSize: 10 }} width={28} />
+                                    <Tooltip formatter={(v: unknown) => (v != null ? [`${Number(v)}%`, ''] : [v, ''])} />
+                                    <Legend />
+                                    <Bar dataKey="a" name={nameA} fill="#3b82f6" radius={[4, 4, 0, 0]} />
+                                    <Bar dataKey="b" name={nameB} fill="#f59e0b" radius={[4, 4, 0, 0]} />
+                                  </BarChart>
+                                </ResponsiveContainer>
+                              </div>
+                            );
+                          })()}
+                        </div>
+                        <div className="col-span-12 lg:col-span-7 rounded-xl border border-slate-200 bg-white p-6">
+                          <h3 className="text-sm font-semibold text-slate-900 mb-1">Competency-by-Competency Breakdown</h3>
+                          <p className="text-xs text-slate-500 mb-4">Direct comparison with lead indicator</p>
+                          {(() => {
+                            const compA: any[] = compareStudentReports[a.id]?.distributions?.competency || [];
+                            const compB: any[] = compareStudentReports[b.id]?.distributions?.competency || [];
+                            const keyOf = (c: any) => c.competencyName || c.competencyCode || null;
+                            const pctOf = (c: any) => {
+                              const v = c?.accuracy ?? c?.pct ?? null;
+                              return v == null ? null : Number(v);
+                            };
+                            const mapOf = (list: any[]) => {
+                              const m = new Map<string, number>();
+                              for (const c of list) {
+                                const k = keyOf(c);
+                                if (!k) continue;
+                                const v = pctOf(c);
+                                if (v == null || Number.isNaN(v)) continue;
+                                m.set(String(k), v);
+                              }
+                              return m;
+                            };
+                            const mA = mapOf(compA);
+                            const mB = mapOf(compB);
+                            const keys = Array.from(new Set([...mA.keys(), ...mB.keys()])).slice(0, 10);
+                            if (keys.length === 0) {
+                              return (
+                                <div className="text-xs text-slate-500">
+                                  Competency breakdown will appear for assessments with mapped competencies.
+                                </div>
+                              );
+                            }
+                            const rows = keys.map((k) => {
+                              const aPct = mA.get(k) ?? null;
+                              const bPct = mB.get(k) ?? null;
+                              const gap = aPct != null && bPct != null ? Math.round(aPct - bPct) : null;
+                              const lead =
+                                aPct == null || bPct == null
+                                  ? null
+                                  : aPct === bPct
+                                  ? 'Tie'
+                                  : aPct > bPct
+                                  ? 'A'
+                                  : 'B';
+                              return { k, aPct, bPct, gap, lead };
+                            });
+
+                            const leadCountA = rows.filter((r) => r.lead === 'A').length;
+                            const leadCountB = rows.filter((r) => r.lead === 'B').length;
+                            const tieCount = rows.filter((r) => r.lead === 'Tie').length;
+
+                            return (
+                              <>
+                                <div className="overflow-x-auto">
+                                  <table className="w-full text-xs">
+                                    <thead>
+                                      <tr className="border-b border-slate-100">
+                                        <th className="pb-2 text-left text-[10px] font-bold text-slate-400 uppercase">Competency</th>
+                                        <th className="pb-2 text-center text-[10px] font-bold text-blue-600 uppercase">{nameA}</th>
+                                        <th className="pb-2 text-center text-[10px] font-bold text-amber-600 uppercase">{nameB}</th>
+                                        <th className="pb-2 text-center text-[10px] font-bold text-slate-400 uppercase">Gap</th>
+                                        <th className="pb-2 text-center text-[10px] font-bold text-slate-400 uppercase">Who Leads</th>
+                                      </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-slate-50">
+                                      {rows.map((r) => (
+                                        <tr key={r.k}>
+                                          <td className="py-2 font-medium text-slate-900">{r.k}</td>
+                                          <td className="py-2 text-center font-bold text-blue-700">{r.aPct == null ? '—' : `${Math.round(r.aPct)}%`}</td>
+                                          <td className="py-2 text-center font-bold text-amber-700">{r.bPct == null ? '—' : `${Math.round(r.bPct)}%`}</td>
+                                          <td className="py-2 text-center font-bold">
+                                            {r.gap == null ? (
+                                              <span className="text-slate-400">—</span>
+                                            ) : (
+                                              <span className={r.gap >= 0 ? 'text-emerald-600' : 'text-rose-600'}>
+                                                {r.gap >= 0 ? `+${r.gap}%` : `${r.gap}%`}
+                                              </span>
+                                            )}
+                                          </td>
+                                          <td className="py-2 text-center">
+                                            {r.lead === 'A' ? (
+                                              <span className="inline-flex px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 font-semibold">
+                                                {nameA}
+                                              </span>
+                                            ) : r.lead === 'B' ? (
+                                              <span className="inline-flex px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 font-semibold">
+                                                {nameB}
+                                              </span>
+                                            ) : r.lead === 'Tie' ? (
+                                              <span className="inline-flex px-2 py-0.5 rounded-full bg-slate-50 text-slate-700 font-semibold">
+                                                Tie
+                                              </span>
+                                            ) : (
+                                              <span className="text-slate-400">—</span>
+                                            )}
+                                          </td>
+                                        </tr>
+                                      ))}
+                                    </tbody>
+                                  </table>
+                                </div>
+                                <p className="text-xs text-slate-600 mt-3 p-2 bg-slate-50 rounded font-medium">
+                                  Summary: {nameA} leads in {leadCountA} competency{leadCountA === 1 ? '' : 'ies'}
+                                  {tieCount ? ` · Ties: ${tieCount}` : ''}
+                                  {leadCountB ? ` · ${nameB} leads in ${leadCountB}` : ''}.
+                                </p>
+                              </>
+                            );
+                          })()}
+                        </div>
                       </div>
                     </div>
-                  )}
-
-                {/* Performance Over Time */}
-                {getPerformanceOverTimeData().length > 0 && (
-                  <div className="bg-white rounded-lg shadow p-6">
-                    <h3 className="text-lg font-semibold text-gray-900 mb-4">Performance Over Time</h3>
-                    <div className="h-80">
-                      <ResponsiveContainer width="100%" height="100%">
-                        <LineChart data={getPerformanceOverTimeData()}>
-                          <CartesianGrid strokeDasharray="3 3" />
-                          <XAxis dataKey="date" />
-                          <YAxis />
-                          <Tooltip />
-                          <Legend />
-                          {selectedStudents.map((studentId, index) => {
-                            const student = students.find(s => s.id === studentId);
-                            return (
-                              <Line
-                                key={studentId}
-                                type="monotone"
-                                dataKey={`student_${studentId}`}
-                                name={student ? `${student.firstName} ${student.lastName}` : `Student ${studentId}`}
-                                stroke={COLORS[index % COLORS.length]}
-                                strokeWidth={2}
-                              />
-                            );
-                          })}
-                        </LineChart>
-                      </ResponsiveContainer>
-                    </div>
-                  </div>
-                )}
-
-                {/* Detailed Comparison Table */}
-                <div className="bg-white rounded-lg shadow p-6">
-                  <h3 className="text-lg font-semibold text-gray-900 mb-4">Detailed Comparison</h3>
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-sm">
-                      <thead className="bg-gray-50">
-                        <tr>
-                          <th className="text-left py-3 px-4 font-semibold text-gray-700">Student</th>
-                          <th className="text-left py-3 px-4 font-semibold text-gray-700">Subject</th>
-                          <th className="text-center py-3 px-4 font-semibold text-gray-700">Avg Growth Metric</th>
-                          <th className="text-center py-3 px-4 font-semibold text-gray-700">Max Growth Metric</th>
-                          <th className="text-center py-3 px-4 font-semibold text-gray-700">Min Growth Metric</th>
-                          <th className="text-center py-3 px-4 font-semibold text-gray-700">Assessments</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-gray-200">
-                        {comparisonData
-                          .filter(c => selectedStudents.includes(c.student.id))
-                          .map((comp) => (
-                            <tr key={`${comp.student.id}-${comp.subject.id}`} className="hover:bg-gray-50">
-                              <td className="py-3 px-4 font-medium text-gray-900">
-                                {comp.student.firstName} {comp.student.lastName}
-                              </td>
-                              <td className="py-3 px-4">
-                                <span className="px-2 py-1 bg-blue-100 text-blue-800 rounded text-xs font-medium">
-                                  {comp.subject.name}
-                                </span>
-                              </td>
-                              <td className="py-3 px-4 text-center font-semibold text-gray-900">
-                                {Math.round(comp.averageGrowthMetric)}
-                              </td>
-                              <td className="py-3 px-4 text-center text-green-600 font-medium">
-                                {comp.maxGrowthMetric}
-                              </td>
-                              <td className="py-3 px-4 text-center text-red-600 font-medium">
-                                {comp.minGrowthMetric}
-                              </td>
-                              <td className="py-3 px-4 text-center text-gray-600">
-                                {comp.assessmentCount}
-                              </td>
-                            </tr>
-                          ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
+                  );
+                })()}
               </>
             )}
           </div>

@@ -675,7 +675,10 @@ export const getTeacherReportsByGrade = async (req, res) => {
         a.assessment_period,
         a.year,
         a.date_taken,
-        a.assessment_mode
+        a.assessment_mode,
+        a.estimated_lexile,
+        a.estimated_lexile_low,
+        a.estimated_lexile_high
       FROM users u
       JOIN assessments a ON u.id = a.student_id
       JOIN subjects sub ON a.subject_id = sub.id
@@ -737,7 +740,10 @@ export const getTeacherReportsByGrade = async (req, res) => {
         assessmentPeriod: a.assessment_period,
         year: a.year,
         dateTaken: a.date_taken,
-        assessmentMode: a.assessment_mode
+        assessmentMode: a.assessment_mode,
+        estimatedLexile: a.estimated_lexile != null ? Number(a.estimated_lexile) : null,
+        estimatedLexileLow: a.estimated_lexile_low != null ? Number(a.estimated_lexile_low) : null,
+        estimatedLexileHigh: a.estimated_lexile_high != null ? Number(a.estimated_lexile_high) : null
       }))
     });
 
