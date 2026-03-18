@@ -2,8 +2,11 @@ import { executeQuery } from '../config/database.js';
 import {
   getDokReport,
   getLexileDistributionReport,
+  getLexileAggregateReport,
+  getLexileGrowthOverTimeReport,
   getDifficultyBandReport,
-  getCompetencyMasteryReport
+  getCompetencyMasteryReport,
+  getGrowthData as getAdminGrowthData
 } from './adminController.js';
 
 // Get teacher dashboard overview
@@ -124,12 +127,77 @@ export const getTeacherDokOverview = async (req, res) => {
     }
 
     const teacherId = user.id;
-    const { gradeId } = req.query;
+    const { gradeId, sectionId } = req.query;
+    const rawSectionIds = req.query.sectionIds;
+    const sectionIds =
+      rawSectionIds == null
+        ? []
+        : (Array.isArray(rawSectionIds) ? rawSectionIds : [rawSectionIds])
+            .map((v) => parseInt(v, 10))
+            .filter((n) => !isNaN(n));
 
     // Ensure teacher only sees their own school and (optionally) assigned grade
     delete req.query.schoolIds;
     delete req.query.gradeIds;
     req.query.schoolId = user.school_id;
+
+    if (sectionIds.length > 0) {
+      // Validate all sections exist and belong to grades this teacher can access
+      const placeholders = sectionIds.map(() => '?').join(',');
+      const sectionRows = await executeQuery(
+        `SELECT id, grade_id FROM grade_sections WHERE id IN (${placeholders})`,
+        sectionIds
+      );
+      const found = new Set(sectionRows.map((r) => Number(r.id)));
+      const missing = sectionIds.filter((id) => !found.has(Number(id)));
+      if (missing.length) {
+        return res.status(404).json({ error: 'Section not found', code: 'SECTION_NOT_FOUND', missing });
+      }
+      const gradeIdsForSections = Array.from(new Set(sectionRows.map((r) => Number(r.grade_id))));
+      for (const gid of gradeIdsForSections) {
+        const ok = await executeQuery(
+          'SELECT 1 FROM teacher_grade_assignments WHERE teacher_id = ? AND grade_id = ? LIMIT 1',
+          [teacherId, gid]
+        );
+        if (!ok.length) {
+          return res.status(403).json({ error: 'Access denied to this section', code: 'ACCESS_DENIED' });
+        }
+      }
+      if (gradeId && gradeIdsForSections.some((gid) => Number(gid) !== Number(gradeId))) {
+        return res.status(400).json({ error: 'One or more sections do not belong to selected grade', code: 'INVALID_FILTERS' });
+      }
+      // If grade not selected, and all sections share a grade, align gradeId to that grade
+      if (!gradeId && gradeIdsForSections.length === 1) {
+        req.query.gradeId = gradeIdsForSections[0];
+      }
+      // Normalize to sectionIds (plural) for downstream
+      delete req.query.sectionId;
+      req.query.sectionIds = sectionIds;
+    }
+
+    if (sectionId) {
+      const sectionRows = await executeQuery(
+        'SELECT id, grade_id, display_name, name FROM grade_sections WHERE id = ? LIMIT 1',
+        [sectionId]
+      );
+      if (!sectionRows.length) {
+        return res.status(404).json({ error: 'Section not found', code: 'SECTION_NOT_FOUND' });
+      }
+      const sectionGradeId = Number(sectionRows[0].grade_id);
+      const gradeCheck = await executeQuery(
+        'SELECT 1 FROM teacher_grade_assignments WHERE teacher_id = ? AND grade_id = ? LIMIT 1',
+        [teacherId, sectionGradeId]
+      );
+      if (gradeCheck.length === 0) {
+        return res.status(403).json({ error: 'Access denied to this section', code: 'ACCESS_DENIED' });
+      }
+      if (gradeId && Number(gradeId) !== sectionGradeId) {
+        return res.status(400).json({ error: 'Section does not belong to selected grade', code: 'INVALID_FILTERS' });
+      }
+      // Align gradeId to the section's grade for consistent filtering
+      req.query.gradeId = sectionGradeId;
+      req.query.sectionId = sectionId;
+    }
 
     if (gradeId) {
       const gradeCheck = await executeQuery(
@@ -141,7 +209,8 @@ export const getTeacherDokOverview = async (req, res) => {
       }
       req.query.gradeId = gradeId;
     } else {
-      delete req.query.gradeId;
+      // If sectionId/sectionIds were provided, gradeId may be aligned above.
+      if (!sectionId && sectionIds.length === 0) delete req.query.gradeId;
     }
 
     return getDokReport(req, res);
@@ -183,6 +252,64 @@ export const getTeacherLexileDistribution = async (req, res) => {
   } catch (error) {
     console.error('Error in getTeacherLexileDistribution:', error);
     return res.status(500).json({ error: 'Failed to fetch Lexile distribution' });
+  }
+};
+
+// Teacher-scoped wrapper around admin Lexile aggregate report (across grades for teacher's school)
+export const getTeacherLexileAggregate = async (req, res) => {
+  try {
+    const user = req.user;
+    if (!user || user.role !== 'teacher') {
+      return res.status(403).json({ error: 'Access denied', code: 'ACCESS_DENIED' });
+    }
+
+    // Force scope to teacher's school, ignore any incoming schoolIds/gradeIds
+    delete req.query.schoolIds;
+    delete req.query.gradeIds;
+    req.query.schoolId = user.school_id;
+
+    // Let subjectId flow through (defaults to English/Reading in admin controller if missing)
+    return getLexileAggregateReport(req, res);
+  } catch (error) {
+    console.error('Error in getTeacherLexileAggregate:', error);
+    return res.status(500).json({ error: 'Failed to fetch Lexile aggregate' });
+  }
+};
+
+// Teacher-scoped wrapper around admin Lexile growth over time report (single grade, teacher's school)
+export const getTeacherLexileGrowthOverTime = async (req, res) => {
+  try {
+    const user = req.user;
+    if (!user || user.role !== 'teacher') {
+      return res.status(403).json({ error: 'Access denied', code: 'ACCESS_DENIED' });
+    }
+
+    const teacherId = user.id;
+    const { gradeId } = req.query;
+
+    if (!gradeId) {
+      return res.json({ gradeLevel: null, benchmarkFloor: null, benchmarkTarget: null, periods: [] });
+    }
+
+    // Ensure teacher is assigned to this grade
+    const gradeCheck = await executeQuery(
+      'SELECT 1 FROM teacher_grade_assignments WHERE teacher_id = ? AND grade_id = ? LIMIT 1',
+      [teacherId, gradeId]
+    );
+    if (gradeCheck.length === 0) {
+      return res.status(403).json({ error: 'Access denied to this grade', code: 'ACCESS_DENIED' });
+    }
+
+    // Scope to teacher's school; ignore any incoming schoolIds/gradeIds
+    delete req.query.schoolIds;
+    delete req.query.gradeIds;
+    req.query.schoolId = user.school_id;
+    req.query.gradeId = gradeId;
+
+    return getLexileGrowthOverTimeReport(req, res);
+  } catch (error) {
+    console.error('Error in getTeacherLexileGrowthOverTime:', error);
+    return res.status(500).json({ error: 'Failed to fetch Lexile growth over time' });
   }
 };
 
@@ -283,6 +410,212 @@ export const getTeacherCompetencyFrameworks = async (req, res) => {
   }
 };
 
+// Teacher-scoped growth data (growth metric reports with section-level averages)
+export const getTeacherGrowthData = async (req, res) => {
+  try {
+    const user = req.user;
+    if (!user || user.role !== 'teacher') {
+      return res.status(403).json({ error: 'Access denied', code: 'ACCESS_DENIED' });
+    }
+
+    const teacherId = user.id;
+    const body = req.body || {};
+    const { gradeId, subjectId } = body;
+
+    // Determine which grades this teacher can access
+    let gradeIds = [];
+    if (gradeId) {
+      const gradeCheck = await executeQuery(
+        'SELECT 1 FROM teacher_grade_assignments WHERE teacher_id = ? AND grade_id = ? LIMIT 1',
+        [teacherId, gradeId]
+      );
+      if (gradeCheck.length === 0) {
+        return res.status(403).json({ error: 'Access denied to this grade', code: 'ACCESS_DENIED' });
+      }
+      gradeIds = [gradeId];
+    } else {
+      const gradeAssignments = await executeQuery(
+        'SELECT grade_id FROM teacher_grade_assignments WHERE teacher_id = ?',
+        [teacherId]
+      );
+      gradeIds = gradeAssignments.map((ga) => ga.grade_id);
+    }
+
+    if (gradeIds.length === 0) {
+      return res.json(null);
+    }
+
+    const gradePlaceholders = gradeIds.map(() => '?').join(',');
+    const subjectClause = subjectId ? 'AND a.subject_id = ? ' : '';
+    const subjectParams = subjectId ? [subjectId] : [];
+
+    // Resolve subject name (or "All Subjects")
+    let subjectName = 'All Subjects';
+    if (subjectId) {
+      const rows = await executeQuery('SELECT name FROM subjects WHERE id = ? LIMIT 1', [subjectId]);
+      if (rows.length > 0) {
+        subjectName = rows[0].name || subjectName;
+      }
+    }
+
+    // 1) All assessment periods for this teacher's school + grades
+    const periods = await executeQuery(
+      `
+      SELECT DISTINCT 
+        CONCAT(a.assessment_period, ' ', a.year) AS period,
+        a.year,
+        a.assessment_period
+      FROM assessments a
+      JOIN users u ON a.student_id = u.id
+      WHERE a.rit_score IS NOT NULL
+        ${subjectClause}
+        AND u.school_id = ?
+        AND a.grade_id IN (${gradePlaceholders})
+      ORDER BY a.year ASC,
+        CASE a.assessment_period 
+          WHEN 'BOY' THEN 1
+          WHEN 'EOY' THEN 2
+        END ASC
+      `,
+      [...subjectParams, user.school_id, ...gradeIds]
+    );
+
+    // 2) "District" averages for this teacher = school-wide averages for their grades
+    const districtRows = await executeQuery(
+      `
+      SELECT 
+        CONCAT(a.assessment_period, ' ', a.year) AS period,
+        a.year,
+        a.assessment_period,
+        AVG(a.rit_score) AS averageRITScore,
+        COUNT(DISTINCT a.student_id) AS studentCount
+      FROM assessments a
+      JOIN users u ON a.student_id = u.id
+      WHERE a.rit_score IS NOT NULL
+        ${subjectClause}
+        AND u.school_id = ?
+        AND a.grade_id IN (${gradePlaceholders})
+      GROUP BY a.year, a.assessment_period
+      ORDER BY a.year ASC,
+        CASE a.assessment_period 
+          WHEN 'BOY' THEN 1
+          WHEN 'EOY' THEN 2
+        END ASC
+      `,
+      [...subjectParams, user.school_id, ...gradeIds]
+    );
+
+    const districtAverages = districtRows.map((r) => ({
+      period: r.period,
+      year: Number(r.year),
+      assessmentPeriod: r.assessment_period,
+      averageRITScore: r.averageRITScore != null ? Number(r.averageRITScore) : null,
+      studentCount: r.studentCount != null ? Number(r.studentCount) : 0
+    }));
+
+    // 3) Section-level (class) averages — each grade_section_id acts like a "school" line
+    const sectionRows = await executeQuery(
+      `
+      SELECT 
+        CONCAT(a.assessment_period, ' ', a.year) AS period,
+        a.year,
+        a.assessment_period,
+        u.grade_section_id AS sectionId,
+        gs.display_name AS sectionName,
+        AVG(a.rit_score) AS averageRITScore,
+        COUNT(DISTINCT a.student_id) AS studentCount
+      FROM assessments a
+      JOIN users u ON a.student_id = u.id
+      LEFT JOIN grade_sections gs ON u.grade_section_id = gs.id
+      WHERE a.rit_score IS NOT NULL
+        ${subjectClause}
+        AND u.school_id = ?
+        AND a.grade_id IN (${gradePlaceholders})
+        AND u.grade_section_id IS NOT NULL
+      GROUP BY u.grade_section_id, a.year, a.assessment_period
+      ORDER BY a.year ASC,
+        CASE a.assessment_period 
+          WHEN 'BOY' THEN 1
+          WHEN 'EOY' THEN 2
+        END ASC
+      `,
+      [...subjectParams, user.school_id, ...gradeIds]
+    );
+
+    const schoolAverages = sectionRows.map((r) => ({
+      period: r.period,
+      year: Number(r.year),
+      assessmentPeriod: r.assessment_period,
+      schoolId: r.sectionId != null ? Number(r.sectionId) : null,
+      averageRITScore: r.averageRITScore != null ? Number(r.averageRITScore) : null,
+      studentCount: r.studentCount != null ? Number(r.studentCount) : 0,
+      sectionName: r.sectionName || (r.sectionId != null ? `Section ${r.sectionId}` : 'Section')
+    }));
+
+    // 4) Band distributions per period (for background stacked areas)
+    const bandRows = await executeQuery(
+      `
+      SELECT
+        CONCAT(a.assessment_period, ' ', a.year) AS period,
+        a.year,
+        a.assessment_period,
+        SUM(CASE WHEN a.rit_score BETWEEN 100 AND 150 THEN 1 ELSE 0 END) AS red,
+        SUM(CASE WHEN a.rit_score BETWEEN 151 AND 200 THEN 1 ELSE 0 END) AS orange,
+        SUM(CASE WHEN a.rit_score BETWEEN 201 AND 250 THEN 1 ELSE 0 END) AS yellow,
+        SUM(CASE WHEN a.rit_score BETWEEN 251 AND 300 THEN 1 ELSE 0 END) AS green,
+        SUM(CASE WHEN a.rit_score >= 301 THEN 1 ELSE 0 END) AS blue,
+        COUNT(*) AS total
+      FROM assessments a
+      JOIN users u ON a.student_id = u.id
+      WHERE a.rit_score IS NOT NULL
+        ${subjectClause}
+        AND u.school_id = ?
+        AND a.grade_id IN (${gradePlaceholders})
+      GROUP BY a.year, a.assessment_period
+      ORDER BY a.year ASC,
+        CASE a.assessment_period 
+          WHEN 'BOY' THEN 1
+          WHEN 'EOY' THEN 2
+        END ASC
+      `,
+      [...subjectParams, user.school_id, ...gradeIds]
+    );
+
+    const periodDistributions = bandRows.map((r) => {
+      const total = r.total || 1;
+      return {
+        period: r.period,
+        year: Number(r.year),
+        assessmentPeriod: r.assessment_period,
+        distributions: {
+          red: Number(((r.red || 0) / total) * 100),
+          orange: Number(((r.orange || 0) / total) * 100),
+          yellow: Number(((r.yellow || 0) / total) * 100),
+          green: Number(((r.green || 0) / total) * 100),
+          blue: Number(((r.blue || 0) / total) * 100),
+        },
+      };
+    });
+
+    // For teacher context we don't need student-level series or band distributions yet
+    const growthPayload = {
+      subjectName,
+      schoolName: null,
+      gradeName: null,
+      studentScores: [],
+      classAverages: [],
+      schoolAverages,
+      districtAverages,
+      periodDistributions
+    };
+
+    return res.json(growthPayload);
+  } catch (error) {
+    console.error('Error in getTeacherGrowthData:', error);
+    return res.status(500).json({ error: 'Failed to fetch growth data' });
+  }
+};
+
 // Get teacher reports by grade (or all assigned grades when gradeId omitted)
 export const getTeacherReportsByGrade = async (req, res) => {
   try {
@@ -342,7 +675,10 @@ export const getTeacherReportsByGrade = async (req, res) => {
         a.assessment_period,
         a.year,
         a.date_taken,
-        a.assessment_mode
+        a.assessment_mode,
+        a.estimated_lexile,
+        a.estimated_lexile_low,
+        a.estimated_lexile_high
       FROM users u
       JOIN assessments a ON u.id = a.student_id
       JOIN subjects sub ON a.subject_id = sub.id
@@ -404,7 +740,10 @@ export const getTeacherReportsByGrade = async (req, res) => {
         assessmentPeriod: a.assessment_period,
         year: a.year,
         dateTaken: a.date_taken,
-        assessmentMode: a.assessment_mode
+        assessmentMode: a.assessment_mode,
+        estimatedLexile: a.estimated_lexile != null ? Number(a.estimated_lexile) : null,
+        estimatedLexileLow: a.estimated_lexile_low != null ? Number(a.estimated_lexile_low) : null,
+        estimatedLexileHigh: a.estimated_lexile_high != null ? Number(a.estimated_lexile_high) : null
       }))
     });
 

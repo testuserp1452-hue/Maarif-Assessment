@@ -176,7 +176,8 @@ const GrowthOverTimeChart: React.FC<GrowthOverTimeChartProps> = ({ data, userRol
   }, [data]);
 
   const studentColors = ['#60a5fa', '#3b82f6', '#2563eb', '#1d4ed8', '#1e40af', '#1e3a8a'];
-  const schoolColors = ['#2563eb', '#059669', '#d97706', '#7c3aed', '#dc2626', '#0891b2'];
+  // Use green hues with different shades for class/section lines (teacher context)
+  const schoolColors = ['#166534', '#15803d', '#16a34a', '#22c55e', '#4ade80', '#86efac'];
 
   if (!computed || computed.canonicalPeriods.length === 0) {
     return (

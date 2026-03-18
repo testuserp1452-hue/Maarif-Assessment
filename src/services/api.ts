@@ -1265,12 +1265,17 @@ export const teacherDashboardAPI = {
     return response.data;
   },
 
-  getDokOverview: async (filters?: { gradeId?: number; subjectId?: number }) => {
+  getDokOverview: async (filters?: { gradeId?: number; subjectId?: number; sectionId?: number; sectionIds?: number[] }) => {
     const params = new URLSearchParams();
     if (filters?.gradeId) params.append('gradeId', filters.gradeId.toString());
+    if (filters?.sectionIds?.length) filters.sectionIds.forEach((id) => params.append('sectionIds', String(id)));
+    else if (filters?.sectionId) params.append('sectionId', filters.sectionId.toString());
     if (filters?.subjectId) params.append('subjectId', filters.subjectId.toString());
+    params.append('_t', Date.now().toString());
     const q = params.toString();
-    const response = await api.get(q ? `/teacher/dok-report?${q}` : '/teacher/dok-report');
+    const response = await api.get(q ? `/teacher/dok-report?${q}` : '/teacher/dok-report', {
+      headers: { 'Cache-Control': 'no-cache, no-store, must-revalidate', Pragma: 'no-cache', Expires: '0' }
+    });
     return response.data as {
       dokLevels: Array<{ dokLevel: number; total: number; correct: number; pct: number }>;
       dokBySchool?: Array<{ schoolId: number; schoolName: string; dokLevels: Array<{ dokLevel: number; total: number; correct: number; pct: number }> }>;
@@ -1290,6 +1295,48 @@ export const teacherDashboardAPI = {
       gradeLevel?: number | null;
       benchmarkMin?: number | null;
       benchmarkMax?: number | null;
+      message?: string;
+    };
+  },
+
+  getLexileAggregate: async (filters?: { subjectId?: number }) => {
+    const params = new URLSearchParams();
+    if (filters?.subjectId) params.append('subjectId', filters.subjectId.toString());
+    const q = params.toString();
+    const response = await api.get(q ? `/teacher/lexile-aggregate?${q}` : '/teacher/lexile-aggregate');
+    return response.data as {
+      grades: Array<{
+        gradeId: number | null;
+        gradeLevel: number;
+        displayName: string;
+        benchmarkMin: number;
+        benchmarkMax: number;
+        benchmarkFloor: number;
+        benchmarkTarget: number;
+        district: { n: number; median: number | null; atBenchmarkPct: number | null };
+        bySchool: Array<{ schoolId: number; schoolName: string; n: number; median: number | null; atBenchmarkPct: number }>;
+      }>;
+      totalStudentsEla: number;
+      message?: string;
+    };
+  },
+
+  getLexileGrowthOverTime: async (filters: { gradeId: number; subjectId?: number }) => {
+    const params = new URLSearchParams();
+    params.append('gradeId', filters.gradeId.toString());
+    if (filters.subjectId) params.append('subjectId', filters.subjectId.toString());
+    const q = params.toString();
+    const response = await api.get(`/teacher/lexile-growth?${q}`);
+    return response.data as {
+      gradeLevel: number | null;
+      benchmarkFloor: number | null;
+      benchmarkTarget: number | null;
+      periods: Array<{
+        year: number;
+        assessmentPeriod: string;
+        label: string;
+        district: { n: number; median: number | null };
+      }>;
       message?: string;
     };
   },
@@ -1329,6 +1376,11 @@ export const teacherDashboardAPI = {
   getCompetencyFrameworks: async () => {
     const response = await api.get('/teacher/competency-frameworks');
     return response.data as { competencies: any[] };
+  },
+
+  getGrowthData: async (filters?: { gradeId?: number; subjectId?: number }) => {
+    const response = await api.post('/teacher/growth-data', filters || {});
+    return response.data;
   }
 };
 
