@@ -16,6 +16,7 @@ import {
   resetRegionAdminPassword,
   getMyRegion,
   getMyRegionStudents,
+  getMyRegionSchools,
   getMyRegionSchoolReports,
   getMyRegionSchoolStudents,
   getMyRegionSchoolTopPerformers,
@@ -29,6 +30,8 @@ import {
   getMyRegionCompetencyGrowth,
   getMyRegionGrowthData,
   getMyRegionSubjectPerformance,
+  getMyRegionSubjectPerformanceByType,
+  getMyRegionAssignments,
   getMyRegionSchoolComparison
 } from '../controllers/regionsController.js';
 
@@ -37,6 +40,7 @@ const router = express.Router();
 // Public routes (require authentication)
 router.get('/', authenticateToken, getAllRegions);
 router.get('/me', authenticateToken, getMyRegion); // Get current user's region
+router.get('/me/schools', authenticateToken, getMyRegionSchools); // Get schools in user's region
 router.get('/me/students', authenticateToken, getMyRegionStudents); // Get students from user's region
 router.get('/me/reports', authenticateToken, getMyRegionSchoolReports); // Get reports for schools in user's region
 router.get('/me/schools/:schoolId/students', authenticateToken, getMyRegionSchoolStudents); // Get students list for a specific school
@@ -51,6 +55,8 @@ router.get('/me/reports/competency/mastery', authenticateToken, getMyRegionCompe
 router.get('/me/reports/competency/growth', authenticateToken, getMyRegionCompetencyGrowth); // Get Competency growth for region
 router.get('/me/reports/growth', authenticateToken, getMyRegionGrowthData); // Get Growth data for region
 router.get('/me/reports/performance', authenticateToken, getMyRegionSubjectPerformance); // Get Subject Performance for region
+router.get('/me/reports/performance-by-type', authenticateToken, getMyRegionSubjectPerformanceByType); // Subject performance split by school type
+router.get('/me/assignments', authenticateToken, getMyRegionAssignments); // Assignments filtered to user's region
 router.get('/me/reports/school-comparison', authenticateToken, getMyRegionSchoolComparison); // Get School Comparison for region
 router.get('/:id', authenticateToken, validateId, getRegionById);
 // schoolId is a separate param; basic numeric validation happens inside the controller
