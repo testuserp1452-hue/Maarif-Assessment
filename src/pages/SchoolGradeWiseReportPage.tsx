@@ -42,9 +42,11 @@ const SchoolGradeWiseReportPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [summary, setSummary] = useState<any[]>([]);
+  const [scoreTrend, setScoreTrend] = useState<any[]>([]);
   const [growthTrend, setGrowthTrend] = useState<any[]>([]);
   const [participationTrend, setParticipationTrend] = useState<any[]>([]);
   const [slope, setSlope] = useState<any[]>([]);
+  const [assignedBySubject, setAssignedBySubject] = useState<any>(null);
 
   const apiFilters = useMemo(() => {
     const f: any = {
@@ -89,17 +91,21 @@ const SchoolGradeWiseReportPage: React.FC = () => {
       try {
         setLoading(true);
         setError(null);
-        const [s, g, p, sl] = await Promise.all([
+        const [s, st, g, p, sl, abs] = await Promise.all([
           reportsAPI.getGradeWiseSummary(apiFilters),
+          reportsAPI.getGradeWiseScoreTrend(apiFilters),
           reportsAPI.getGradeWiseGrowthTrend(apiFilters),
           reportsAPI.getGradeWiseParticipationTrend(apiFilters),
-          reportsAPI.getGradeWiseSlope({ academicYear: apiFilters.academicYear, subjectId: apiFilters.subjectId })
+          reportsAPI.getGradeWiseSlope({ academicYear: apiFilters.academicYear, subjectId: apiFilters.subjectId }),
+          reportsAPI.getGradeWiseAssignedBySubject(apiFilters)
         ]);
         if (!alive) return;
         setSummary(s?.grades || []);
+        setScoreTrend((st?.points || []).map((r: any) => ({ ...r, label: fmtMonth(r.month) })));
         setGrowthTrend((g?.points || []).map((r: any) => ({ ...r, label: fmtMonth(r.month) })));
         setParticipationTrend((p?.points || []).map((r: any) => ({ ...r, label: fmtMonth(r.month) })));
         setSlope(sl?.rows || []);
+        setAssignedBySubject(abs || null);
       } catch (e: any) {
         if (!alive) return;
         setError(e?.response?.data?.error || 'Failed to load grade-wise report data.');
@@ -208,7 +214,14 @@ const SchoolGradeWiseReportPage: React.FC = () => {
           <Skeleton h="h-64" />
         </div>
       ) : (
-        <GradeWisePerformanceReport summary={summary} growthTrend={growthTrend} participationTrend={participationTrend} slope={slope} />
+        <GradeWisePerformanceReport
+          summary={summary}
+          scoreTrend={scoreTrend}
+          growthTrend={growthTrend}
+          participationTrend={participationTrend}
+          slope={slope}
+          assignedBySubject={assignedBySubject}
+        />
       )}
     </div>
   );

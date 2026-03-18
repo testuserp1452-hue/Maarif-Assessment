@@ -19,10 +19,6 @@ import QuestionReviewDetail from './pages/QuestionReviewDetail';
 import SchoolDashboard from './pages/SchoolDashboard';
 import SchoolAssignmentStudentsPage from './pages/SchoolAssignmentStudentsPage';
 import SchoolAssignmentQuestionsPage from './pages/SchoolAssignmentQuestionsPage';
-import SchoolStudentAssessmentReportPage from './pages/SchoolStudentAssessmentReportPage';
-import SchoolStudentAssessmentsPage from './pages/SchoolStudentAssessmentsPage';
-import SchoolStudentAssessmentDetailPage from './pages/SchoolStudentAssessmentDetailPage';
-import SchoolStudentResultsPage from './pages/SchoolStudentResultsPage';
 import TeacherDashboard from './pages/TeacherDashboard';
 import RegionalAdminDashboard from './pages/RegionalAdminDashboard';
 import RegionalAdminSchools from './pages/RegionalAdminSchools';
@@ -204,38 +200,6 @@ const AppContent: React.FC = () => {
         element={
           <ProtectedRoute requiredRole="school">
             <SchoolAssignmentQuestionsPage />
-          </ProtectedRoute>
-        }
-      />
-      <Route
-        path="/school/assignments/:assignmentId/students/:studentId/report"
-        element={
-          <ProtectedRoute requiredRole="school">
-            <SchoolStudentAssessmentReportPage />
-          </ProtectedRoute>
-        }
-      />
-      <Route
-        path="/school/students/:studentId/reports"
-        element={
-          <ProtectedRoute requiredRole="school">
-            <SchoolStudentAssessmentsPage />
-          </ProtectedRoute>
-        }
-      />
-      <Route
-        path="/school/students/:studentId/assessments/:assessmentId"
-        element={
-          <ProtectedRoute requiredRole="school">
-            <SchoolStudentAssessmentDetailPage />
-          </ProtectedRoute>
-        }
-      />
-      <Route
-        path="/school/students/:studentId/assessments/:assessmentId/results"
-        element={
-          <ProtectedRoute requiredRole="school">
-            <SchoolStudentResultsPage />
           </ProtectedRoute>
         }
       />

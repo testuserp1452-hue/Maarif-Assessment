@@ -1,31 +1,15 @@
 import React, { useMemo, useState } from 'react';
 import {
   ResponsiveContainer,
-  Treemap,
-  ScatterChart,
-  Scatter,
   XAxis,
   YAxis,
-  ZAxis,
   Tooltip,
   Legend,
   CartesianGrid,
   BarChart,
   Bar,
-  RadarChart,
-  PolarGrid,
-  PolarAngleAxis,
-  PolarRadiusAxis,
-  Radar,
-  PieChart,
-  Pie,
-  Cell,
-  LineChart,
   Line,
-  AreaChart,
-  Area,
   ComposedChart,
-  ErrorBar,
   ReferenceLine
 } from 'recharts';
 
@@ -55,9 +39,15 @@ type SlopeRow = { gradeId: number; BOY: number | null; MOY: number | null; EOY: 
 
 type Props = {
   summary: SummaryRow[];
+  scoreTrend: TrendPoint[];
   growthTrend: TrendPoint[];
   participationTrend: TrendPoint[];
   slope: SlopeRow[];
+  assignedBySubject?: {
+    grades: Array<{ id: number; name: string }>;
+    subjects: Array<{ id: number; name: string }>;
+    rows: Array<{ gradeId: number; subjectId: number; assigned: number }>;
+  } | null;
 };
 
 const COLORS = {
@@ -89,11 +79,21 @@ function intensityBg(value: number, lo: number, hi: number) {
   return `rgba(16, 185, 129, ${a})`;
 }
 
-const Card: React.FC<{ title: string; subtitle?: string; children: React.ReactNode }> = ({ title, subtitle, children }) => (
+const Card: React.FC<{ title: string; subtitle?: string; right?: React.ReactNode; children: React.ReactNode }> = ({
+  title,
+  subtitle,
+  right,
+  children
+}) => (
   <div className="rounded-xl border border-gray-200 p-4 bg-white">
     <div className="mb-3">
-      <div className="text-sm font-semibold text-gray-900">{title}</div>
-      {subtitle ? <div className="text-xs text-gray-600 mt-0.5">{subtitle}</div> : null}
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <div className="text-sm font-semibold text-gray-900">{title}</div>
+          {subtitle ? <div className="text-xs text-gray-600 mt-0.5">{subtitle}</div> : null}
+        </div>
+        {right ? <div className="flex items-center gap-2">{right}</div> : null}
+      </div>
     </div>
     {children}
   </div>
@@ -111,11 +111,8 @@ const Pill: React.FC<{ children: React.ReactNode; tone?: 'neutral' | 'good' | 'w
   return <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs border ${cls}`}>{children}</span>;
 };
 
-const GradeWisePerformanceReport: React.FC<Props> = ({ summary, growthTrend, participationTrend, slope }) => {
+const GradeWisePerformanceReport: React.FC<Props> = ({ summary, scoreTrend, growthTrend, participationTrend, slope, assignedBySubject }) => {
   const rows = useMemo(() => (summary || []).filter((r) => r && r.gradeId != null), [summary]);
-
-  const gradeKeys = useMemo(() => rows.map((r) => `g${r.gradeId}`), [rows]);
-  const gradeNameByKey = useMemo(() => new Map(gradeKeys.map((k) => [k, rows.find((r) => `g${r.gradeId}` === k)?.gradeName || k])), [gradeKeys, rows]);
 
   const weakest = useMemo(() => {
     if (!rows.length) return null;
@@ -148,36 +145,7 @@ const GradeWisePerformanceReport: React.FC<Props> = ({ summary, growthTrend, par
     return out;
   }, [filtered, sortKey, sortDir]);
 
-  const ranking = useMemo(() => rows.slice().sort((a, b) => (b.composite ?? -Infinity) - (a.composite ?? -Infinity)), [rows]);
-
-  const heatMetrics = useMemo(
-    () => [
-      { key: 'avgScore' as const, label: 'Avg Score', lo: 0, hi: 100 },
-      { key: 'avgRIT' as const, label: 'Avg RIT', lo: 150, hi: 250 },
-      { key: 'growth' as const, label: 'Growth', lo: -10, hi: 15 },
-      { key: 'passRate' as const, label: 'Pass %', lo: 0, hi: 100 },
-      { key: 'participationRate' as const, label: 'Participation %', lo: 0, hi: 100 },
-      { key: 'completionRate' as const, label: 'Completion %', lo: 0, hi: 100 }
-    ],
-    []
-  );
-
-  const radarData = useMemo(() => {
-    const out: any[] = [
-      { metric: 'Score' },
-      { metric: 'Growth' },
-      { metric: 'Participation' },
-      { metric: 'Pass Rate' }
-    ];
-    rows.forEach((r) => {
-      const k = `g${r.gradeId}`;
-      out[0][k] = r.avgScore ?? 0;
-      out[1][k] = r.growth == null ? 0 : clamp(((r.growth + 5) / 15) * 100, 0, 100);
-      out[2][k] = r.participationRate ?? 0;
-      out[3][k] = r.passRate ?? 0;
-    });
-    return out;
-  }, [rows]);
+  const [trendMetric, setTrendMetric] = useState<'score' | 'participation' | 'growth'>('score');
 
   const insights = useMemo(() => {
     if (!rows.length) return [];
@@ -231,435 +199,348 @@ const GradeWisePerformanceReport: React.FC<Props> = ({ summary, growthTrend, par
         </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <Card title="Grade Distribution (Treemap)" subtitle="Size = Students, Color = Avg Score. Weakest is outlined.">
-          <div className="h-72">
-            <ResponsiveContainer width="100%" height="100%">
-              <Treemap
-                data={rows.map((r) => ({ name: r.gradeName, size: r.students || 0, avgScore: r.avgScore ?? 0 }))}
-                dataKey="size"
-                stroke="#fff"
-                fill={COLORS.blue}
-                isAnimationActive
-                content={(props: any) => {
-                  const { x, y, width, height, name, avgScore } = props;
-                  const isWeak = weakest?.gradeName && name === weakest.gradeName;
-                  return (
-                    <g>
-                      <rect x={x} y={y} width={width} height={height} style={{ fill: scoreColor(Number(avgScore)), stroke: '#fff', strokeWidth: 2 }} />
-                      {isWeak ? (
-                        <rect x={x + 3} y={y + 3} width={Math.max(0, width - 6)} height={Math.max(0, height - 6)} style={{ fill: 'transparent', stroke: COLORS.red, strokeWidth: 3 }} />
-                      ) : null}
-                      {width > 78 && height > 38 ? (
-                        <>
-                          <text x={x + 8} y={y + 18} fill="#0f172a" fontSize={12} fontWeight={700}>
-                            {name}
-                          </text>
-                          <text x={x + 8} y={y + 34} fill="#0f172a" fontSize={11}>
-                            {Number(avgScore).toFixed(1)}%
-                          </text>
-                        </>
-                      ) : null}
-                    </g>
-                  );
-                }}
-              >
-                <Tooltip formatter={(v: any, n: any, p: any) => [`${Number(p?.payload?.avgScore ?? 0).toFixed(1)}%`, p?.payload?.name ?? n]} />
-              </Treemap>
-            </ResponsiveContainer>
-          </div>
-        </Card>
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
+        <div className="xl:col-span-7">
+          <Card
+            title="Student distribution by grade"
+            subtitle="Bars show total students; line shows average score."
+            right={
+              <div className="text-xs text-gray-600">
+                <span className="inline-flex items-center gap-1 mr-3">
+                  <span className="h-2.5 w-2.5 rounded-sm" style={{ background: '#94a3b8' }} /> Students
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="h-2.5 w-2.5 rounded-full" style={{ background: '#60a5fa' }} /> Avg Score
+                </span>
+              </div>
+            }
+          >
+            <div className="h-80">
+              <ResponsiveContainer width="100%" height="100%">
+                <ComposedChart
+                  data={rows.map((r) => ({ gradeName: r.gradeName, students: r.students, avgScore: r.avgScore }))}
+                  margin={{ top: 10, right: 16, left: 0, bottom: 6 }}
+                >
+                  <CartesianGrid stroke="#e2e8f0" strokeDasharray="4 4" vertical={false} />
+                  <XAxis dataKey="gradeName" tick={{ fontSize: 11, fill: '#64748b' }} axisLine={{ stroke: '#e2e8f0' }} tickLine={{ stroke: '#e2e8f0' }} />
+                  <YAxis
+                    yAxisId="left"
+                    allowDecimals={false}
+                    tick={{ fontSize: 11, fill: '#64748b' }}
+                    axisLine={{ stroke: '#e2e8f0' }}
+                    tickLine={{ stroke: '#e2e8f0' }}
+                  />
+                  <YAxis
+                    yAxisId="right"
+                    orientation="right"
+                    domain={[0, 100]}
+                    tick={{ fontSize: 11, fill: '#64748b' }}
+                    axisLine={{ stroke: '#e2e8f0' }}
+                    tickLine={{ stroke: '#e2e8f0' }}
+                  />
+                  <Tooltip
+                    cursor={{ fill: 'rgba(226, 232, 240, 0.5)' }}
+                    contentStyle={{ borderRadius: 10, borderColor: '#e2e8f0' }}
+                    labelStyle={{ color: '#0f172a', fontWeight: 600 }}
+                    itemStyle={{ color: '#0f172a' }}
+                  />
+                  <Bar yAxisId="left" dataKey="students" name="Students" fill="#94a3b8" fillOpacity={0.85} radius={[10, 10, 0, 0]} />
+                  <Line
+                    yAxisId="right"
+                    type="monotone"
+                    dataKey="avgScore"
+                    name="Avg Score (%)"
+                    stroke="#60a5fa"
+                    strokeWidth={2.5}
+                    dot={{ r: 3, fill: '#60a5fa', stroke: '#ffffff', strokeWidth: 1.5 }}
+                    activeDot={{ r: 5 }}
+                  />
+                  <ReferenceLine yAxisId="right" y={60} stroke="#fca5a5" strokeWidth={1.5} strokeDasharray="6 6" />
+                </ComposedChart>
+              </ResponsiveContainer>
+            </div>
+          </Card>
+        </div>
 
-        <Card title="Scale vs Growth (Bubble)" subtitle="X=Avg Score, Y=Growth, Bubble=Students (real data).">
-          <div className="h-72">
-            <ResponsiveContainer width="100%" height="100%">
-              <ScatterChart margin={{ top: 10, right: 18, bottom: 8, left: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" />
-                <XAxis type="number" dataKey="avgScore" domain={[0, 100]} tick={{ fontSize: 11 }} />
-                <YAxis type="number" dataKey="growth" domain={[-15, 15]} tick={{ fontSize: 11 }} />
-                <ZAxis type="number" dataKey="students" range={[120, 1800]} />
-                <Tooltip
-                  content={({ active, payload }: any) => {
-                    if (!active || !payload?.length) return null;
-                    const r: SummaryRow = payload[0].payload;
+        <div className="xl:col-span-5">
+          <AssignedBySubjectCard rows={rows} assignedBySubject={assignedBySubject} />
+        </div>
+
+        <div className="xl:col-span-12">
+          <Card
+            title="Grade trends (easy to understand)"
+            subtitle="Shows how performance changes over months. Use the toggle to change the metric."
+            right={
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setTrendMetric('score')}
+                  className={`px-3 py-1.5 text-xs rounded-lg border ${
+                    trendMetric === 'score' ? 'bg-blue-600 text-white border-blue-600' : 'bg-white border-gray-300 text-gray-700 hover:bg-gray-50'
+                  }`}
+                >
+                  Score
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTrendMetric('participation')}
+                  className={`px-3 py-1.5 text-xs rounded-lg border ${
+                    trendMetric === 'participation'
+                      ? 'bg-blue-600 text-white border-blue-600'
+                      : 'bg-white border-gray-300 text-gray-700 hover:bg-gray-50'
+                  }`}
+                >
+                  Participation
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTrendMetric('growth')}
+                  className={`px-3 py-1.5 text-xs rounded-lg border ${
+                    trendMetric === 'growth' ? 'bg-blue-600 text-white border-blue-600' : 'bg-white border-gray-300 text-gray-700 hover:bg-gray-50'
+                  }`}
+                >
+                  Growth
+                </button>
+              </div>
+            }
+          >
+            <div className="h-80">
+              <ResponsiveContainer width="100%" height="100%">
+                <ComposedChart
+                  data={(trendMetric === 'score' ? scoreTrend : trendMetric === 'participation' ? participationTrend : growthTrend) || []}
+                  margin={{ top: 10, right: 16, left: 0, bottom: 6 }}
+                >
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                  <XAxis dataKey="label" tick={{ fontSize: 11 }} />
+                  <YAxis tick={{ fontSize: 11 }} domain={trendMetric === 'growth' ? [-15, 15] : [0, 100]} />
+                  <Tooltip />
+                  <Legend />
+                  {rows.slice(0, 8).map((r, idx) => {
+                    const key = `g${r.gradeId}`;
+                    const color = idx % 3 === 0 ? COLORS.blue : idx % 3 === 1 ? COLORS.indigo : COLORS.green;
+                    const isWeak = weakest?.gradeId != null && r.gradeId === weakest.gradeId;
                     return (
-                      <div className="bg-white border border-gray-200 rounded-lg px-3 py-2 text-xs shadow-sm">
-                        <div className="font-semibold text-gray-900">{r.gradeName}</div>
-                        <div className="text-gray-700">Students: {r.students}</div>
-                        <div className="text-gray-700">Assessments Taken: {r.assessmentsTaken}</div>
-                        <div className="text-gray-700">Avg Score: {r.avgScore == null ? '—' : `${r.avgScore.toFixed(1)}%`}</div>
-                        <div className="text-gray-700">Avg RIT: {r.avgRIT == null ? '—' : r.avgRIT.toFixed(1)}</div>
-                        <div className="text-gray-700">Growth: {r.growth == null ? '—' : r.growth.toFixed(2)}</div>
-                        <div className="text-gray-700">Pass: {r.passRate == null ? '—' : `${r.passRate.toFixed(1)}%`}</div>
-                        <div className="text-gray-700">Participation: {r.participationRate == null ? '—' : `${r.participationRate.toFixed(1)}%`}</div>
-                      </div>
-                    );
-                  }}
-                />
-                <Legend />
-                <Scatter
-                  data={rows.map((r) => ({ ...r, avgScore: r.avgScore ?? 0, growth: r.growth ?? 0 }))}
-                  fill={COLORS.blue}
-                  shape={(p: any) => {
-                    const isWeak = weakest?.gradeId != null && p.payload?.gradeId === weakest.gradeId;
-                    return (
-                      <circle
-                        cx={p.cx}
-                        cy={p.cy}
-                        r={p.size}
-                        fill={isWeak ? COLORS.red : COLORS.blue}
-                        fillOpacity={isWeak ? 0.55 : 0.35}
-                        stroke={isWeak ? COLORS.red : COLORS.blue}
-                        strokeWidth={isWeak ? 2.5 : 1.2}
+                      <Line
+                        key={key}
+                        type="monotone"
+                        dataKey={key}
+                        name={r.gradeName}
+                        stroke={isWeak ? COLORS.red : color}
+                        strokeWidth={isWeak ? 3 : 1.6}
+                        dot={false}
+                        connectNulls={false}
+                        isAnimationActive
                       />
                     );
-                  }}
-                />
-              </ScatterChart>
-            </ResponsiveContainer>
-          </div>
-        </Card>
-
-        <Card title="Performance Comparison (Grouped Bars)" subtitle="Avg Score vs Avg RIT per grade.">
-          <div className="h-72">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={rows.map((r) => ({ ...r, avgScore: r.avgScore ?? 0, avgRIT: r.avgRIT ?? 0 }))} margin={{ top: 10, right: 18, bottom: 8, left: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                <XAxis dataKey="gradeName" tick={{ fontSize: 11 }} />
-                <YAxis yAxisId="left" domain={[0, 100]} tick={{ fontSize: 11 }} />
-                <YAxis yAxisId="right" orientation="right" domain={[150, 250]} tick={{ fontSize: 11 }} />
-                <Tooltip />
-                <Legend />
-                <Bar yAxisId="left" dataKey="avgScore" name="Avg Score (%)" fill={COLORS.blue} radius={[6, 6, 0, 0]} />
-                <Bar yAxisId="right" dataKey="avgRIT" name="Avg RIT" fill={COLORS.green} radius={[6, 6, 0, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        </Card>
-
-        <Card title="Multi-Metric Comparison (Radar)" subtitle="Score / Growth / Participation / Pass Rate (normalized).">
-          <div className="h-72">
-            <ResponsiveContainer width="100%" height="100%">
-              <RadarChart data={radarData}>
-                <PolarGrid />
-                <PolarAngleAxis dataKey="metric" tick={{ fontSize: 11 }} />
-                <PolarRadiusAxis angle={30} domain={[0, 100]} tick={{ fontSize: 10 }} />
-                <Tooltip />
-                <Legend />
-                {rows.map((r, idx) => {
-                  const k = `g${r.gradeId}`;
-                  const isWeak = weakest?.gradeId != null && r.gradeId === weakest.gradeId;
-                  const stroke = isWeak ? COLORS.red : idx % 2 === 0 ? COLORS.indigo : COLORS.blue;
-                  return <Radar key={k} name={r.gradeName} dataKey={k} stroke={stroke} fill={stroke} fillOpacity={isWeak ? 0.12 : 0.05} isAnimationActive />;
-                })}
-              </RadarChart>
-            </ResponsiveContainer>
-          </div>
-        </Card>
-
-        <Card title="Grades × Metrics Heatmap" subtitle="Color intensity shows performance level.">
-          <div className="overflow-x-auto">
-            <div className="min-w-[860px]">
-              <div className="grid" style={{ gridTemplateColumns: `180px repeat(${heatMetrics.length}, minmax(120px, 1fr))`, gap: 8 }}>
-                <div className="text-xs font-semibold text-gray-700">Grade</div>
-                {heatMetrics.map((m) => (
-                  <div key={m.label} className="text-xs font-semibold text-gray-700">
-                    {m.label}
-                  </div>
-                ))}
-                {rows.map((r) => (
-                  <React.Fragment key={r.gradeId}>
-                    <div className={`text-xs font-semibold ${weakest?.gradeId === r.gradeId ? 'text-red-700' : 'text-gray-700'}`}>{r.gradeName}</div>
-                    {heatMetrics.map((m) => {
-                      const raw = (r as any)[m.key] as number | null;
-                      const v = raw == null ? 0 : Number(raw);
-                      const bg = intensityBg(v, m.lo, m.hi);
-                      return (
-                        <div
-                          key={`${r.gradeId}-${m.key}`}
-                          className="h-9 rounded-md border border-gray-200 flex items-center justify-center text-xs font-semibold text-gray-800"
-                          style={{ background: bg }}
-                          title={`${r.gradeName} ${m.label}: ${raw == null ? '—' : Number(raw).toFixed(2)}`}
-                        >
-                          {raw == null ? '—' : Number(raw).toFixed(1)}
-                        </div>
-                      );
-                    })}
-                  </React.Fragment>
-                ))}
-              </div>
+                  })}
+                  {trendMetric !== 'growth' ? <ReferenceLine y={60} stroke={COLORS.red} strokeDasharray="4 4" /> : <ReferenceLine y={0} stroke="#e5e7eb" />}
+                </ComposedChart>
+              </ResponsiveContainer>
             </div>
-          </div>
-        </Card>
+            <div className="mt-2 text-[11px] text-gray-500">
+              Showing up to 8 grades for clarity. Use Subject/Term/Year filters above to narrow the trends.
+            </div>
+          </Card>
+        </div>
 
-        <Card title="Pass Rate per Grade (Mini Donuts)" subtitle="Pass threshold = 60%.">
-          <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
-            {rows.map((r) => (
-              <div key={r.gradeId} className={`rounded-lg border p-3 ${weakest?.gradeId === r.gradeId ? 'border-red-200 bg-red-50/30' : 'border-gray-200 bg-white'}`}>
-                <div className="text-xs font-semibold text-gray-800 mb-2">{r.gradeName}</div>
-                <div className="h-40">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <PieChart>
-                      <Tooltip formatter={(v: any) => [`${Number(v).toFixed(1)}%`, '']} />
-                      <Pie
-                        data={[
-                          { name: 'Pass', value: r.passRate ?? 0 },
-                          { name: 'Fail', value: Math.max(0, 100 - (r.passRate ?? 0)) }
-                        ]}
-                        dataKey="value"
-                        nameKey="name"
-                        innerRadius={38}
-                        outerRadius={58}
-                        paddingAngle={1}
-                        isAnimationActive
+        <div className="xl:col-span-12">
+          <Card title="Pass rate vs participation (grouped bars)" subtitle="Two bars per grade: Pass% and Participation%.">
+            <div className="h-80">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart
+                  data={rows.map((r) => ({
+                    gradeName: r.gradeName,
+                    passRate: r.passRate ?? null,
+                    participationRate: r.participationRate ?? null
+                  }))}
+                  margin={{ top: 10, right: 16, left: 0, bottom: 6 }}
+                >
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                  <XAxis dataKey="gradeName" tick={{ fontSize: 11 }} />
+                  <YAxis domain={[0, 100]} tick={{ fontSize: 11 }} />
+                  <Tooltip />
+                  <Legend />
+                  <Bar dataKey="passRate" name="Pass %" fill={COLORS.green} radius={[6, 6, 0, 0]} />
+                  <Bar dataKey="participationRate" name="Participation %" fill={COLORS.blue} radius={[6, 6, 0, 0]} />
+                  <ReferenceLine y={60} stroke={COLORS.red} strokeDasharray="4 4" />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          </Card>
+        </div>
+
+        <div className="xl:col-span-12">
+          <Card title="Interactive grade table (simple)" subtitle="Click column headers to sort. Use search to filter.">
+            <div className="overflow-x-auto rounded-lg border border-gray-200">
+              <table className="w-full min-w-[1100px] table-fixed text-sm">
+                <thead className="bg-gray-50 sticky top-0">
+                  <tr className="border-b border-gray-200">
+                    {[
+                      ['gradeName', 'Grade'],
+                      ['students', 'Students'],
+                      ['assessmentsTaken', 'Assessments Taken'],
+                      ['avgScore', 'Avg Score (%)'],
+                      ['growth', 'Growth'],
+                      ['passRate', 'Pass %'],
+                      ['participationRate', 'Participation %'],
+                      ['completionRate', 'Completion %']
+                    ].map(([k, label]) => (
+                      <th
+                        key={k}
+                        className="px-4 py-3 text-left font-semibold text-gray-700 cursor-pointer select-none"
+                        onClick={() => toggleSort(k as keyof SummaryRow)}
+                        title="Click to sort"
                       >
-                        <Cell fill={COLORS.green} />
-                        <Cell fill={COLORS.red} />
-                      </Pie>
-                    </PieChart>
-                  </ResponsiveContainer>
+                        {label} {sortKey === (k as any) ? (sortDir === 'asc' ? '↑' : '↓') : ''}
+                      </th>
+                    ))}
+                    <th className="px-4 py-3 text-left font-semibold text-gray-700">Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {sorted.map((r) => {
+                    const avgScore = r.avgScore ?? null;
+                    const pass = r.passRate ?? null;
+                    const bad = weakest?.gradeId === r.gradeId;
+                    const status =
+                      bad || (avgScore != null && avgScore < 60) || (pass != null && pass < 60)
+                        ? { label: 'Needs support', tone: 'bad' as const }
+                        : avgScore != null && avgScore >= 80
+                        ? { label: 'Strong', tone: 'good' as const }
+                        : { label: 'On track', tone: 'warn' as const };
+
+                    return (
+                      <tr key={r.gradeId} className={`border-b border-gray-100 ${bad ? 'bg-red-50/25' : 'bg-white'}`}>
+                        <td className="px-4 py-3 font-semibold text-gray-900">{r.gradeName}</td>
+                        <td className="px-4 py-3 text-gray-900">{r.students}</td>
+                        <td className="px-4 py-3 text-gray-900">{r.assessmentsTaken}</td>
+                        <td className="px-4 py-3">
+                          <span className="font-semibold" style={{ color: avgScore == null ? COLORS.slate : scoreColor(avgScore) }}>
+                            {avgScore == null ? '—' : `${avgScore.toFixed(1)}%`}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 text-gray-900">{r.growth == null ? '—' : r.growth.toFixed(2)}</td>
+                        <td className="px-4 py-3 text-gray-900">{r.passRate == null ? '—' : `${r.passRate.toFixed(1)}%`}</td>
+                        <td className="px-4 py-3 text-gray-900">{r.participationRate == null ? '—' : `${r.participationRate.toFixed(1)}%`}</td>
+                        <td className="px-4 py-3 text-gray-900">{r.completionRate == null ? '—' : `${r.completionRate.toFixed(1)}%`}</td>
+                        <td className="px-4 py-3">
+                          <Pill tone={status.tone}>{status.label}</Pill>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </Card>
+        </div>
+
+        <div className="xl:col-span-12">
+          <Card title="Insights (simple)" subtitle="Auto-generated from the selected filters.">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+              {insights.map((t, idx) => (
+                <div
+                  key={idx}
+                  className={`rounded-lg border px-3 py-2 text-sm ${
+                    weakest?.gradeName && t.includes(weakest.gradeName) ? 'border-red-200 bg-red-50/40' : 'border-gray-200 bg-gray-50'
+                  }`}
+                >
+                  {t}
                 </div>
-              </div>
-            ))}
-          </div>
-        </Card>
-
-        <Card title="Participation per Grade (Mini Donuts)" subtitle="Participation rate per grade (real).">
-          <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
-            {rows.map((r) => (
-              <div key={r.gradeId} className={`rounded-lg border p-3 ${weakest?.gradeId === r.gradeId ? 'border-red-200 bg-red-50/30' : 'border-gray-200 bg-white'}`}>
-                <div className="text-xs font-semibold text-gray-800 mb-2">{r.gradeName}</div>
-                <div className="h-40">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <PieChart>
-                      <Tooltip formatter={(v: any) => [`${Number(v).toFixed(1)}%`, '']} />
-                      <Pie
-                        data={[
-                          { name: 'Participated', value: r.participationRate ?? 0 },
-                          { name: 'Not', value: Math.max(0, 100 - (r.participationRate ?? 0)) }
-                        ]}
-                        dataKey="value"
-                        nameKey="name"
-                        innerRadius={38}
-                        outerRadius={58}
-                        paddingAngle={1}
-                        isAnimationActive
-                      >
-                        <Cell fill={COLORS.blue} />
-                        <Cell fill={COLORS.slate} />
-                      </Pie>
-                    </PieChart>
-                  </ResponsiveContainer>
-                </div>
-              </div>
-            ))}
-          </div>
-        </Card>
-
-        <Card title="Pass/Fail Counts (Stacked Bars)" subtitle="Derived from pass rate × students (real).">
-          <div className="h-72">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart
-                data={rows.map((r) => {
-                  const pass = Math.round((r.students * (r.passRate ?? 0)) / 100);
-                  return { gradeName: r.gradeName, passed: pass, failed: Math.max(0, r.students - pass) };
-                })}
-                margin={{ top: 10, right: 18, bottom: 8, left: 0 }}
-              >
-                <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                <XAxis dataKey="gradeName" tick={{ fontSize: 11 }} />
-                <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
-                <Tooltip />
-                <Legend />
-                <Bar dataKey="passed" stackId="a" fill={COLORS.green} name="Passed" />
-                <Bar dataKey="failed" stackId="a" fill={COLORS.red} name="Failed" />
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        </Card>
-
-        <Card title="Growth Trend per Grade (Monthly)" subtitle="Growth deltas computed from average RIT month-to-month.">
-          <div className="h-72">
-            <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={growthTrend} margin={{ top: 10, right: 18, bottom: 8, left: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                <XAxis dataKey="label" tick={{ fontSize: 11 }} />
-                <YAxis domain={[-15, 15]} tick={{ fontSize: 11 }} />
-                <Tooltip />
-                <Legend />
-                {gradeKeys.map((k, idx) => {
-                  const isWeak = weakest?.gradeId != null && k === `g${weakest.gradeId}`;
-                  const stroke = isWeak ? COLORS.red : idx % 2 === 0 ? COLORS.indigo : COLORS.blue;
-                  return <Line key={k} type="monotone" dataKey={k} name={gradeNameByKey.get(k) || k} stroke={stroke} strokeWidth={isWeak ? 3 : 1.7} dot={false} isAnimationActive />;
-                })}
-              </LineChart>
-            </ResponsiveContainer>
-          </div>
-        </Card>
-
-        <Card title="Participation Trend per Grade (Area)" subtitle="Monthly participation rate per grade.">
-          <div className="h-72">
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={participationTrend} margin={{ top: 10, right: 18, bottom: 8, left: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                <XAxis dataKey="label" tick={{ fontSize: 11 }} />
-                <YAxis domain={[0, 100]} tick={{ fontSize: 11 }} />
-                <Tooltip />
-                <Legend />
-                {gradeKeys.map((k, idx) => {
-                  const isWeak = weakest?.gradeId != null && k === `g${weakest.gradeId}`;
-                  const stroke = isWeak ? COLORS.red : idx % 2 === 0 ? COLORS.blue : COLORS.green;
-                  return <Area key={k} type="monotone" dataKey={k} name={gradeNameByKey.get(k) || k} stroke={stroke} fill={stroke} fillOpacity={isWeak ? 0.08 : 0.04} strokeWidth={isWeak ? 2.6 : 1.4} isAnimationActive />;
-                })}
-              </AreaChart>
-            </ResponsiveContainer>
-          </div>
-        </Card>
-
-        <Card title="BOY → MOY → EOY Progression (Slope)" subtitle="Average RIT by term per grade (real).">
-          <div className="h-72">
-            <ResponsiveContainer width="100%" height="100%">
-              <LineChart
-                data={rows.map((r) => {
-                  const s = slope.find((x) => Number(x.gradeId) === Number(r.gradeId));
-                  return { gradeName: r.gradeName, BOY: s?.BOY ?? null, MOY: s?.MOY ?? null, EOY: s?.EOY ?? null };
-                })}
-                margin={{ top: 10, right: 18, bottom: 8, left: 0 }}
-              >
-                <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                <XAxis dataKey="gradeName" tick={{ fontSize: 11 }} />
-                <YAxis domain={[150, 250]} tick={{ fontSize: 11 }} />
-                <Tooltip />
-                <Legend />
-                <Line type="monotone" dataKey="BOY" name="BOY" stroke={COLORS.slate} strokeWidth={2} dot />
-                <Line type="monotone" dataKey="MOY" name="MOY" stroke={COLORS.blue} strokeWidth={2} dot />
-                <Line type="monotone" dataKey="EOY" name="EOY" stroke={COLORS.green} strokeWidth={2} dot />
-              </LineChart>
-            </ResponsiveContainer>
-          </div>
-        </Card>
-
-        <Card title="Score Distribution (Box Plot per Grade)" subtitle="Quartiles computed from per-student average scores.">
-          <div className="h-72">
-            <ResponsiveContainer width="100%" height="100%">
-              <ComposedChart
-                data={rows.map((r) => ({
-                  gradeName: r.gradeName,
-                  median: r.scoreMedian ?? null,
-                  iqr: [r.scoreQ1 ?? null, r.scoreQ3 ?? null],
-                  whisker: [r.scoreMin ?? null, r.scoreMax ?? null]
-                }))}
-                margin={{ top: 10, right: 18, bottom: 8, left: 0 }}
-              >
-                <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                <XAxis dataKey="gradeName" tick={{ fontSize: 11 }} />
-                <YAxis domain={[0, 100]} tick={{ fontSize: 11 }} />
-                <Tooltip />
-                <Legend />
-                <Bar dataKey="median" name="Median" fill={COLORS.indigo} barSize={18} />
-                <ErrorBar dataKey="iqr" name="IQR" width={12} stroke={COLORS.amber} />
-                <ErrorBar dataKey="whisker" name="Min/Max" width={12} stroke={COLORS.slate} />
-                <ReferenceLine y={60} stroke={COLORS.red} strokeDasharray="4 4" />
-              </ComposedChart>
-            </ResponsiveContainer>
-          </div>
-        </Card>
-
-        <Card title="Ranking (Best → Worst)" subtitle="Composite = (Score + Growth + Pass Rate)/3 (growth normalized).">
-          <div className="h-72">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={ranking.map((r) => ({ gradeName: r.gradeName, composite: r.composite ?? 0, gradeId: r.gradeId }))} margin={{ top: 10, right: 18, bottom: 8, left: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                <XAxis dataKey="gradeName" tick={{ fontSize: 11 }} />
-                <YAxis domain={[0, 100]} tick={{ fontSize: 11 }} />
-                <Tooltip />
-                <Bar dataKey="composite" name="Composite Score" radius={[6, 6, 0, 0]}>
-                  {ranking.map((r) => (
-                    <Cell key={r.gradeId} fill={weakest?.gradeId === r.gradeId ? COLORS.red : COLORS.green} fillOpacity={weakest?.gradeId === r.gradeId ? 0.8 : 0.55} />
-                  ))}
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        </Card>
-
-        <Card title="Advanced Insights (AI-style)" subtitle="Auto-generated, decision-focused insights.">
-          <div className="space-y-2">
-            {insights.map((t, idx) => (
-              <div key={idx} className={`rounded-lg border px-3 py-2 text-sm ${weakest?.gradeName && t.includes(weakest.gradeName) ? 'border-red-200 bg-red-50/40' : 'border-gray-200 bg-gray-50'}`}>
-                {t}
-              </div>
-            ))}
-          </div>
-        </Card>
-
-        <Card title="Interactive Grade Analytics Table" subtitle="Sorting, filtering, conditional formatting.">
-          <div className="overflow-x-auto rounded-lg border border-gray-200">
-            <table className="w-full min-w-[1100px] table-fixed text-sm">
-              <thead className="bg-gray-50">
-                <tr className="border-b border-gray-200">
-                  {[
-                    ['gradeName', 'Grade'],
-                    ['students', 'Students'],
-                    ['assessmentsTaken', 'Assessments Taken'],
-                    ['avgScore', 'Avg Score (%)'],
-                    ['avgRIT', 'Avg RIT'],
-                    ['growth', 'Growth'],
-                    ['passRate', 'Pass %'],
-                    ['participationRate', 'Participation %'],
-                    ['completionRate', 'Completion %'],
-                    ['composite', 'Composite']
-                  ].map(([k, label]) => (
-                    <th
-                      key={k}
-                      className="px-4 py-3 text-left font-semibold text-gray-700 cursor-pointer select-none"
-                      onClick={() => toggleSort(k as keyof SummaryRow)}
-                      title="Click to sort"
-                    >
-                      {label} {sortKey === (k as any) ? (sortDir === 'asc' ? '↑' : '↓') : ''}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {sorted.map((r) => {
-                  const comp = r.composite ?? 0;
-                  const tone = weakest?.gradeId === r.gradeId ? 'bad' : comp >= 78 ? 'good' : comp >= 68 ? 'warn' : 'bad';
-                  const trend = (r.growth ?? 0) >= 0 ? '↑' : '↓';
-                  const avgScore = r.avgScore ?? null;
-                  return (
-                    <tr key={r.gradeId} className={`border-b border-gray-100 ${weakest?.gradeId === r.gradeId ? 'bg-red-50/30' : 'bg-white'}`}>
-                      <td className="px-4 py-3 font-semibold text-gray-900">{r.gradeName}</td>
-                      <td className="px-4 py-3 text-gray-900">{r.students}</td>
-                      <td className="px-4 py-3 text-gray-900">{r.assessmentsTaken}</td>
-                      <td className="px-4 py-3">
-                        <span className="font-semibold" style={{ color: avgScore == null ? COLORS.slate : scoreColor(avgScore) }}>
-                          {avgScore == null ? '—' : `${avgScore.toFixed(1)}%`}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3 text-gray-900">{r.avgRIT == null ? '—' : r.avgRIT.toFixed(1)}</td>
-                      <td className="px-4 py-3">
-                        <span className={(r.growth ?? 0) >= 0 ? 'text-emerald-700 font-semibold' : 'text-red-700 font-semibold'}>
-                          {trend} {r.growth == null ? '—' : r.growth.toFixed(2)}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3 text-gray-900">{r.passRate == null ? '—' : `${r.passRate.toFixed(1)}%`}</td>
-                      <td className="px-4 py-3 text-gray-900">{r.participationRate == null ? '—' : `${r.participationRate.toFixed(1)}%`}</td>
-                      <td className="px-4 py-3 text-gray-900">{r.completionRate == null ? '—' : `${r.completionRate.toFixed(1)}%`}</td>
-                      <td className="px-4 py-3">
-                        <Pill tone={tone as any}>{r.composite == null ? '—' : r.composite.toFixed(1)}</Pill>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </Card>
+              ))}
+            </div>
+          </Card>
+        </div>
       </div>
     </div>
   );
 };
 
 export default GradeWisePerformanceReport;
+
+// Blue (English), Green (Maths), Orange (Science), then fallback palette.
+const SUBJECT_COLORS = ['#2563eb', '#16a34a', '#f59e0b', '#0ea5e9', '#f97316', '#10b981', '#6366f1', '#64748b'];
+
+const AssignedBySubjectCard: React.FC<{
+  rows: SummaryRow[];
+  assignedBySubject?: {
+    grades: Array<{ id: number; name: string }>;
+    subjects: Array<{ id: number; name: string }>;
+    rows: Array<{ gradeId: number; subjectId: number; assigned: number }>;
+  } | null;
+}> = ({ rows, assignedBySubject }) => {
+  const tickEvenGradesOnly = (value: any) => {
+    const s = String(value ?? '');
+    const m = s.match(/grade\s*(\d+)/i);
+    if (!m) return s;
+    const n = Number(m[1]);
+    if (!Number.isFinite(n)) return s;
+    return n % 2 === 0 ? s : '';
+  };
+
+  const chart = useMemo(() => {
+    const grades = (assignedBySubject?.grades?.length ? assignedBySubject.grades : rows.map((r) => ({ id: r.gradeId, name: r.gradeName }))).filter(
+      (g) => g && g.id != null
+    );
+    const subjects = assignedBySubject?.subjects || [];
+    const raw = assignedBySubject?.rows || [];
+    const by = new Map(raw.map((r) => [`${r.gradeId}::${r.subjectId}`, Number(r.assigned || 0)]));
+
+    const data = grades.map((g) => {
+      const o: any = { gradeName: g.name };
+      subjects.forEach((s) => {
+        o[`s${s.id}`] = by.get(`${g.id}::${s.id}`) || 0;
+      });
+      o.total = subjects.reduce((acc, s) => acc + (o[`s${s.id}`] || 0), 0);
+      return o;
+    });
+    return { data, subjects };
+  }, [assignedBySubject, rows]);
+
+  return (
+    <Card title="Assigned assessments by grade (subject-wise)" subtitle="Stacked bars show assigned assessments split by subject.">
+      {!chart.subjects.length ? (
+        <div className="h-80 flex items-center justify-center text-sm text-gray-500">No subject-wise assigned data.</div>
+      ) : (
+        <div className="h-80">
+          <ResponsiveContainer width="100%" height="100%">
+            <BarChart data={chart.data} margin={{ top: 10, right: 16, left: 0, bottom: 6 }}>
+              <CartesianGrid strokeDasharray="3 3" vertical={false} />
+              <XAxis dataKey="gradeName" tick={{ fontSize: 11 }} tickFormatter={tickEvenGradesOnly} interval={0} />
+              <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
+              <Tooltip
+                content={({ active, payload, label }: any) => {
+                  if (!active || !payload?.length) return null;
+                  const p0 = payload[0]?.payload || {};
+                  return (
+                    <div className="bg-white border border-gray-200 rounded-lg px-3 py-2 text-xs shadow-sm">
+                      <div className="font-semibold text-gray-900">{label}</div>
+                      <div className="text-gray-700 mb-1">Total assessments: {Number(p0.total || 0)}</div>
+                      <div className="space-y-0.5">
+                        {payload
+                          .filter((p: any) => p?.dataKey && p?.value != null)
+                          .map((p: any) => (
+                            <div key={p.dataKey} className="flex items-center justify-between gap-6">
+                              <span style={{ color: p.color }} className="font-semibold">
+                                {p.name}:
+                              </span>
+                              <span className="text-gray-900 font-semibold">{Number(p.value || 0)}</span>
+                            </div>
+                          ))}
+                      </div>
+                    </div>
+                  );
+                }}
+              />
+              <Legend />
+              {chart.subjects.map((s, idx) => (
+                <Bar key={s.id} dataKey={`s${s.id}`} name={s.name} stackId="a" fill={SUBJECT_COLORS[idx % SUBJECT_COLORS.length]} />
+              ))}
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
+      )}
+    </Card>
+  );
+};
 

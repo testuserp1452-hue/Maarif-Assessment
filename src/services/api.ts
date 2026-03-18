@@ -1174,6 +1174,18 @@ export const reportsAPI = {
     const response = await api.get(`/reports/grade-wise/growth-trend${q ? `?${q}` : ''}`);
     return response.data;
   },
+  getGradeWiseScoreTrend: async (filters?: { academicYear?: string | number; term?: string; subjectId?: string | number; startDate?: string; endDate?: string; schoolId?: number }) => {
+    const params = new URLSearchParams();
+    if (filters?.academicYear != null) params.set('academicYear', String(filters.academicYear));
+    if (filters?.term) params.set('term', filters.term);
+    if (filters?.subjectId != null) params.set('subjectId', String(filters.subjectId));
+    if (filters?.startDate) params.set('startDate', filters.startDate);
+    if (filters?.endDate) params.set('endDate', filters.endDate);
+    if (filters?.schoolId != null) params.set('schoolId', String(filters.schoolId));
+    const q = params.toString();
+    const response = await api.get(`/reports/grade-wise/score-trend${q ? `?${q}` : ''}`);
+    return response.data;
+  },
   getGradeWiseParticipationTrend: async (filters?: { academicYear?: string | number; term?: string; subjectId?: string | number; startDate?: string; endDate?: string; schoolId?: number }) => {
     const params = new URLSearchParams();
     if (filters?.academicYear != null) params.set('academicYear', String(filters.academicYear));
@@ -1193,6 +1205,31 @@ export const reportsAPI = {
     if (filters?.schoolId != null) params.set('schoolId', String(filters.schoolId));
     const q = params.toString();
     const response = await api.get(`/reports/grade-wise/slope${q ? `?${q}` : ''}`);
+    return response.data;
+  },
+  getGradeWiseAssignedBySubject: async (filters?: { academicYear?: string | number; term?: string; subjectId?: string | number; startDate?: string; endDate?: string; schoolId?: number }) => {
+    const params = new URLSearchParams();
+    if (filters?.academicYear != null) params.set('academicYear', String(filters.academicYear));
+    if (filters?.term) params.set('term', filters.term);
+    if (filters?.subjectId != null) params.set('subjectId', String(filters.subjectId));
+    if (filters?.startDate) params.set('startDate', filters.startDate);
+    if (filters?.endDate) params.set('endDate', filters.endDate);
+    if (filters?.schoolId != null) params.set('schoolId', String(filters.schoolId));
+    const q = params.toString();
+    const response = await api.get(`/reports/grade-wise/assigned-by-subject${q ? `?${q}` : ''}`);
+    return response.data;
+  },
+  getAssignedCompletedTrend: async (filters?: { academicYear?: string | number; term?: string; gradeId?: string | number; subjectId?: string | number; startDate?: string; endDate?: string; schoolId?: number }) => {
+    const params = new URLSearchParams();
+    if (filters?.academicYear != null) params.set('academicYear', String(filters.academicYear));
+    if (filters?.term) params.set('term', filters.term);
+    if (filters?.gradeId != null) params.set('gradeId', String(filters.gradeId));
+    if (filters?.subjectId != null) params.set('subjectId', String(filters.subjectId));
+    if (filters?.startDate) params.set('startDate', filters.startDate);
+    if (filters?.endDate) params.set('endDate', filters.endDate);
+    if (filters?.schoolId != null) params.set('schoolId', String(filters.schoolId));
+    const q = params.toString();
+    const response = await api.get(`/reports/assigned-completed-trend${q ? `?${q}` : ''}`);
     return response.data;
   }
 };
