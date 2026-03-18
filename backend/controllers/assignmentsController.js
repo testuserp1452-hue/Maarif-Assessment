@@ -95,8 +95,8 @@ export const createAssignment = async (req, res) => {
       const [assignmentResult] = await connection.execute(`
         INSERT INTO assignments 
         (name, description, subject_id, grade_id, created_by, time_limit_minutes, 
-         total_questions, is_active, is_published, question_sequence, option_sequence, difficulty_level, start_date, end_date, computed_duration_sec, target_duration_sec, buffer_percent, assignment_mode, assessment_period, year)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         total_questions, is_active, is_published, question_sequence, option_sequence, difficulty_level, start_date, end_date, computed_duration_sec, target_duration_sec, buffer_percent, assignment_mode, purpose, assessment_period, year)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `, [
         general.title,
         general.description || null,
@@ -116,8 +116,9 @@ export const createAssignment = async (req, res) => {
         targetDurationSec,
         bufferPercent,
         mode || 'Adaptive',
-        mode === 'Standard' ? general.assessmentPeriod : null,
-        mode === 'Standard' ? general.year : null
+        (general?.purpose === 'PRACTICE' ? 'PRACTICE' : 'EXAM'),
+        (mode === 'Standard' && general?.purpose !== 'PRACTICE') ? (general.assessmentPeriod || 'Practice') : 'Practice',
+        (mode === 'Standard' && general?.purpose !== 'PRACTICE') ? (general.year || new Date().getFullYear()) : new Date().getFullYear()
       ]);
 
       const assignmentId = assignmentResult.insertId;
@@ -484,8 +485,8 @@ export const updateAssignment = async (req, res) => {
           general.difficultyLevel || 225,
           targetDurationSec,
           bufferPercent,
-          mode === 'Standard' ? general.assessmentPeriod : null,
-          mode === 'Standard' ? general.year : null,
+          (mode === 'Standard' && general?.purpose !== 'PRACTICE') ? (general.assessmentPeriod || 'Practice') : 'Practice',
+          (mode === 'Standard' && general?.purpose !== 'PRACTICE') ? (general.year || new Date().getFullYear()) : new Date().getFullYear(),
           startDateTime,
           endDateTime,
           computedDurationSec,

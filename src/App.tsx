@@ -37,26 +37,26 @@ import RegionalAdminStudentAssessmentDetails from './pages/RegionalAdminStudentA
 // Component to redirect users to their appropriate dashboard
 const DashboardRedirect: React.FC = () => {
   const { user } = useAuth();
-  
+
   if (!user) {
     return <Navigate to="/login" replace />;
   }
-  
+
   if (user.role === 'regional') {
     return <Navigate to="/regional_admin_dashbord" replace />;
   }
-  
+
   if (user.role !== 'student') {
     // Redirect non-students to their appropriate dashboard
-    const redirectPath = 
-      user.role === 'admin' ? '/admin' 
-      : user.role === 'reviewer' ? '/reviewer'
-      : user.role === 'school' ? '/school'
-      : user.role === 'teacher' ? '/teacher'
-      : '/dashboard';
+    const redirectPath =
+      user.role === 'admin' ? '/admin'
+        : user.role === 'reviewer' ? '/reviewer'
+          : user.role === 'school' ? '/school'
+            : user.role === 'teacher' ? '/teacher'
+              : '/dashboard';
     return <Navigate to={redirectPath} replace />;
   }
-  
+
   return <StudentDashboard />;
 };
 
@@ -65,7 +65,7 @@ const AppContent: React.FC = () => {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 flex items-center justify-center">
+      <div className="min-h-screen bg-white flex items-center justify-center">
         <div className="bg-white p-8 rounded-xl shadow-lg">
           <div className="flex items-center space-x-4">
             <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div>
@@ -79,117 +79,117 @@ const AppContent: React.FC = () => {
   return (
     <Routes>
       <Route path="/login" element={<LoginPage />} />
-      <Route 
-        path="/admin" 
+      <Route
+        path="/admin"
         element={
           <ProtectedRoute requiredRole="admin">
             <AdminDashboard />
           </ProtectedRoute>
-        } 
+        }
       />
-      <Route 
-        path="/admin/assessments/new" 
+      <Route
+        path="/admin/assessments/new"
         element={
           <ProtectedRoute requiredRole="admin">
             <CreateAssessmentPage />
           </ProtectedRoute>
-        } 
+        }
       />
-      <Route 
-        path="/admin/assessments/edit/:id" 
+      <Route
+        path="/admin/assessments/edit/:id"
         element={
           <ProtectedRoute requiredRole="admin">
             <EditAssessmentPage />
           </ProtectedRoute>
-        } 
+        }
       />
-      <Route 
-        path="/admin/grading" 
+      <Route
+        path="/admin/grading"
         element={
           <ProtectedRoute requiredRole="admin">
             <SubmissionsManagement />
           </ProtectedRoute>
-        } 
+        }
       />
-      <Route 
-        path="/reviewer" 
+      <Route
+        path="/reviewer"
         element={
           <ProtectedRoute requiredRole={['admin', 'reviewer']}>
             <ReviewerDashboard />
           </ProtectedRoute>
-        } 
+        }
       />
-      <Route 
-        path="/reviewer/questions/:id" 
+      <Route
+        path="/reviewer/questions/:id"
         element={
           <ProtectedRoute requiredRole={['admin', 'reviewer']}>
             <QuestionReviewDetail />
           </ProtectedRoute>
-        } 
+        }
       />
-      <Route 
-        path="/dashboard" 
+      <Route
+        path="/dashboard"
         element={
           <ProtectedRoute>
             <DashboardRedirect />
           </ProtectedRoute>
-        } 
+        }
       />
-      <Route 
-        path="/assessment" 
+      <Route
+        path="/assessment"
         element={
           <ProtectedRoute requiredRole="student">
             <AssessmentPage />
           </ProtectedRoute>
-        } 
+        }
       />
-      <Route 
-        path="/assessments" 
+      <Route
+        path="/assessments"
         element={
           <ProtectedRoute requiredRole="student">
             <AssessmentsPage />
           </ProtectedRoute>
-        } 
+        }
       />
-      <Route 
-        path="/results" 
+      <Route
+        path="/results"
         element={
           <ProtectedRoute requiredRole="student">
             <ResultsPage />
           </ProtectedRoute>
-        } 
+        }
       />
-      <Route 
-        path="/reports" 
+      <Route
+        path="/reports"
         element={
           <ProtectedRoute requiredRole="student">
             <ReportsPage />
           </ProtectedRoute>
-        } 
+        }
       />
-      <Route 
-        path="/reports/subject/:subjectId" 
+      <Route
+        path="/reports/subject/:subjectId"
         element={
           <ProtectedRoute requiredRole="student">
             <SubjectReportPage />
           </ProtectedRoute>
-        } 
+        }
       />
-      <Route 
-        path="/growth/:subjectId" 
+      <Route
+        path="/growth/:subjectId"
         element={
           <ProtectedRoute requiredRole="student">
             <GrowthPage />
           </ProtectedRoute>
-        } 
+        }
       />
-      <Route 
-        path="/school" 
+      <Route
+        path="/school"
         element={
           <ProtectedRoute requiredRole="school">
             <SchoolDashboard />
           </ProtectedRoute>
-        } 
+        }
       />
       <Route
         path="/school/assignments/:assignmentId/students"
@@ -239,102 +239,102 @@ const AppContent: React.FC = () => {
           </ProtectedRoute>
         }
       />
-      <Route 
-        path="/teacher" 
+      <Route
+        path="/teacher"
         element={
           <ProtectedRoute requiredRole="teacher">
             <TeacherDashboard />
           </ProtectedRoute>
-        } 
+        }
       />
-      <Route 
-        path="/regional_admin_dashboard" 
+      <Route
+        path="/regional_admin_dashboard"
         element={
           <ProtectedRoute requiredRole="regional">
             <RegionalAdminDashboard />
           </ProtectedRoute>
-        } 
+        }
       />
-      <Route 
-        path="/regional_admin_dashbord/schools" 
+      <Route
+        path="/regional_admin_dashbord/schools"
         element={
           <ProtectedRoute requiredRole="regional">
             <RegionalAdminSchools />
           </ProtectedRoute>
-        } 
+        }
       />
-      <Route 
-        path="/regional_admin_dashbord/regions" 
+      <Route
+        path="/regional_admin_dashbord/regions"
         element={
           <ProtectedRoute requiredRole="regional">
             <RegionalAdminRegions />
           </ProtectedRoute>
-        } 
+        }
       />
-      <Route 
-        path="/regional_admin_dashbord/students" 
+      <Route
+        path="/regional_admin_dashbord/students"
         element={
           <ProtectedRoute requiredRole="regional">
             <RegionalAdminStudents />
           </ProtectedRoute>
-        } 
+        }
       />
-      <Route 
-        path="/regional_admin_dashbord/reports" 
+      <Route
+        path="/regional_admin_dashbord/reports"
         element={
           <ProtectedRoute requiredRole="regional">
             <RegionalAdminReports />
           </ProtectedRoute>
-        } 
+        }
       />
-      <Route 
-        path="/regional_admin_dashbord/analytics" 
+      <Route
+        path="/regional_admin_dashbord/analytics"
         element={
           <ProtectedRoute requiredRole="regional">
             <RegionalAdminAnalytics />
           </ProtectedRoute>
-        } 
+        }
       />
-      <Route 
-        path="/regional_admin_dashbord/settings" 
+      <Route
+        path="/regional_admin_dashbord/settings"
         element={
           <ProtectedRoute requiredRole="regional">
             <RegionalAdminSettings />
           </ProtectedRoute>
-        } 
+        }
       />
-      <Route 
-        path="/regional_admin_dashbord/student/:studentId/assessments" 
+      <Route
+        path="/regional_admin_dashbord/student/:studentId/assessments"
         element={
           <ProtectedRoute requiredRole="regional">
             <RegionalAdminStudentAssessments />
           </ProtectedRoute>
-        } 
+        }
       />
-      <Route 
-        path="/regional_admin_dashbord/student/:studentId/assessment/:assessmentId" 
+      <Route
+        path="/regional_admin_dashbord/student/:studentId/assessment/:assessmentId"
         element={
           <ProtectedRoute requiredRole="regional">
             <RegionalAdminStudentAssessmentDetails />
           </ProtectedRoute>
-        } 
+        }
       />
-      <Route 
-        path="/" 
+      <Route
+        path="/"
         element={
           user ? (
             <Navigate to={
-              user.role === 'admin' ? '/admin' 
-              : user.role === 'reviewer' ? '/reviewer'
-              : user.role === 'school' ? '/school'
-              : user.role === 'teacher' ? '/teacher'
-              : user.role === 'regional' ? '/regional_admin_dashboard'
-              : '/dashboard'
+              user.role === 'admin' ? '/admin'
+                : user.role === 'reviewer' ? '/reviewer'
+                  : user.role === 'school' ? '/school'
+                    : user.role === 'teacher' ? '/teacher'
+                      : user.role === 'regional' ? '/regional_admin_dashboard'
+                        : '/dashboard'
             } replace />
           ) : (
             <Navigate to="/login" replace />
           )
-        } 
+        }
       />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
