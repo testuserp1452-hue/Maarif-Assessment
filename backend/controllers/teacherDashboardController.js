@@ -56,7 +56,10 @@ export const getTeacherDashboard = async (req, res) => {
       FROM users u
       JOIN assessments a ON u.id = a.student_id
       JOIN subjects sub ON a.subject_id = sub.id
-      WHERE u.school_id = ? AND a.grade_id IN (${gradeIds.map(() => '?').join(',')}) AND u.role = 'student'
+      WHERE u.school_id = ? 
+        AND a.grade_id IN (${gradeIds.map(() => '?').join(',')}) 
+        AND u.role = 'student'
+        AND (a.purpose IS NULL OR a.purpose = 'EXAM')
     `, [user.school_id, ...gradeIds]);
 
     // Get grade-wise statistics
@@ -70,7 +73,10 @@ export const getTeacherDashboard = async (req, res) => {
       FROM users u
       JOIN assessments a ON u.id = a.student_id AND a.rit_score IS NOT NULL
       JOIN grades g ON a.grade_id = g.id
-      WHERE u.school_id = ? AND a.grade_id IN (${gradeIds.map(() => '?').join(',')}) AND u.role = 'student'
+      WHERE u.school_id = ? 
+        AND a.grade_id IN (${gradeIds.map(() => '?').join(',')}) 
+        AND u.role = 'student'
+        AND (a.purpose IS NULL OR a.purpose = 'EXAM')
       GROUP BY g.id, g.display_name
       ORDER BY g.grade_level, g.display_name
     `, [user.school_id, ...gradeIds]);
@@ -92,7 +98,11 @@ export const getTeacherDashboard = async (req, res) => {
       JOIN assessments a ON u.id = a.student_id
       JOIN subjects sub ON a.subject_id = sub.id
       JOIN grades g ON a.grade_id = g.id
-      WHERE u.school_id = ? AND a.grade_id IN (${gradeIds.map(() => '?').join(',')}) AND u.role = 'student' AND a.rit_score IS NOT NULL
+      WHERE u.school_id = ? 
+        AND a.grade_id IN (${gradeIds.map(() => '?').join(',')}) 
+        AND u.role = 'student' 
+        AND a.rit_score IS NOT NULL
+        AND (a.purpose IS NULL OR a.purpose = 'EXAM')
       ORDER BY a.date_taken DESC
       LIMIT 20
     `, [user.school_id, ...gradeIds]);
@@ -468,6 +478,7 @@ export const getTeacherGrowthData = async (req, res) => {
       FROM assessments a
       JOIN users u ON a.student_id = u.id
       WHERE a.rit_score IS NOT NULL
+        AND (a.purpose IS NULL OR a.purpose = 'EXAM')
         ${subjectClause}
         AND u.school_id = ?
         AND a.grade_id IN (${gradePlaceholders})
@@ -492,6 +503,7 @@ export const getTeacherGrowthData = async (req, res) => {
       FROM assessments a
       JOIN users u ON a.student_id = u.id
       WHERE a.rit_score IS NOT NULL
+        AND (a.purpose IS NULL OR a.purpose = 'EXAM')
         ${subjectClause}
         AND u.school_id = ?
         AND a.grade_id IN (${gradePlaceholders})
@@ -528,6 +540,7 @@ export const getTeacherGrowthData = async (req, res) => {
       JOIN users u ON a.student_id = u.id
       LEFT JOIN grade_sections gs ON u.grade_section_id = gs.id
       WHERE a.rit_score IS NOT NULL
+        AND (a.purpose IS NULL OR a.purpose = 'EXAM')
         ${subjectClause}
         AND u.school_id = ?
         AND a.grade_id IN (${gradePlaceholders})
@@ -568,6 +581,7 @@ export const getTeacherGrowthData = async (req, res) => {
       FROM assessments a
       JOIN users u ON a.student_id = u.id
       WHERE a.rit_score IS NOT NULL
+        AND (a.purpose IS NULL OR a.purpose = 'EXAM')
         ${subjectClause}
         AND u.school_id = ?
         AND a.grade_id IN (${gradePlaceholders})
@@ -684,7 +698,11 @@ export const getTeacherReportsByGrade = async (req, res) => {
       JOIN subjects sub ON a.subject_id = sub.id
       JOIN grades g ON a.grade_id = g.id
       LEFT JOIN grade_sections gs ON u.grade_section_id = gs.id
-      WHERE u.school_id = ? AND a.grade_id IN (${gradePlaceholders}) AND u.role = 'student' AND a.rit_score IS NOT NULL
+      WHERE u.school_id = ? 
+        AND a.grade_id IN (${gradePlaceholders}) 
+        AND u.role = 'student' 
+        AND a.rit_score IS NOT NULL
+        AND (a.purpose IS NULL OR a.purpose = 'EXAM')
     `;
 
     const params = [user.school_id, ...gradeIds];
@@ -818,7 +836,10 @@ export const getTeacherStudentComparisons = async (req, res) => {
       JOIN assessments a ON u.id = a.student_id AND a.rit_score IS NOT NULL
       JOIN subjects sub ON a.subject_id = sub.id
       JOIN grades g ON a.grade_id = g.id
-      WHERE u.school_id = ? AND a.grade_id IN (${gradeIds.map(() => '?').join(',')}) AND u.role = 'student'
+      WHERE u.school_id = ? 
+        AND a.grade_id IN (${gradeIds.map(() => '?').join(',')}) 
+        AND u.role = 'student'
+        AND (a.purpose IS NULL OR a.purpose = 'EXAM')
     `;
 
     const params = [user.school_id, ...gradeIds];
@@ -927,7 +948,7 @@ export const getTeacherStudentsByGrade = async (req, res) => {
         MAX(a.rit_score) as max_rit_score,
         MIN(a.rit_score) as min_rit_score
       FROM users u
-      LEFT JOIN assessments a ON u.id = a.student_id AND a.rit_score IS NOT NULL
+      LEFT JOIN assessments a ON u.id = a.student_id AND a.rit_score IS NOT NULL AND (a.purpose IS NULL OR a.purpose = 'EXAM')
       JOIN grades g ON u.grade_id = g.id
       LEFT JOIN grade_sections gs ON u.grade_section_id = gs.id
       WHERE u.school_id = ? AND u.grade_id IN (${placeholders}) AND u.role = 'student'
@@ -1097,7 +1118,7 @@ export const getTeacherBandDistributionBySection = async (req, res) => {
                         AVG(a.rit_score) as avg_rit
                  FROM users u
                  LEFT JOIN grade_sections gs ON u.grade_section_id = gs.id
-                 LEFT JOIN assessments a ON u.id = a.student_id AND a.rit_score IS NOT NULL
+                 LEFT JOIN assessments a ON u.id = a.student_id AND a.rit_score IS NOT NULL AND (a.purpose IS NULL OR a.purpose = 'EXAM')
                  WHERE u.school_id = ? AND u.grade_id IN (${placeholders}) AND u.role = 'student'`;
     const params = [user.school_id, ...gradeIds];
     if (subjectId) {
@@ -1300,7 +1321,10 @@ export const getTeacherDetailedAssessmentReport = async (req, res) => {
       FROM assessments a
       JOIN subjects s ON a.subject_id = s.id
       JOIN users u ON a.student_id = u.id
-      WHERE a.id = ? AND a.student_id = ? AND a.rit_score IS NOT NULL
+      WHERE a.id = ? 
+        AND a.student_id = ? 
+        AND a.rit_score IS NOT NULL
+        AND (a.purpose IS NULL OR a.purpose = 'EXAM')
     `, [assessmentId, studentId]);
 
     if (assessment.length === 0) {

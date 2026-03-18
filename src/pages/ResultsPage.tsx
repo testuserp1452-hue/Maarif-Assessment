@@ -94,9 +94,11 @@ const ResultsPage: React.FC = () => {
   const [competencyGrowthData, setCompetencyGrowthData] = useState<CompetencyGrowthData[]>([]);
   const [competencyLoading, setCompetencyLoading] = useState(false);
   const [allAssessments, setAllAssessments] = useState<any[]>([]);
+  const [practiceAssessments, setPracticeAssessments] = useState<any[]>([]);
   const [assessmentsLoading, setAssessmentsLoading] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [subjects, setSubjects] = useState<Subject[]>([]);
+  const [resultsListMode, setResultsListMode] = useState<'EXAM' | 'PRACTICE'>('EXAM');
   const competencyDataFetched = useRef(false);
   const lastCompetencyAssessmentId = useRef<number | null>(null);
   const [dokView, setDokView] = useState<'bars' | 'chart'>('bars');
@@ -163,56 +165,66 @@ const ResultsPage: React.FC = () => {
   const fetchAllAssessments = async () => {
     setAssessmentsLoading(true);
     try {
-      const [dashboardData, subjectsData] = await Promise.all([
-        studentAPI.getDashboardData(),
+      const [examDashboardData, practiceDashboardData, subjectsData] = await Promise.all([
+        studentAPI.getDashboardData(undefined, 'EXAM'),
+        studentAPI.getDashboardData(undefined, 'PRACTICE').catch(() => []),
         studentAPI.getAvailableSubjects().catch(() => [])
       ]);
       
       setSubjects(subjectsData);
       
-      // Extract all assessments from dashboard data
-      const assessments: any[] = [];
-      dashboardData.forEach((subjectData: DashboardData) => {
-        if (subjectData.assessments && subjectData.assessments.length > 0) {
-          subjectData.assessments.forEach((assessment: any) => {
-            assessments.push({
-              ...assessment,
-              subjectId: subjectData.subjectId,
-              subjectName: subjectData.subjectName,
-              // Normalize field names for consistency
-              dateTaken: assessment.date_taken || assessment.dateTaken,
-              date_taken: assessment.date_taken || assessment.dateTaken,
-              assessmentPeriod: assessment.assessment_period || assessment.assessmentPeriod,
-              assessment_period: assessment.assessment_period || assessment.assessmentPeriod,
-              ritScore: assessment.rit_score || assessment.ritScore,
-              rit_score: assessment.rit_score || assessment.ritScore,
-              correctAnswers: assessment.correct_answers || assessment.correctAnswers,
-              correct_answers: assessment.correct_answers || assessment.correctAnswers,
-              totalQuestions: assessment.total_questions || assessment.totalQuestions,
-              total_questions: assessment.total_questions || assessment.totalQuestions,
-              assignmentName: assessment.assignment_name || assessment.assignmentName || null,
-              assignment_name: assessment.assignment_name || assessment.assignmentName || null,
-              assignmentId: assessment.assignment_id || assessment.assignmentId || null,
-              assignment_id: assessment.assignment_id || assessment.assignmentId || null
+      const flattenDashboard = (dashboardData: DashboardData[]) => {
+        const assessments: any[] = [];
+        (dashboardData || []).forEach((subjectData: DashboardData) => {
+          if (subjectData.assessments && subjectData.assessments.length > 0) {
+            subjectData.assessments.forEach((assessment: any) => {
+              assessments.push({
+                ...assessment,
+                subjectId: subjectData.subjectId,
+                subjectName: subjectData.subjectName,
+                // Normalize field names for consistency
+                dateTaken: assessment.date_taken || assessment.dateTaken,
+                date_taken: assessment.date_taken || assessment.dateTaken,
+                assessmentPeriod: assessment.assessment_period || assessment.assessmentPeriod,
+                assessment_period: assessment.assessment_period || assessment.assessmentPeriod,
+                ritScore: assessment.rit_score || assessment.ritScore,
+                rit_score: assessment.rit_score || assessment.ritScore,
+                correctAnswers: assessment.correct_answers || assessment.correctAnswers,
+                correct_answers: assessment.correct_answers || assessment.correctAnswers,
+                totalQuestions: assessment.total_questions || assessment.totalQuestions,
+                total_questions: assessment.total_questions || assessment.totalQuestions,
+                assignmentName: assessment.assignment_name || assessment.assignmentName || null,
+                assignment_name: assessment.assignment_name || assessment.assignmentName || null,
+                assignmentId: assessment.assignment_id || assessment.assignmentId || null,
+                assignment_id: assessment.assignment_id || assessment.assignmentId || null,
+                purpose: assessment.purpose || undefined
+              });
             });
-          });
-        }
-      });
-      // Sort by date (most recent first)
-      assessments.sort((a, b) => {
-        const dateA = a.date_taken || a.dateTaken;
-        const dateB = b.date_taken || b.dateTaken;
-        if (!dateA || !dateB) return 0;
-        try {
-          return new Date(dateB).getTime() - new Date(dateA).getTime();
-        } catch {
-          return 0;
-        }
-      });
-      setAllAssessments(assessments);
+          }
+        });
+        // Sort by date (most recent first)
+        assessments.sort((a, b) => {
+          const dateA = a.date_taken || a.dateTaken;
+          const dateB = b.date_taken || b.dateTaken;
+          if (!dateA || !dateB) return 0;
+          try {
+            return new Date(dateB).getTime() - new Date(dateA).getTime();
+          } catch {
+            return 0;
+          }
+        });
+        return assessments;
+      };
+
+      const exams = flattenDashboard(examDashboardData as any);
+      const practice = flattenDashboard(practiceDashboardData as any);
+
+      setAllAssessments(exams);
+      setPracticeAssessments(practice);
     } catch (error) {
       console.error('Failed to fetch assessments:', error);
       setAllAssessments([]);
+      setPracticeAssessments([]);
     } finally {
       setAssessmentsLoading(false);
       setLoading(false);
@@ -570,8 +582,41 @@ const ResultsPage: React.FC = () => {
                 </div>
 
                 {/* Search and Filter Controls */}
-                {!assessmentsLoading && allAssessments.length > 0 && (
+                {!assessmentsLoading && (allAssessments.length > 0 || practiceAssessments.length > 0) && (
                   <div className="flex items-center gap-3">
+                    {/* Exams vs Practice toggle */}
+                    <div className="inline-flex rounded-lg border border-gray-200 bg-white overflow-hidden shadow-sm">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setResultsListMode('EXAM');
+                          setCurrentPage(1);
+                          setSearchQuery('');
+                          setSelectedSubject('all');
+                          setSelectedAssessment('all');
+                        }}
+                        className={`px-3 py-2 text-sm font-semibold transition-colors ${
+                          resultsListMode === 'EXAM' ? 'bg-blue-600 text-white' : 'bg-white text-gray-700 hover:bg-gray-50'
+                        }`}
+                      >
+                        Exams
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setResultsListMode('PRACTICE');
+                          setCurrentPage(1);
+                          setSearchQuery('');
+                          setSelectedSubject('all');
+                          setSelectedAssessment('all');
+                        }}
+                        className={`px-3 py-2 text-sm font-semibold transition-colors ${
+                          resultsListMode === 'PRACTICE' ? 'bg-purple-600 text-white' : 'bg-white text-gray-700 hover:bg-gray-50'
+                        }`}
+                      >
+                        Practice
+                      </button>
+                    </div>
                     {/* Search Bar */}
                     <div className="relative">
                       <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-5 w-5 text-gray-400" />
@@ -598,7 +643,7 @@ const ResultsPage: React.FC = () => {
                         className="pl-4 pr-10 py-2 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 appearance-none bg-white cursor-pointer"
                       >
                         <option value="all">All Subjects</option>
-                        {Array.from(new Set(allAssessments.map((a: any) => a.subjectName || a.subject_name).filter(Boolean))).map((subject: string) => (
+                        {Array.from(new Set(((resultsListMode === 'PRACTICE' ? practiceAssessments : allAssessments) || []).map((a: any) => a.subjectName || a.subject_name).filter(Boolean))).map((subject: string) => (
                           <option key={subject} value={subject}>{subject}</option>
                         ))}
                       </select>
@@ -616,7 +661,7 @@ const ResultsPage: React.FC = () => {
                         className="pl-4 pr-10 py-2 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 appearance-none bg-white cursor-pointer"
                       >
                         <option value="all">All Assessments</option>
-                        {Array.from(new Set(allAssessments.map((a: any) => a.assignment_name || a.assignmentName || a.subjectName || a.subject_name).filter(Boolean))).map((name: string) => (
+                        {Array.from(new Set(((resultsListMode === 'PRACTICE' ? practiceAssessments : allAssessments) || []).map((a: any) => a.assignment_name || a.assignmentName || a.subjectName || a.subject_name).filter(Boolean))).map((name: string) => (
                           <option key={name} value={name}>{name}</option>
                         ))}
                       </select>
@@ -632,13 +677,14 @@ const ResultsPage: React.FC = () => {
                 <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-yellow-500"></div>
               </div>
             </div>
-          ) : allAssessments.length > 0 ? (
+          ) : (resultsListMode === 'PRACTICE' ? practiceAssessments.length > 0 : allAssessments.length > 0) ? (
             <>
 
               {/* Filtered and Paginated Assessments Table */}
               {(() => {
+                const sourceAssessments = resultsListMode === 'PRACTICE' ? practiceAssessments : allAssessments;
                 // Filter assessments
-                const filteredAssessments = allAssessments.filter((assessment: any) => {
+                const filteredAssessments = (sourceAssessments || []).filter((assessment: any) => {
                   const assignmentName = assessment.assignment_name || assessment.assignmentName || '';
                   const subjectName = assessment.subjectName || assessment.subject_name || '';
                   const searchLower = searchQuery.toLowerCase();
@@ -676,7 +722,7 @@ const ResultsPage: React.FC = () => {
                                 Subject
                               </th>
                               <th className="px-6 py-4 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">
-                                Period
+                                {resultsListMode === 'PRACTICE' ? 'Type' : 'Period'}
                               </th>
                               <th className="px-6 py-4 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">
                                 Growth Metric
@@ -744,7 +790,13 @@ const ResultsPage: React.FC = () => {
                             <span className="text-sm text-gray-900">{subjectName}</span>
                           </td>
                           <td className="px-6 py-4 whitespace-nowrap">
-                            <span className="text-sm text-gray-700">{periodDisplay}</span>
+                            {resultsListMode === 'PRACTICE' ? (
+                              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold bg-purple-100 text-purple-800 border border-purple-200">
+                                Practice
+                              </span>
+                            ) : (
+                              <span className="text-sm text-gray-700">{periodDisplay}</span>
+                            )}
                           </td>
                           <td className="px-6 py-4 whitespace-nowrap">
                             <div className="flex items-center">
@@ -859,7 +911,9 @@ const ResultsPage: React.FC = () => {
               <div className="text-6xl mb-4">📊</div>
               <h3 className="text-lg font-semibold text-gray-900 mb-2">No Assessments Found</h3>
               <p className="text-gray-600 mb-4">
-                You haven't completed any assessments yet.
+                {resultsListMode === 'PRACTICE'
+                  ? "You haven't completed any practice assessments yet."
+                  : "You haven't completed any assessments yet."}
               </p>
               <button
                 onClick={() => navigate('/dashboard')}
@@ -912,9 +966,20 @@ const ResultsPage: React.FC = () => {
                 <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-6">
                   <div className="flex-1">
                     <div className="flex flex-wrap items-center gap-2 mb-2">
-                      <span className="text-xs font-semibold uppercase tracking-wider text-gray-500">
-                        {results.assessment.subjectName} — {results.assessment.period} {results.assessment.year}
-                      </span>
+                      {((results.assessment as any).purpose === 'PRACTICE' || (location.state as any)?.isPractice) ? (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-purple-100 text-purple-800 border border-purple-200">
+                            Practice
+                          </span>
+                          <span className="text-xs font-semibold uppercase tracking-wider text-gray-500">
+                            {results.assessment.subjectName}
+                          </span>
+                        </div>
+                      ) : (
+                        <span className="text-xs font-semibold uppercase tracking-wider text-gray-500">
+                          {results.assessment.subjectName} — {results.assessment.period} {results.assessment.year}
+                        </span>
+                      )}
                       {dateStr && (
                         <span className="text-[11px] text-gray-500 bg-gray-100 border border-gray-200 px-2 py-0.5 rounded-full">
                           Taken: {dateStr}
@@ -922,58 +987,68 @@ const ResultsPage: React.FC = () => {
                       )}
                     </div>
                     <div className="flex flex-wrap items-baseline gap-3">
-                      <div className="text-5xl sm:text-6xl font-serif font-bold text-gray-900 tracking-tight" style={{ letterSpacing: '-0.02em' }}>{score}</div>
-                      {(() => {
-                        const pillColor = interp.bandId === 'developing' ? '#c75e00' : interp.bandId === 'beginning' ? '#c2185b' : interp.bandId === 'approaching' ? '#0277bd' : interp.bandId === 'proficient' ? '#2e7d32' : '#6a1b9a';
-                        const pillBg = interp.bandId === 'developing' ? 'rgba(199, 94, 0, 0.18)' : `${interp.color}20`;
-                        return (
-                          <span
-                            className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-sm font-bold"
-                            style={{ backgroundColor: pillBg, color: pillColor }}
-                          >
-                            <span style={{ width: 8, height: 8, borderRadius: '50%', backgroundColor: pillColor }} />
-                            {interp.label}
-                          </span>
-                        );
-                      })()}
+                      {((results.assessment as any).purpose === 'PRACTICE' || (location.state as any)?.isPractice) ? (
+                        <div className="text-4xl sm:text-5xl font-serif font-bold text-purple-800 tracking-tight" style={{ letterSpacing: '-0.02em' }}>Practice Complete - <span className="text-4xl sm:text-4xl font-serif font-bold text-blue-400 tracking-tight">Your Score: {score}</span></div>
+                      ) : (
+                        <>
+                          <div className="text-5xl sm:text-6xl font-serif font-bold text-gray-900 tracking-tight" style={{ letterSpacing: '-0.02em' }}>{score}</div>
+                          {(() => {
+                            const pillColor = interp.bandId === 'developing' ? '#c75e00' : interp.bandId === 'beginning' ? '#c2185b' : interp.bandId === 'approaching' ? '#0277bd' : interp.bandId === 'proficient' ? '#2e7d32' : '#6a1b9a';
+                            const pillBg = interp.bandId === 'developing' ? 'rgba(199, 94, 0, 0.18)' : `${interp.color}20`;
+                            return (
+                              <span
+                                className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-sm font-bold"
+                                style={{ backgroundColor: pillBg, color: pillColor }}
+                              >
+                                <span style={{ width: 8, height: 8, borderRadius: '50%', backgroundColor: pillColor }} />
+                                {interp.label}
+                              </span>
+                            );
+                          })()}
+                        </>
+                      )}
                     </div>
-                    <div
-                      className="mt-2 rounded-md px-3 py-2 text-sm leading-snug border border-opacity-40 w-fit"
-                      style={{
-                        backgroundColor: interp.bandId === 'developing' ? 'rgba(199, 94, 0, 0.06)' : interp.bandId === 'beginning' ? 'rgba(194, 24, 91, 0.06)' : interp.bandId === 'approaching' ? 'rgba(2, 119, 189, 0.06)' : interp.bandId === 'proficient' ? 'rgba(46, 125, 50, 0.06)' : 'rgba(106, 27, 154, 0.06)',
-                        borderColor: interp.bandId === 'developing' ? 'rgba(199, 94, 0, 0.2)' : interp.bandId === 'beginning' ? 'rgba(194, 24, 91, 0.2)' : interp.bandId === 'approaching' ? 'rgba(2, 119, 189, 0.2)' : interp.bandId === 'proficient' ? 'rgba(46, 125, 50, 0.2)' : 'rgba(106, 27, 154, 0.2)',
-                        color: interp.bandId === 'developing' ? '#b45300' : interp.bandId === 'beginning' ? '#ad1457' : interp.bandId === 'approaching' ? '#01579b' : interp.bandId === 'proficient' ? '#1b5e20' : '#4a148c'
-                      }}
-                    >
-                      {interp.description}
-                    </div>
+                    {!((results.assessment as any).purpose === 'PRACTICE' || (location.state as any)?.isPractice) && (
+                      <div
+                        className="mt-2 rounded-md px-3 py-2 text-sm leading-snug border border-opacity-40 w-fit"
+                        style={{
+                          backgroundColor: interp.bandId === 'developing' ? 'rgba(199, 94, 0, 0.06)' : interp.bandId === 'beginning' ? 'rgba(194, 24, 91, 0.06)' : interp.bandId === 'approaching' ? 'rgba(2, 119, 189, 0.06)' : interp.bandId === 'proficient' ? 'rgba(46, 125, 50, 0.06)' : 'rgba(106, 27, 154, 0.06)',
+                          borderColor: interp.bandId === 'developing' ? 'rgba(199, 94, 0, 0.2)' : interp.bandId === 'beginning' ? 'rgba(194, 24, 91, 0.2)' : interp.bandId === 'approaching' ? 'rgba(2, 119, 189, 0.2)' : interp.bandId === 'proficient' ? 'rgba(46, 125, 50, 0.2)' : 'rgba(106, 27, 154, 0.2)',
+                          color: interp.bandId === 'developing' ? '#b45300' : interp.bandId === 'beginning' ? '#ad1457' : interp.bandId === 'approaching' ? '#01579b' : interp.bandId === 'proficient' ? '#1b5e20' : '#4a148c'
+                        }}
+                      >
+                        {interp.description}
+                      </div>
+                    )}
                     <div className="flex items-center gap-1.5 mt-2 text-sm text-gray-500">
                       <span className="w-1.5 h-1.5 rounded-full bg-blue-500 flex-shrink-0" />
                       {frameworkLine}
                     </div>
                   </div>
-                  <div className="flex-shrink-0">
-                    <div className="text-[11px] text-gray-500 mb-2">Score scale</div>
-                    <div className="w-[210px] h-2 rounded overflow-visible relative" style={{ background: 'linear-gradient(to right, #f06292 0%, #f06292 20%, #ffb74d 20%, #ffb74d 40%, #4fc3f7 40%, #4fc3f7 60%, #81c784 60%, #81c784 80%, #ab47bc 80%, #ab47bc 100%)' }}>
-                      <div
-                        className="absolute top-1/2 -translate-y-1/2 w-4 h-4 rounded-full bg-white border-2 border-gray-900 shadow-sm"
-                        style={{ left: `${scalePct}%`, transform: 'translate(-50%, -50%)', boxShadow: `0 0 0 2px ${interp.color}` }}
-                      />
-                    </div>
-                    <div className="flex justify-between w-[210px] mt-1.5 text-[10px] text-gray-500 font-mono">
-                      <span><span className="block">100-150</span><span className="text-[9px] text-pink-500">Beg.</span></span>
-                      <span><span className="block">151-200</span><span className="text-[9px] text-orange-500">Dev.</span></span>
-                      <span><span className="block">201-250</span><span className="text-[9px] text-blue-400">App.</span></span>
-                      <span><span className="block">251-300</span><span className="text-[9px] text-green-500">Prof.</span></span>
-                      <span><span className="block">301-350</span><span className="text-[9px] text-purple-500">Adv.</span></span>
-                    </div>
-                    {ritChange && (
-                      <div className={`mt-3 inline-flex items-center gap-1 px-2 py-1 rounded-full text-xs font-semibold ${ritChange.isPositive ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>
-                        {ritChange.isPositive ? <TrendingUp className="h-3.5 w-3.5" /> : <TrendingDown className="h-3.5 w-3.5" />}
-                        {ritChange.isPositive ? '+' : ''}{ritChange.value} from {results.previousAssessment?.period || 'last'}
+                  {!((results.assessment as any).purpose === 'PRACTICE' || (location.state as any)?.isPractice) && (
+                    <div className="flex-shrink-0">
+                      <div className="text-[11px] text-gray-500 mb-2">Score scale</div>
+                      <div className="w-[210px] h-2 rounded overflow-visible relative" style={{ background: 'linear-gradient(to right, #f06292 0%, #f06292 20%, #ffb74d 20%, #ffb74d 40%, #4fc3f7 40%, #4fc3f7 60%, #81c784 60%, #81c784 80%, #ab47bc 80%, #ab47bc 100%)' }}>
+                        <div
+                          className="absolute top-1/2 -translate-y-1/2 w-4 h-4 rounded-full bg-white border-2 border-gray-900 shadow-sm"
+                          style={{ left: `${scalePct}%`, transform: 'translate(-50%, -50%)', boxShadow: `0 0 0 2px ${interp.color}` }}
+                        />
                       </div>
-                    )}
-                  </div>
+                      <div className="flex justify-between w-[210px] mt-1.5 text-[10px] text-gray-500 font-mono">
+                        <span><span className="block">100-150</span><span className="text-[9px] text-pink-500">Beg.</span></span>
+                        <span><span className="block">151-200</span><span className="text-[9px] text-orange-500">Dev.</span></span>
+                        <span><span className="block">201-250</span><span className="text-[9px] text-blue-400">App.</span></span>
+                        <span><span className="block">251-300</span><span className="text-[9px] text-green-500">Prof.</span></span>
+                        <span><span className="block">301-350</span><span className="text-[9px] text-purple-500">Adv.</span></span>
+                      </div>
+                      {ritChange && (
+                        <div className={`mt-3 inline-flex items-center gap-1 px-2 py-1 rounded-full text-xs font-semibold ${ritChange.isPositive ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>
+                          {ritChange.isPositive ? <TrendingUp className="h-3.5 w-3.5" /> : <TrendingDown className="h-3.5 w-3.5" />}
+                          {ritChange.isPositive ? '+' : ''}{ritChange.value} from {results.previousAssessment?.period || 'last'}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               );
             })()}
@@ -1037,6 +1112,7 @@ const ResultsPage: React.FC = () => {
                 <span>ASSESSMENT REPORT</span>
               </div>
             </button>
+            {!((results.assessment as any).purpose === 'PRACTICE' || (location.state as any)?.isPractice) && (
             <button
               onClick={() => setActiveTab('competency')}
               className={`flex-1 px-6 py-3 text-sm font-medium rounded-lg transition-colors ${
@@ -1050,7 +1126,8 @@ const ResultsPage: React.FC = () => {
                 <span>COMPETENCY ANALYSIS</span>
               </div>
             </button>
-            {results.statistics.estimatedLexile != null && (
+            )}
+            {results.statistics.estimatedLexile != null && !((results.assessment as any).purpose === 'PRACTICE' || (location.state as any)?.isPractice) && (
               <button
                 onClick={() => setActiveTab('lexile')}
                 className={`flex-1 px-6 py-3 text-sm font-medium rounded-lg transition-colors ${
@@ -1074,7 +1151,7 @@ const ResultsPage: React.FC = () => {
           return (
           <>
             {/* Lexile summary (English only) — reference: card with Lexile value, range, View full report */}
-            {/english|ela|reading|language/i.test(results.assessment.subjectName || '') && results.statistics.estimatedLexile != null && (
+            {/english|ela|reading|language/i.test(results.assessment.subjectName || '') && results.statistics.estimatedLexile != null && !((results.assessment as any).purpose === 'PRACTICE' || (location.state as any)?.isPractice) && (
               <div className="bg-white border border-blue-200 rounded-xl p-6 mb-6 bg-gradient-to-br from-blue-50/40 to-white">
                 <div className="flex flex-wrap items-start justify-between gap-4">
                   <div>
@@ -1332,9 +1409,13 @@ const ResultsPage: React.FC = () => {
                     <span className="text-[11px] font-bold uppercase tracking-wider text-amber-700">Next Steps</span>
                   </div>
                   <p className="text-sm text-gray-700 leading-relaxed mb-3">
-                    {weakestComp
-                      ? <>Focus on <strong className="text-gray-900">{weakestComp.competencyName}</strong> in your next practice — it&apos;s your lowest competency at {weakestComp.finalScore}%. Even 10 minutes of daily practice can show visible progress by your next assessment.</>
-                      : interp.description}
+                    {((results.assessment as any).purpose === 'PRACTICE' || (location.state as any)?.isPractice) ? (
+                      <>Review the questions below to understand your mistakes and practice more in areas similar to <strong className="text-gray-900">{weakestComp?.competencyName || 'the ones you got wrong'}</strong>.</>
+                    ) : (
+                      weakestComp
+                        ? <>Focus on <strong className="text-gray-900">{weakestComp.competencyName}</strong> in your next practice — it&apos;s your lowest competency at {weakestComp.finalScore}%. Even 10 minutes of daily practice can show visible progress by your next assessment.</>
+                        : interp.description
+                    )}
                   </p>
                 </div>
               );
@@ -1353,7 +1434,7 @@ const ResultsPage: React.FC = () => {
         </div>
 
         {/* Previous Assessment Comparison */}
-        {results.previousAssessment && (
+        {results.previousAssessment && !((results.assessment as any).purpose === 'PRACTICE' || (location.state as any)?.isPractice) && (
           <div className="bg-white rounded-xl border border-gray-200 p-6 mb-6">
             <h3 className="text-[11px] font-semibold uppercase tracking-wider text-gray-500 mb-4">Progress Comparison</h3>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -1692,10 +1773,17 @@ const ResultsPage: React.FC = () => {
             </div>
           </div>
         ) : growthData ? (
+          <>
+          {!((results.assessment as any).purpose === 'PRACTICE' || (location.state as any)?.isPractice) && (
           <div className="mb-6">
             <GrowthOverTimeChart data={growthData} userRole="student" />
           </div>
-        ) : null}
+          )}
+          </>
+        ) : (
+          <></>
+        )}
+      
 
         {/* Performance Analysis Section */}
         <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6 mb-8">

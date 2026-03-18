@@ -30,6 +30,8 @@ function buildSubmissionsWhere({ schoolId, academicYear, term, gradeId, subjectI
   where.push('u.school_id = ?');
   params.push(schoolId);
   where.push('a.rit_score IS NOT NULL');
+  // EXAM-only: practice attempts must not appear in existing reports
+  where.push("(a.purpose IS NULL OR a.purpose = 'EXAM')");
 
   if (normalize(gradeId) && gradeId !== 'all') {
     where.push('u.grade_id = ?');
@@ -161,6 +163,7 @@ export async function getSchoolOverviewSummary(req, res) {
       WHERE u.role = 'student'
         AND u.school_id = ?
         AND a.rit_score IS NOT NULL
+        AND (a.purpose IS NULL OR a.purpose = 'EXAM')
         AND a.assignment_id IS NOT NULL
         AND (? = 'all' OR u.grade_id = ?)
         AND (? = 'all' OR a.subject_id = ?)

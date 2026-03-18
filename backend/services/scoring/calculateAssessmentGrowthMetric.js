@@ -37,6 +37,7 @@ async function calculateAssessmentGrowthMetric(executeQuery, assessmentId) {
         a.id,
         a.student_id,
         a.subject_id,
+        a.purpose,
         a.assessment_mode,
         a.rit_score,
         a.date_taken,
@@ -55,6 +56,7 @@ async function calculateAssessmentGrowthMetric(executeQuery, assessmentId) {
     }
     
     const assessment = assessments[0];
+    const purpose = (assessment.purpose || 'EXAM').toString();
     const isEnglish = assessment.subject_name && 
                      (assessment.subject_name.toLowerCase().includes('english') ||
                       assessment.subject_name.toLowerCase().includes('reading') ||
@@ -89,6 +91,45 @@ async function calculateAssessmentGrowthMetric(executeQuery, assessmentId) {
     
     // Step 3: Calculate legacy RIT score (preserve existing calculation)
     const legacyRIT = calculateLegacyRIT(responses, assessment.assessment_mode);
+
+    // PRACTICE safety: do not populate advanced scoring, growth history, or competency analytics.
+    // We still store a basic RIT-like score for UI display (legacyRIT) but keep it excluded via purpose filters.
+    if (purpose === 'PRACTICE') {
+      await executeQuery(
+        `
+        UPDATE assessments
+        SET
+          rit_score = ?,
+          legacy_rit_score = ?,
+          scoring_version = ?,
+          scoring_breakdown_json = NULL,
+          scoring_calculated_at = NOW()
+        WHERE id = ?
+        `,
+        [
+          legacyRIT != null ? Math.round(legacyRIT) : null,
+          legacyRIT,
+          'practice-v1',
+          assessmentId
+        ]
+      );
+
+      return {
+        success: true,
+        assessmentId,
+        scoring: {
+          legacy: { ritScore: legacyRIT },
+          metadata: {
+            assessmentId,
+            subjectId: assessment.subject_id,
+            subjectName: assessment.subject_name,
+            purpose: 'PRACTICE',
+            calculatedAt: new Date().toISOString(),
+            scoringVersion: 'practice-v1'
+          }
+        }
+      };
+    }
     
     // Step 4: Calculate Rasch ability estimate
     const raschResult = calculateRaschAbility(responses);
