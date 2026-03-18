@@ -2391,6 +2391,212 @@ export const getMyRegionSubjectPerformance = async (req, res) => {
   }
 };
 
+// Subject performance by school type for regional admin's region
+export const getMyRegionSubjectPerformanceByType = async (req, res) => {
+  try {
+    const userId = req.user.id;
+    const { gradeId, year } = req.query;
+
+    const schoolIds = await getRegionalAdminSchoolIds(userId);
+    if (!schoolIds || schoolIds.length === 0) {
+      return res.json({
+        subjects: [],
+        series: {},
+        message: 'No schools found in your region',
+      });
+    }
+
+    const placeholders = schoolIds.map(() => '?').join(',');
+    const params = [...schoolIds];
+    let where = `WHERE u.role = 'student' AND u.school_id IN (${placeholders}) AND a.rit_score IS NOT NULL`;
+    if (gradeId) {
+      where += ' AND (u.grade_id = ? OR u.grade_id IS NULL)';
+      params.push(parseInt(gradeId));
+    }
+    if (year) {
+      where += ' AND (a.year = ? OR YEAR(a.created_at) = ?)';
+      params.push(year, year);
+    }
+
+    const rows = await executeQuery(
+      `
+      SELECT
+        sub.name as subject_name,
+        st.name as school_type,
+        AVG(a.rit_score) as avg_rit_score
+      FROM assessments a
+      JOIN users u ON a.student_id = u.id
+      JOIN schools s ON u.school_id = s.id
+      LEFT JOIN school_types st ON s.school_type_id = st.id
+      JOIN subjects sub ON a.subject_id = sub.id
+      ${where}
+      GROUP BY sub.name, st.name
+      ORDER BY sub.name ASC
+      `,
+      params
+    );
+
+    const subjectsSet = new Set();
+    const typesSet = new Set();
+    const perSubject = new Map(); // subject -> { [school_type]: pct }
+    rows.forEach((r) => {
+      const subject = r.subject_name || '—';
+      subjectsSet.add(subject);
+      const rawType = (r.school_type == null ? 'Unknown' : String(r.school_type)).trim() || 'Unknown';
+      typesSet.add(rawType);
+      let pct = null;
+      const avgRit = r.avg_rit_score != null ? Number(r.avg_rit_score) : null;
+      if (avgRit != null && Number.isFinite(avgRit) && avgRit > 0) pct = (avgRit / 300) * 100;
+      if (!perSubject.has(subject)) perSubject.set(subject, {});
+      perSubject.get(subject)[rawType] = pct;
+    });
+
+    // Use the application's configured subjects list (not only subjects present in assessments)
+    // Only return the 3 subjects requested for the radar: English, Maths, Science.
+    const subjectsFromDbRows = await executeQuery(`SELECT name FROM subjects ORDER BY name ASC`);
+    const dbSubjects = Array.isArray(subjectsFromDbRows)
+      ? subjectsFromDbRows
+          .map((r) => (r?.name == null ? '' : String(r.name)).trim())
+          .filter(Boolean)
+      : [];
+    const sourceSubjects = dbSubjects.length ? dbSubjects : Array.from(subjectsSet);
+
+    const findSubject = (candidates) => {
+      const lowered = sourceSubjects.map((s) => String(s));
+      const byLower = new Map(lowered.map((s) => [s.toLowerCase(), s]));
+      for (const c of candidates) {
+        const hit = byLower.get(String(c).toLowerCase());
+        if (hit) return hit;
+      }
+      return null;
+    };
+
+    const englishKey = findSubject(['English']);
+    const scienceKey = findSubject(['Science']);
+    const mathsKey = findSubject(['Maths', 'Mathematics']);
+
+    // Display labels (what the frontend should show)
+    const subjects = ['Maths', 'Science', 'English'];
+    // Map display label -> key used inside perSubject (may be null if missing)
+    const keyByDisplay = {
+      Maths: mathsKey,
+      Science: scienceKey,
+      English: englishKey,
+    };
+
+    const types = Array.from(typesSet).sort((a, b) => a.localeCompare(b));
+    const series = {};
+    types.forEach((t) => {
+      series[t] = subjects.map((display) => {
+        const key = keyByDisplay[display];
+        if (!key) return null;
+        return perSubject.get(key)?.[t] ?? null;
+      });
+    });
+
+    res.json({ subjects, series });
+  } catch (error) {
+    console.error('Error fetching subject performance by type:', error);
+    res.status(500).json({
+      error: 'Failed to fetch subject performance by type',
+      code: 'FETCH_REGIONAL_SUBJECT_PERF_BY_TYPE_ERROR',
+      message: error.message,
+    });
+  }
+};
+
+// Schools in the regional admin's region (fast list for UI tables)
+export const getMyRegionSchools = async (req, res) => {
+  try {
+    const userId = req.user.id;
+
+    const rows = await executeQuery(
+      `
+      SELECT DISTINCT
+        s.id,
+        s.name,
+        s.address,
+        s.contact_email,
+        s.contact_phone,
+        st.name AS school_type,
+        s.school_type_id
+      FROM schools s
+      JOIN school_regions sr ON sr.school_id = s.id
+      JOIN region_admins ra ON ra.region_id = sr.region_id AND ra.user_id = ?
+      LEFT JOIN school_types st ON st.id = s.school_type_id
+      ORDER BY s.name ASC
+      `,
+      [userId]
+    );
+
+    res.json({ schools: rows || [] });
+  } catch (error) {
+    console.error('Error fetching regional schools:', error);
+    res.status(500).json({
+      error: 'Failed to fetch regional schools',
+      code: 'FETCH_REGIONAL_SCHOOLS_ERROR',
+      message: error.message,
+    });
+  }
+};
+
+// Assignments visible to regional admin (filtered to schools in their region)
+export const getMyRegionAssignments = async (req, res) => {
+  try {
+    const userId = req.user.id;
+
+    const schoolIds = await getRegionalAdminSchoolIds(userId);
+    if (!schoolIds || schoolIds.length === 0) {
+      return res.json([]);
+    }
+
+    const placeholders = schoolIds.map(() => '?').join(',');
+    const rows = await executeQuery(
+      `
+      SELECT
+        a.id,
+        a.name,
+        a.description,
+        a.assignment_mode as mode,
+        a.is_active as isActive,
+        a.is_published as isPublished,
+        a.start_date as startDate,
+        a.end_date as endDate,
+        a.created_at as createdAt,
+        a.updated_at as updatedAt,
+        GROUP_CONCAT(DISTINCT u.school_id) as schoolIdsCsv
+      FROM assignments a
+      JOIN assignment_students ast ON ast.assignment_id = a.id
+      JOIN users u ON ast.student_id = u.id
+      WHERE u.school_id IN (${placeholders})
+      GROUP BY a.id
+      ORDER BY a.created_at DESC
+      `,
+      schoolIds
+    );
+
+    const mapped = (Array.isArray(rows) ? rows : []).map((r) => {
+      const csv = r?.schoolIdsCsv == null ? '' : String(r.schoolIdsCsv);
+      const schoolIdsArr = csv
+        ? csv
+            .split(',')
+            .map((v) => Number(v))
+            .filter((n) => Number.isFinite(n))
+        : [];
+      return { ...r, schoolIds: schoolIdsArr };
+    });
+
+    res.json(mapped);
+  } catch (error) {
+    console.error('Error fetching regional assignments:', error);
+    res.status(500).json({
+      error: 'Failed to fetch regional assignments',
+      code: 'FETCH_REGIONAL_ASSIGNMENTS_ERROR',
+      message: error.message,
+    });
+  }
+};
+
 // Get School Comparison data for regional admin's region
 export const getMyRegionSchoolComparison = async (req, res) => {
   try {
@@ -2469,6 +2675,21 @@ export const getMyRegionSchoolComparison = async (req, res) => {
       GROUP BY u.school_id
     `, params);
 
+    // Get enrolled student counts per school (true totals, not only assessed students)
+    const enrolledRows = await executeQuery(
+      `
+      SELECT
+        u.school_id,
+        COUNT(*) as total_students
+      FROM users u
+      WHERE u.role = 'student'
+        AND u.school_id IN (${selectedSchoolIds.map(() => '?').join(',')})
+      GROUP BY u.school_id
+      `,
+      selectedSchoolIds
+    );
+    const enrolledMap = Object.fromEntries(enrolledRows.map((r) => [Number(r.school_id), Number(r.total_students) || 0]));
+
     // Get growth metrics by school (BOY to EOY)
     const growthMetrics = await executeQuery(`
       SELECT 
@@ -2509,7 +2730,10 @@ export const getMyRegionSchoolComparison = async (req, res) => {
       schoolId: row.school_id,
       schoolName: schoolNameMap[row.school_id] || `School ${row.school_id}`,
       averageRITScore: Math.round(Number(row.average_rit_score) || 0),
+      // `studentCount` = distinct assessed students (kept for analytics)
       studentCount: Number(row.student_count) || 0,
+      // `totalStudents` = enrolled students in the school
+      totalStudents: enrolledMap[Number(row.school_id)] ?? 0,
       assessmentCount: Number(row.assessment_count) || 0,
       minScore: Number(row.min_score) || 0,
       maxScore: Number(row.max_score) || 0
