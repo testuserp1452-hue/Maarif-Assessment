@@ -142,7 +142,10 @@ export async function getSchoolOverviewSummary(req, res) {
         AND u.school_id = ?
         AND (? = 'all' OR u.grade_id = ?)
         AND (? = 'all' OR asg.subject_id = ?)
-        AND (? = 'all' OR asg.assignment_mode = ?)
+        AND (? = 'all' OR asg.assessment_period = ?)
+        AND (? = 'all' OR asg.year = ? OR YEAR(asg.start_date) = ?)
+        ${normalize(startDate) ? 'AND asg.start_date >= ?' : ''}
+        ${normalize(endDate) ? 'AND asg.start_date <= ?' : ''}
       `,
       [
         schoolId,
@@ -151,7 +154,12 @@ export async function getSchoolOverviewSummary(req, res) {
         subjectId,
         Number(subjectId || 0),
         term,
-        String(term)
+        String(term),
+        academicYear,
+        Number(academicYear || 0),
+        Number(academicYear || 0),
+        ...(normalize(startDate) ? [startDate] : []),
+        ...(normalize(endDate) ? [endDate] : [])
       ]
     );
 
@@ -187,13 +195,14 @@ export async function getSchoolOverviewSummary(req, res) {
     const assigned = Number(assignedRow?.[0]?.n || 0);
     const completed = Number(completedRow?.[0]?.n || 0);
     const completion_rate = assigned > 0 ? (completed / assigned) * 100 : 0;
+    const total_students = Number(studentCount?.[0]?.n || 0);
 
     const current = curRow?.[0] || {};
     const previous = prevRow?.[0] || {};
     current.completion_rate = completion_rate;
     if (previous) previous.completion_rate = null;
 
-    res.json({ current, previous, meta: { assigned, completed } });
+    res.json({ current, previous, meta: { assigned, completed, total_students } });
   } catch (e) {
     console.error('getSchoolOverviewSummary error:', e);
     res.status(500).json({ error: 'Failed to fetch school overview summary' });
@@ -214,6 +223,7 @@ export async function getPerformanceTrend(req, res) {
       `
       SELECT
         DATE_FORMAT(a.date_taken, '%Y-%m-01') AS month,
+        COUNT(*) AS assessments_taken,
         AVG((a.correct_answers / NULLIF(a.total_questions,0)) * 100) AS avg_score,
         AVG(a.rit_score) AS avg_rit,
         (COUNT(DISTINCT a.student_id) / NULLIF((SELECT COUNT(*) FROM users ${denom.clause}),0)) * 100 AS participation_rate
@@ -313,9 +323,20 @@ export async function getParticipation(req, res) {
       JOIN assignments asg ON asg.id = ast.assignment_id
       WHERE u.role='student' AND u.school_id = ?
         AND (? = 'all' OR asg.subject_id = ?)
+        AND (? = 'all' OR asg.assessment_period = ?)
+        AND (? = 'all' OR asg.year = ? OR YEAR(asg.start_date) = ?)
       GROUP BY u.grade_id
       `,
-      [schoolId, subjectId, Number(subjectId || 0)]
+      [
+        schoolId,
+        subjectId,
+        Number(subjectId || 0),
+        term,
+        String(term),
+        academicYear,
+        Number(academicYear || 0),
+        Number(academicYear || 0)
+      ]
     );
     const assignedMap = new Map(assignedByGrade.map((r) => [r.gradeId, Number(r.assigned)]));
 
@@ -481,6 +502,10 @@ export async function getPassCompletionTrend(req, res) {
              WHERE u2.role='student' AND u2.school_id = ?
                AND (? = 'all' OR u2.grade_id = ?)
                AND (? = 'all' OR asg.subject_id = ?)
+               AND (? = 'all' OR asg.assessment_period = ?)
+               AND (? = 'all' OR asg.year = ? OR YEAR(asg.start_date) = ?)
+               ${normalize(startDate) ? 'AND asg.start_date >= ?' : ''}
+               ${normalize(endDate) ? 'AND asg.start_date <= ?' : ''}
           )
         ),0)) * 100 AS completion_rate
       FROM assessments a
@@ -495,7 +520,14 @@ export async function getPassCompletionTrend(req, res) {
         gradeId,
         Number(gradeId || 0),
         subjectId,
-        Number(subjectId || 0)
+        Number(subjectId || 0),
+        term,
+        String(term),
+        academicYear,
+        Number(academicYear || 0),
+        Number(academicYear || 0),
+        ...(normalize(startDate) ? [startDate] : []),
+        ...(normalize(endDate) ? [endDate] : [])
       ]
     );
 
@@ -640,9 +672,24 @@ export async function getGradeWiseSummary(req, res) {
       JOIN assignments asg ON asg.id = ast.assignment_id
       WHERE u.role='student' AND u.school_id = ?
         AND (? = 'all' OR asg.subject_id = ?)
+        AND (? = 'all' OR asg.assessment_period = ?)
+        AND (? = 'all' OR asg.year = ? OR YEAR(asg.start_date) = ?)
+        ${normalize(startDate) ? 'AND asg.start_date >= ?' : ''}
+        ${normalize(endDate) ? 'AND asg.start_date <= ?' : ''}
       GROUP BY u.grade_id
       `,
-      [schoolId, subjectId, Number(subjectId || 0)]
+      [
+        schoolId,
+        subjectId,
+        Number(subjectId || 0),
+        term,
+        String(term),
+        academicYear,
+        Number(academicYear || 0),
+        Number(academicYear || 0),
+        ...(normalize(startDate) ? [startDate] : []),
+        ...(normalize(endDate) ? [endDate] : [])
+      ]
     );
     const assignedMap = new Map(assignedByGrade.map((r) => [Number(r.gradeId), Number(r.assigned)]));
 
@@ -885,6 +932,45 @@ export async function getGradeWiseParticipationTrend(req, res) {
   }
 }
 
+// GET /api/reports/grade-wise/score-trend
+// Monthly average score (%) per grade (based on completed assessments).
+export async function getGradeWiseScoreTrend(req, res) {
+  try {
+    const schoolId = getSchoolId(req);
+    if (!schoolId) return res.status(400).json({ error: 'schoolId is required' });
+    const { academicYear = 'all', term = 'all', subjectId = 'all', startDate, endDate } = req.query;
+    const cur = buildSubmissionsWhere({ schoolId, academicYear, term, gradeId: 'all', subjectId, startDate, endDate });
+
+    const monthly = await executeQuery(
+      `
+      SELECT
+        u.grade_id AS gradeId,
+        DATE_FORMAT(a.date_taken, '%Y-%m-01') AS month,
+        AVG((a.correct_answers / NULLIF(a.total_questions,0)) * 100) AS avg_score
+      FROM assessments a
+      JOIN users u ON u.id = a.student_id
+      ${cur.clause}
+      GROUP BY u.grade_id, DATE_FORMAT(a.date_taken, '%Y-%m-01')
+      ORDER BY month ASC
+      `,
+      cur.params
+    );
+
+    const byMonth = new Map();
+    for (const r of monthly) {
+      const gid = Number(r.gradeId);
+      const key = String(r.month);
+      if (!byMonth.has(key)) byMonth.set(key, { month: key });
+      byMonth.get(key)[`g${gid}`] = r.avg_score == null ? null : Number(Number(r.avg_score).toFixed(2));
+    }
+    const points = Array.from(byMonth.values()).sort((a, b) => String(a.month).localeCompare(String(b.month)));
+    res.json({ points });
+  } catch (e) {
+    console.error('getGradeWiseScoreTrend error:', e);
+    res.status(500).json({ error: 'Failed to fetch grade-wise score trend' });
+  }
+}
+
 // GET /api/reports/grade-wise/slope
 export async function getGradeWiseSlope(req, res) {
   try {
@@ -921,5 +1007,172 @@ export async function getGradeWiseSlope(req, res) {
   } catch (e) {
     console.error('getGradeWiseSlope error:', e);
     res.status(500).json({ error: 'Failed to fetch grade-wise slope' });
+  }
+}
+
+// GET /api/reports/assigned-completed-trend
+// Monthly assigned (by assignments.start_date) vs completed (by assessments.date_taken) under same filters.
+export async function getAssignedCompletedTrend(req, res) {
+  try {
+    const schoolId = getSchoolId(req);
+    if (!schoolId) return res.status(400).json({ error: 'schoolId is required' });
+
+    const { academicYear = 'all', term = 'all', gradeId = 'all', subjectId = 'all', startDate, endDate } = req.query;
+
+    // Assigned timeline (assignment_students) — month of assignment.start_date
+    const assigned = await executeQuery(
+      `
+      SELECT
+        DATE_FORMAT(asg.start_date, '%Y-%m-01') AS month,
+        COUNT(*) AS assigned
+      FROM assignment_students ast
+      JOIN users u ON u.id = ast.student_id
+      JOIN assignments asg ON asg.id = ast.assignment_id
+      WHERE u.role='student'
+        AND u.school_id = ?
+        AND (? = 'all' OR u.grade_id = ?)
+        AND (? = 'all' OR asg.subject_id = ?)
+        AND (? = 'all' OR asg.assessment_period = ?)
+        AND (? = 'all' OR asg.year = ? OR YEAR(asg.start_date) = ?)
+        ${normalize(startDate) ? 'AND asg.start_date >= ?' : ''}
+        ${normalize(endDate) ? 'AND asg.start_date <= ?' : ''}
+      GROUP BY DATE_FORMAT(asg.start_date, '%Y-%m-01')
+      ORDER BY month ASC
+      `,
+      [
+        schoolId,
+        gradeId,
+        Number(gradeId || 0),
+        subjectId,
+        Number(subjectId || 0),
+        term,
+        String(term),
+        academicYear,
+        Number(academicYear || 0),
+        Number(academicYear || 0),
+        ...(normalize(startDate) ? [startDate] : []),
+        ...(normalize(endDate) ? [endDate] : [])
+      ]
+    );
+
+    // Completed timeline (assessments) — month of assessment.date_taken
+    const cur = buildSubmissionsWhere({ schoolId, academicYear, term, gradeId, subjectId, startDate, endDate });
+    const completed = await executeQuery(
+      `
+      SELECT
+        DATE_FORMAT(a.date_taken, '%Y-%m-01') AS month,
+        COUNT(*) AS completed
+      FROM assessments a
+      JOIN users u ON u.id = a.student_id
+      ${cur.clause}
+        AND a.assignment_id IS NOT NULL
+      GROUP BY DATE_FORMAT(a.date_taken, '%Y-%m-01')
+      ORDER BY month ASC
+      `,
+      cur.params
+    );
+
+    const map = new Map();
+    for (const r of assigned) map.set(String(r.month), { month: r.month, assigned: Number(r.assigned || 0), completed: 0 });
+    for (const r of completed) {
+      const k = String(r.month);
+      const curv = map.get(k) || { month: r.month, assigned: 0, completed: 0 };
+      curv.completed = Number(r.completed || 0);
+      map.set(k, curv);
+    }
+    const points = Array.from(map.values()).sort((a, b) => String(a.month).localeCompare(String(b.month)));
+    res.json({ points });
+  } catch (e) {
+    console.error('getAssignedCompletedTrend error:', e);
+    res.status(500).json({ error: 'Failed to fetch assigned/completed trend' });
+  }
+}
+
+// GET /api/reports/grade-wise/assigned-by-subject
+// Returns assigned counts grouped by grade and subject (for stacked bars).
+export async function getGradeWiseAssignedBySubject(req, res) {
+  try {
+    const schoolId = getSchoolId(req);
+    if (!schoolId) return res.status(400).json({ error: 'schoolId is required' });
+
+    const { academicYear = 'all', term = 'all', subjectId = 'all', startDate, endDate } = req.query;
+
+    const grades = await executeQuery(
+      `SELECT g.id AS id, g.display_name AS name
+       FROM grades g
+       ORDER BY COALESCE(g.grade_level, 999), g.display_name`,
+      []
+    );
+
+    const subjects = await executeQuery(
+      `
+      SELECT DISTINCT s.id AS id, s.name AS name
+      FROM assignment_students ast
+      JOIN users u ON u.id = ast.student_id
+      JOIN assignments asg ON asg.id = ast.assignment_id
+      JOIN subjects s ON s.id = asg.subject_id
+      WHERE u.role='student'
+        AND u.school_id = ?
+        AND (? = 'all' OR asg.subject_id = ?)
+        AND (? = 'all' OR asg.assessment_period = ?)
+        AND (? = 'all' OR asg.year = ? OR YEAR(asg.start_date) = ?)
+        ${normalize(startDate) ? 'AND asg.start_date >= ?' : ''}
+        ${normalize(endDate) ? 'AND asg.start_date <= ?' : ''}
+      ORDER BY s.name
+      `,
+      [
+        schoolId,
+        subjectId,
+        Number(subjectId || 0),
+        term,
+        String(term),
+        academicYear,
+        Number(academicYear || 0),
+        Number(academicYear || 0),
+        ...(normalize(startDate) ? [startDate] : []),
+        ...(normalize(endDate) ? [endDate] : [])
+      ]
+    );
+
+    const rows = await executeQuery(
+      `
+      SELECT
+        u.grade_id AS gradeId,
+        asg.subject_id AS subjectId,
+        COUNT(DISTINCT ast.assignment_id) AS assigned
+      FROM assignment_students ast
+      JOIN users u ON u.id = ast.student_id
+      JOIN assignments asg ON asg.id = ast.assignment_id
+      WHERE u.role='student'
+        AND u.school_id = ?
+        AND (? = 'all' OR asg.subject_id = ?)
+        AND (? = 'all' OR asg.assessment_period = ?)
+        AND (? = 'all' OR asg.year = ? OR YEAR(asg.start_date) = ?)
+        ${normalize(startDate) ? 'AND asg.start_date >= ?' : ''}
+        ${normalize(endDate) ? 'AND asg.start_date <= ?' : ''}
+      GROUP BY u.grade_id, asg.subject_id
+      `,
+      [
+        schoolId,
+        subjectId,
+        Number(subjectId || 0),
+        term,
+        String(term),
+        academicYear,
+        Number(academicYear || 0),
+        Number(academicYear || 0),
+        ...(normalize(startDate) ? [startDate] : []),
+        ...(normalize(endDate) ? [endDate] : [])
+      ]
+    );
+
+    res.json({
+      grades: grades.map((g) => ({ id: Number(g.id), name: g.name })),
+      subjects: subjects.map((s) => ({ id: Number(s.id), name: s.name })),
+      rows: rows.map((r) => ({ gradeId: Number(r.gradeId), subjectId: Number(r.subjectId), assigned: Number(r.assigned || 0) }))
+    });
+  } catch (e) {
+    console.error('getGradeWiseAssignedBySubject error:', e);
+    res.status(500).json({ error: 'Failed to fetch grade-wise assigned-by-subject' });
   }
 }

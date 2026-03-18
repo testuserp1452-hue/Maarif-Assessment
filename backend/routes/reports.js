@@ -11,8 +11,11 @@ import {
   getReportFilterOptions,
   getGradeWiseSummary,
   getGradeWiseGrowthTrend,
+  getGradeWiseScoreTrend,
   getGradeWiseParticipationTrend,
-  getGradeWiseSlope
+  getGradeWiseSlope,
+  getAssignedCompletedTrend,
+  getGradeWiseAssignedBySubject
 } from '../controllers/reportsController.js';
 
 const router = express.Router();
@@ -30,8 +33,11 @@ router.get('/competency-heatmap', getCompetencyHeatmap);
 router.get('/pass-completion-trend', getPassCompletionTrend);
 router.get('/grade-wise/summary', getGradeWiseSummary);
 router.get('/grade-wise/growth-trend', getGradeWiseGrowthTrend);
+router.get('/grade-wise/score-trend', getGradeWiseScoreTrend);
 router.get('/grade-wise/participation-trend', getGradeWiseParticipationTrend);
 router.get('/grade-wise/slope', getGradeWiseSlope);
+router.get('/grade-wise/assigned-by-subject', getGradeWiseAssignedBySubject);
+router.get('/assigned-completed-trend', getAssignedCompletedTrend);
 
 export default router;
 
