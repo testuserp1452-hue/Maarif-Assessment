@@ -27,76 +27,112 @@ async function getStandardsLevelPerformance(assessmentId) {
 
   if (perCompetency.length === 0) return [];
 
-  const directRows = perCompetency.map(row => {
-    const pct = row.attempted > 0 ? Math.round((row.correct / row.attempted) * 100) : 0;
-    return {
+  // Build a map of competency rows present in this assessment
+  const byId = new Map();
+  for (const row of perCompetency) {
+    const attempted = Number(row.attempted) || 0;
+    const correct = Number(row.correct) || 0;
+    byId.set(row.competency_id, {
       competencyId: row.competency_id,
       parentId: row.parent_id || null,
       code: row.code,
       name: row.name,
-      attempted: row.attempted,
-      correct: row.correct,
-      pct,
-      band: band(pct),
-      suggestedAction: action(pct),
-      isParentRow: false
-    };
-  });
-
-  const competencyIdsInResult = new Set(perCompetency.map(r => r.competency_id));
-  const parentIds = new Set(perCompetency.map(r => r.parent_id).filter(id => id != null && Number(id) !== 0));
-
-  const responseData = await executeQuery(`
-    SELECT ar.id AS response_id, ar.question_id, ar.is_correct
-    FROM assessment_responses ar
-    WHERE ar.assessment_id = ?
-  `, [assessmentId]);
-
-  const parentRows = [];
-  for (const pid of parentIds) {
-    if (competencyIdsInResult.has(pid)) continue;
-    const questionIdsForParent = await executeQuery(`
-      SELECT DISTINCT qc.question_id
-      FROM questions_competencies qc
-      JOIN competencies c ON c.id = qc.competency_id
-      WHERE (c.id = ? OR c.parent_id = ?)
-        AND qc.question_id IN (SELECT question_id FROM assessment_responses WHERE assessment_id = ?)
-    `, [pid, pid, assessmentId]);
-    const qids = new Set(questionIdsForParent.map(r => r.question_id));
-    if (qids.size === 0) continue;
-    const responsesForParent = responseData.filter(r => qids.has(r.question_id));
-    const attempted = responsesForParent.length;
-    const correct = responsesForParent.filter(r => r.is_correct === 1).length;
-    const pct = attempted > 0 ? Math.round((correct / attempted) * 100) : 0;
-    const parentInfo = await executeQuery('SELECT id, parent_id, code, name FROM competencies WHERE id = ?', [pid]);
-    if (parentInfo.length === 0) continue;
-    const p = parentInfo[0];
-    parentRows.push({
-      competencyId: p.id,
-      parentId: p.parent_id || null,
-      code: p.code,
-      name: p.name,
       attempted,
-      correct,
-      pct,
-      band: band(pct),
-      suggestedAction: action(pct),
-      isParentRow: true
+      correct
     });
   }
 
-  const allRows = [...directRows, ...parentRows];
-  allRows.sort((a, b) => {
-    const aTop = !a.parentId || a.parentId === 0;
-    const bTop = !b.parentId || b.parentId === 0;
-    if (aTop && !bTop) return -1;
-    if (!aTop && bTop) return 1;
-    if (a.parentId !== b.parentId) return (a.parentId || 0) - (b.parentId || 0);
-    if (a.isParentRow && !b.isParentRow) return -1;
-    if (!a.isParentRow && b.isParentRow) return 1;
-    return a.competencyId - b.competencyId;
-  });
-  return allRows;
+  // Ensure we have full parent chain so we can roll-up properly
+  const ensureAncestor = async (id) => {
+    if (!id || id === 0) return;
+    if (byId.has(id)) return;
+    const rows = await executeQuery('SELECT id, parent_id, code, name FROM competencies WHERE id = ?', [id]);
+    if (!rows || rows.length === 0) return;
+    const c = rows[0];
+    byId.set(c.id, {
+      competencyId: c.id,
+      parentId: c.parent_id || null,
+      code: c.code,
+      name: c.name,
+      attempted: 0,
+      correct: 0
+    });
+    if (c.parent_id) await ensureAncestor(c.parent_id);
+  };
+
+  // Collect all parents from existing rows, then recursively ensure ancestors
+  const parentQueue = new Set(perCompetency.map(r => r.parent_id).filter(id => id != null && Number(id) !== 0));
+  for (const pid of parentQueue) {
+    await ensureAncestor(pid);
+  }
+
+  // Build children index
+  const childrenByParent = new Map();
+  for (const item of byId.values()) {
+    const pid = item.parentId || null;
+    if (!pid) continue;
+    if (!childrenByParent.has(pid)) childrenByParent.set(pid, []);
+    childrenByParent.get(pid).push(item.competencyId);
+  }
+
+  // Post-order aggregate so parents include all descendants
+  const aggregated = new Map(); // id -> { attempted, correct }
+  const visiting = new Set();
+  const aggregateNode = (id) => {
+    if (aggregated.has(id)) return aggregated.get(id);
+    if (visiting.has(id)) return { attempted: 0, correct: 0 };
+    visiting.add(id);
+    const node = byId.get(id);
+    const base = { attempted: node?.attempted || 0, correct: node?.correct || 0 };
+    const kids = childrenByParent.get(id) || [];
+    for (const cid of kids) {
+      const childAgg = aggregateNode(cid);
+      base.attempted += childAgg.attempted;
+      base.correct += childAgg.correct;
+    }
+    visiting.delete(id);
+    aggregated.set(id, base);
+    return base;
+  };
+
+  // Roots: those with no parent or parent missing
+  const roots = [];
+  for (const item of byId.values()) {
+    const pid = item.parentId;
+    if (!pid || pid === 0 || !byId.has(pid)) roots.push(item.competencyId);
+  }
+
+  // Sort roots and children by code
+  const codeOf = (id) => (byId.get(id)?.code || '').toString();
+  const sortIdsByCode = (ids) => ids.sort((a, b) => codeOf(a).localeCompare(codeOf(b)));
+  sortIdsByCode(roots);
+  for (const [pid, kids] of childrenByParent.entries()) sortIdsByCode(kids);
+
+  const output = [];
+  const emit = (id) => {
+    const item = byId.get(id);
+    if (!item) return;
+    const agg = aggregateNode(id);
+    const pct = agg.attempted > 0 ? Math.round((agg.correct / agg.attempted) * 100) : 0;
+    const hasChildren = (childrenByParent.get(id) || []).length > 0;
+    output.push({
+      competencyId: item.competencyId,
+      parentId: item.parentId || null,
+      code: item.code,
+      name: item.name,
+      attempted: agg.attempted,
+      correct: agg.correct,
+      pct,
+      band: band(pct),
+      suggestedAction: action(pct),
+      isParentRow: hasChildren
+    });
+    const kids = childrenByParent.get(id) || [];
+    for (const cid of kids) emit(cid);
+  };
+
+  roots.forEach((rid) => emit(rid));
+  return output;
 }
 
 // Seeded random number generator for deterministic shuffling

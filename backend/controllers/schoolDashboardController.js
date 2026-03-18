@@ -1,5 +1,10 @@
 import { executeQuery } from '../config/database.js';
 import { generateFocusBandRecommendation } from '../utils/geminiService.js';
+import {
+  getAssessmentResults as getStudentAssessmentResults,
+  getCompetencyScores as getStudentCompetencyScores,
+  getLexileProgressionEndpoint as getStudentLexileProgression
+} from './studentController.js';
 
 // Get school dashboard overview (for school role users)
 export const getSchoolDashboard = async (req, res) => {
@@ -237,6 +242,8 @@ export const getSchoolAssignmentStudents = async (req, res) => {
         g.grade_level,
         /* Latest score (RIT) for this assignment, if any */
         MAX(a.rit_score) AS latest_score,
+        /* Latest completed assessment id for this assignment, if any */
+        MAX(a.id) AS latest_assessment_id,
         /* Has at least one completed assessment for this assignment */
         CASE WHEN MAX(a.id) IS NOT NULL THEN 1 ELSE 0 END AS has_submitted
       FROM assignment_students ast
@@ -264,7 +271,8 @@ export const getSchoolAssignmentStudents = async (req, res) => {
         username: s.username,
         gradeName: s.grade_name,
         hasSubmitted: !!s.has_submitted,
-        latestScore: s.latest_score !== null ? Number(s.latest_score) : null
+        latestScore: s.latest_score !== null ? Number(s.latest_score) : null,
+        latestAssessmentId: s.latest_assessment_id || null
       }))
     });
   } catch (error) {
@@ -273,6 +281,470 @@ export const getSchoolAssignmentStudents = async (req, res) => {
       error: 'Failed to fetch assignment students',
       code: 'FETCH_SCHOOL_ASSIGNMENT_STUDENTS_ERROR'
     });
+  }
+};
+
+// Get questions for a specific assignment for the current school (for viewing assessment details)
+export const getSchoolAssignmentQuestions = async (req, res) => {
+  try {
+    const user = req.user;
+    const schoolId = user.school_id;
+    const { assignmentId } = req.params;
+
+    if (!schoolId) {
+      return res.status(400).json({
+        error: 'School ID not found',
+        code: 'SCHOOL_ID_MISSING'
+      });
+    }
+
+    const questions = await executeQuery(`
+      SELECT
+        aq.question_order AS question_order,
+        q.id,
+        q.question_text,
+        q.question_type,
+        q.dok_level,
+        q.standard,
+        q.difficulty_level,
+        q.options,
+        q.correct_option_index
+      FROM assignments a
+      JOIN assignment_students ast ON ast.assignment_id = a.id
+      JOIN users u ON ast.student_id = u.id AND u.school_id = ?
+      JOIN assignment_questions aq ON aq.assignment_id = a.id
+      JOIN questions q ON aq.question_id = q.id
+      WHERE a.id = ?
+      GROUP BY
+        aq.question_order,
+        q.id,
+        q.question_text,
+        q.question_type,
+        q.dok_level,
+        q.standard,
+        q.difficulty_level,
+        q.options,
+        q.correct_option_index
+      ORDER BY aq.question_order
+    `, [schoolId, assignmentId]);
+
+    res.json({
+      questions: questions.map(q => ({
+        id: q.id,
+        order: q.question_order,
+        text: q.question_text,
+        type: q.question_type,
+        dokLevel: q.dok_level,
+        standard: q.standard,
+        difficultyLevel: q.difficulty_level,
+        optionsJson: q.options,
+        correctOptionIndex: q.correct_option_index
+      }))
+    });
+  } catch (error) {
+    console.error('Error fetching assignment questions for school:', error);
+    res.status(500).json({
+      error: 'Failed to fetch assignment questions',
+      code: 'FETCH_SCHOOL_ASSIGNMENT_QUESTIONS_ERROR'
+    });
+  }
+};
+
+// Get detailed assessment report for a specific student/assessment (school view)
+export const getSchoolDetailedAssessmentReport = async (req, res) => {
+  try {
+    const user = req.user;
+    const { assessmentId, studentId } = req.params;
+
+    if (user.role !== 'school') {
+      return res.status(403).json({
+        error: 'Access denied',
+        code: 'ACCESS_DENIED'
+      });
+    }
+
+    // Verify the student belongs to this school
+    const studentInfo = await executeQuery(
+      `
+      SELECT u.grade_id, u.school_id
+      FROM users u
+      WHERE u.id = ? AND u.role = 'student'
+      `,
+      [studentId]
+    );
+
+    if (studentInfo.length === 0) {
+      return res.status(404).json({
+        error: 'Student not found',
+        code: 'STUDENT_NOT_FOUND'
+      });
+    }
+
+    const studentSchoolId = studentInfo[0].school_id;
+    if (studentSchoolId !== user.school_id) {
+      return res.status(403).json({
+        error: 'Access denied to this student',
+        code: 'ACCESS_DENIED'
+      });
+    }
+
+    // Get assessment details
+    const assessment = await executeQuery(
+      `
+      SELECT 
+        a.id,
+        a.student_id,
+        a.subject_id,
+        a.grade_id,
+        a.assessment_period,
+        a.rit_score,
+        a.estimated_lexile,
+        a.estimated_lexile_low,
+        a.estimated_lexile_high,
+        a.correct_answers,
+        a.total_questions,
+        a.date_taken,
+        a.duration_minutes,
+        a.year,
+        a.assessment_mode,
+        s.name as subject_name,
+        u.first_name,
+        u.last_name,
+        u.username
+      FROM assessments a
+      JOIN subjects s ON a.subject_id = s.id
+      JOIN users u ON a.student_id = u.id
+      WHERE a.id = ? AND a.student_id = ? AND a.rit_score IS NOT NULL
+      `,
+      [assessmentId, studentId]
+    );
+
+    if (assessment.length === 0) {
+      return res.status(404).json({
+        error: 'Assessment not found',
+        code: 'ASSESSMENT_NOT_FOUND'
+      });
+    }
+
+    const assessmentData = assessment[0];
+
+    // Get detailed responses with all metadata
+    const responses = await executeQuery(
+      `
+      SELECT 
+        ar.question_order,
+        ar.is_correct,
+        ar.question_difficulty,
+        q.question_text,
+        q.options,
+        ar.selected_option_index,
+        q.correct_option_index,
+        q.question_type,
+        q.question_metadata,
+        ar.ai_grading_result,
+        q.id as question_id,
+        q.dok_level,
+        q.lexile,
+        q.standard,
+        q.expected_time_sec,
+        c.name as competency_name,
+        c.code as competency_code,
+        c.id as competency_id
+      FROM assessment_responses ar
+      JOIN questions q ON ar.question_id = q.id
+      LEFT JOIN (
+        SELECT qc.question_id, qc.competency_id
+        FROM questions_competencies qc
+        INNER JOIN (
+          SELECT question_id, MIN(id) as min_id
+          FROM questions_competencies
+          GROUP BY question_id
+        ) first 
+          ON qc.question_id = first.question_id
+         AND qc.id = first.min_id
+      ) qc ON qc.question_id = q.id
+      LEFT JOIN competencies c ON c.id = COALESCE(q.primary_competency_id, qc.competency_id)
+      WHERE ar.assessment_id = ?
+      ORDER BY ar.question_order
+      `,
+      [assessmentId]
+    );
+
+    const totalDurationSeconds = assessmentData.duration_minutes
+      ? assessmentData.duration_minutes * 60
+      : null;
+    const avgTimePerQuestion =
+      totalDurationSeconds && responses.length > 0
+        ? Math.round(totalDurationSeconds / responses.length)
+        : null;
+
+    const formattedResponses = responses.map((r) => {
+      const expectedTime = r.expected_time_sec || 30;
+      const estimatedTime = avgTimePerQuestion || expectedTime;
+
+      let options = [];
+      if (r.options) {
+        try {
+          options =
+            typeof r.options === 'string' ? JSON.parse(r.options) : r.options;
+        } catch (e) {
+          console.error('Error parsing options:', e);
+          options = [];
+        }
+      }
+
+      return {
+        questionOrder: r.question_order,
+        questionId: r.question_id,
+        questionText: r.question_text,
+        questionType: r.question_type,
+        options,
+        isCorrect: r.is_correct,
+        difficulty: r.question_difficulty,
+        dokLevel: r.dok_level,
+        lexile: r.lexile,
+        competency: {
+          id: r.competency_id,
+          name: r.competency_name,
+          code: r.competency_code
+        },
+        expectedTimeSeconds: expectedTime,
+        estimatedTimeSeconds: estimatedTime,
+        selectedAnswer: r.selected_option_index,
+        correctAnswer: r.correct_option_index
+      };
+    });
+
+    res.json({
+      assessment: {
+        id: assessmentData.id,
+        student: {
+          id: assessmentData.student_id,
+          firstName: assessmentData.first_name,
+          lastName: assessmentData.last_name,
+          username: assessmentData.username
+        },
+        subject: {
+          id: assessmentData.subject_id,
+          name: assessmentData.subject_name
+        },
+        gradeId: assessmentData.grade_id,
+        assessmentPeriod: assessmentData.assessment_period,
+        year: assessmentData.year,
+        dateTaken: assessmentData.date_taken,
+        durationMinutes: assessmentData.duration_minutes,
+        totalQuestions: assessmentData.total_questions,
+        correctAnswers: assessmentData.correct_answers,
+        growthMetricScore: assessmentData.rit_score,
+        lexile: assessmentData.estimated_lexile,
+        lexileLow: assessmentData.estimated_lexile_low,
+        lexileHigh: assessmentData.estimated_lexile_high,
+        assessmentMode: assessmentData.assessment_mode
+      },
+      responses: formattedResponses
+    });
+  } catch (error) {
+    console.error('Error fetching school detailed report:', error);
+    res.status(500).json({
+      error: 'Failed to fetch detailed report',
+      code: 'FETCH_SCHOOL_DETAILED_REPORT_ERROR'
+    });
+  }
+};
+
+// Get all attended assessments for a specific student in the current school
+export const getSchoolStudentAssessments = async (req, res) => {
+  try {
+    const user = req.user;
+    const { studentId } = req.params;
+
+    if (user.role !== 'school') {
+      return res.status(403).json({
+        error: 'Access denied',
+        code: 'ACCESS_DENIED'
+      });
+    }
+
+    // Verify student belongs to this school
+    const studentRows = await executeQuery(
+      `
+      SELECT 
+        u.id,
+        u.first_name,
+        u.last_name,
+        u.username,
+        g.display_name as grade_name
+      FROM users u
+      LEFT JOIN grades g ON u.grade_id = g.id
+      WHERE u.id = ? AND u.role = 'student' AND u.school_id = ?
+      `,
+      [studentId, user.school_id]
+    );
+
+    if (studentRows.length === 0) {
+      return res.status(404).json({
+        error: 'Student not found',
+        code: 'STUDENT_NOT_FOUND'
+      });
+    }
+
+    const student = studentRows[0];
+
+    // All completed assessments for this student (attended = rit_score not null)
+    const assessments = await executeQuery(
+      `
+      SELECT
+        a.id,
+        a.subject_id,
+        s.name as subject_name,
+        a.grade_id,
+        g.display_name as grade_name,
+        a.assignment_id,
+        asg.name as assignment_name,
+        a.assessment_period,
+        a.year,
+        a.date_taken,
+        a.assessment_mode,
+        a.rit_score,
+        a.correct_answers,
+        a.total_questions,
+        a.duration_minutes
+      FROM assessments a
+      JOIN subjects s ON a.subject_id = s.id
+      JOIN grades g ON a.grade_id = g.id
+      LEFT JOIN assignments asg ON a.assignment_id = asg.id
+      WHERE a.student_id = ? AND a.rit_score IS NOT NULL
+      ORDER BY a.date_taken DESC, a.id DESC
+      `,
+      [studentId]
+    );
+
+    res.json({
+      student: {
+        id: student.id,
+        firstName: student.first_name,
+        lastName: student.last_name,
+        username: student.username,
+        gradeName: student.grade_name
+      },
+      assessments: assessments.map((a) => ({
+        id: a.id,
+        subject: { id: a.subject_id, name: a.subject_name },
+        grade: { id: a.grade_id, name: a.grade_name },
+        assignment: a.assignment_id
+          ? { id: a.assignment_id, name: a.assignment_name }
+          : null,
+        assessmentPeriod: a.assessment_period,
+        year: a.year,
+        dateTaken: a.date_taken,
+        assessmentMode: a.assessment_mode,
+        ritScore: a.rit_score,
+        correctAnswers: a.correct_answers,
+        totalQuestions: a.total_questions,
+        durationMinutes: a.duration_minutes
+      }))
+    });
+  } catch (error) {
+    console.error('Error fetching school student assessments:', error);
+    res.status(500).json({
+      error: 'Failed to fetch student assessments',
+      code: 'FETCH_SCHOOL_STUDENT_ASSESSMENTS_ERROR'
+    });
+  }
+};
+
+// Proxy the student "results/detailed" response for school role (same shape as student ResultsPage expects)
+export const getSchoolStudentAssessmentResults = async (req, res) => {
+  try {
+    const user = req.user;
+    const { studentId, assessmentId } = req.params;
+
+    if (user.role !== 'school') {
+      return res.status(403).json({ error: 'Access denied', code: 'ACCESS_DENIED' });
+    }
+
+    // Verify student belongs to this school
+    const studentInfo = await executeQuery(
+      `SELECT id FROM users WHERE id = ? AND role = 'student' AND school_id = ?`,
+      [studentId, user.school_id]
+    );
+    if (studentInfo.length === 0) {
+      return res.status(404).json({ error: 'Student not found', code: 'STUDENT_NOT_FOUND' });
+    }
+
+    const originalUser = req.user;
+    try {
+      req.user = { ...req.user, id: Number(studentId) };
+      req.params = { ...req.params, assessmentId: String(assessmentId) };
+      return await getStudentAssessmentResults(req, res);
+    } finally {
+      req.user = originalUser;
+    }
+  } catch (error) {
+    console.error('Error proxying school assessment results:', error);
+    res.status(500).json({ error: 'Failed to fetch assessment results', code: 'FETCH_SCHOOL_RESULTS_ERROR' });
+  }
+};
+
+export const getSchoolStudentAssessmentCompetencies = async (req, res) => {
+  try {
+    const user = req.user;
+    const { studentId, assessmentId } = req.params;
+
+    if (user.role !== 'school') {
+      return res.status(403).json({ error: 'Access denied', code: 'ACCESS_DENIED' });
+    }
+
+    const studentInfo = await executeQuery(
+      `SELECT id FROM users WHERE id = ? AND role = 'student' AND school_id = ?`,
+      [studentId, user.school_id]
+    );
+    if (studentInfo.length === 0) {
+      return res.status(404).json({ error: 'Student not found', code: 'STUDENT_NOT_FOUND' });
+    }
+
+    const originalUser = req.user;
+    try {
+      req.user = { ...req.user, id: Number(studentId) };
+      req.params = { ...req.params, assessmentId: String(assessmentId) };
+      return await getStudentCompetencyScores(req, res);
+    } finally {
+      req.user = originalUser;
+    }
+  } catch (error) {
+    console.error('Error proxying school competency scores:', error);
+    res.status(500).json({ error: 'Failed to fetch competency scores', code: 'FETCH_SCHOOL_COMPETENCY_ERROR' });
+  }
+};
+
+export const getSchoolStudentAssessmentLexileProgression = async (req, res) => {
+  try {
+    const user = req.user;
+    const { studentId, assessmentId } = req.params;
+
+    if (user.role !== 'school') {
+      return res.status(403).json({ error: 'Access denied', code: 'ACCESS_DENIED' });
+    }
+
+    const studentInfo = await executeQuery(
+      `SELECT id FROM users WHERE id = ? AND role = 'student' AND school_id = ?`,
+      [studentId, user.school_id]
+    );
+    if (studentInfo.length === 0) {
+      return res.status(404).json({ error: 'Student not found', code: 'STUDENT_NOT_FOUND' });
+    }
+
+    const originalUser = req.user;
+    try {
+      req.user = { ...req.user, id: Number(studentId) };
+      req.params = { ...req.params, assessmentId: String(assessmentId) };
+      return await getStudentLexileProgression(req, res);
+    } finally {
+      req.user = originalUser;
+    }
+  } catch (error) {
+    console.error('Error proxying school lexile progression:', error);
+    res.status(500).json({ error: 'Failed to fetch lexile progression', code: 'FETCH_SCHOOL_LEXILE_ERROR' });
   }
 };
 

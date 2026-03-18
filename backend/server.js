@@ -32,6 +32,7 @@ import schoolDashboardRoutes from './routes/schoolDashboard.js';
 import teacherDashboardRoutes from './routes/teacherDashboard.js';
 import regionsRoutes from './routes/regions.js';
 import schoolTypesRoutes from './routes/schoolTypes.js';
+import reportsRoutes from './routes/reports.js';
 import rateLimit from 'express-rate-limit';
 
 // Load environment variables
@@ -91,6 +92,7 @@ app.use('/api/school', schoolDashboardRoutes);
 app.use('/api/teacher', teacherDashboardRoutes);
 app.use('/api/regions', regionsRoutes);
 app.use('/api/school-types', schoolTypesRoutes);
+app.use('/api/reports', reportsRoutes);
 
 // Root endpoint
 app.get('/', (req, res) => {
