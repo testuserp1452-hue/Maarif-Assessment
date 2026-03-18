@@ -559,11 +559,15 @@ export async function getReportFilterOptions(req, res) {
         { id: 'EOY', name: 'EOY' }
       ]
     });
+  
   } catch (e) {
     console.error('getReportFilterOptions error:', e);
     res.status(500).json({ error: 'Failed to fetch filter options' });
   }
 }
+
+
+
 
 function pct(n, d) {
   const nn = Number(n || 0);
