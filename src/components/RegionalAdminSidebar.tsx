@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { 
   BarChart3,
@@ -16,7 +16,10 @@ interface RegionalAdminSidebarProps {
   setSidebarOpen: (open: boolean) => void;
 }
 
-const RegionalAdminSidebar: React.FC<RegionalAdminSidebarProps> = () => {
+const RegionalAdminSidebar: React.FC<RegionalAdminSidebarProps> = ({
+  sidebarOpen,
+  setSidebarOpen,
+}) => {
   const location = useLocation();
 
   const menuItems = [
@@ -79,8 +82,9 @@ const RegionalAdminSidebar: React.FC<RegionalAdminSidebarProps> = () => {
     },
   ];
 
-  const [isOpen, setIsOpen] = useState(true);
-  const sidebarClass = `ra-sidebar ${isOpen ? 'ra-sidebar-open' : 'ra-sidebar-collapsed'}`;
+  const sidebarClass = `ra-sidebar ${
+    sidebarOpen ? 'ra-sidebar-open' : 'ra-sidebar-collapsed'
+  }`;
 
   return (
     <aside className={sidebarClass}>
@@ -98,17 +102,11 @@ const RegionalAdminSidebar: React.FC<RegionalAdminSidebarProps> = () => {
           </div>
           <button
             type="button"
-            onClick={() => setIsOpen((prev) => !prev)}
-            style={{
-              border: 'none',
-              background: 'transparent',
-              color: '#6b7280',
-              cursor: 'pointer',
-              padding: '4px',
-            }}
-            title={isOpen ? 'Collapse' : 'Expand'}
+            onClick={() => setSidebarOpen(!sidebarOpen)}
+            className="ra-collapse-btn"
+            title={sidebarOpen ? 'Collapse' : 'Expand'}
           >
-            {isOpen ? (
+            {sidebarOpen ? (
               <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor">
                 <path d="M10 4L6 8L10 12" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
               </svg>

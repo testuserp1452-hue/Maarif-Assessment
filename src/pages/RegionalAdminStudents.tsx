@@ -1,9 +1,96 @@
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo, useRef } from 'react';
 import Navigation from '../components/Navigation';
 import RegionalAdminSidebar from '../components/RegionalAdminSidebar';
 import { regionsAPI, schoolsAPI, gradesAPI } from '../services/api';
 import { Region, School } from '../types';
 import { Users, Building, MapPin, Shield, Search, X, GraduationCap, ArrowLeft, ChevronLeft, ChevronRight, TrendingUp } from 'lucide-react';
+import {
+  Chart,
+  BarController,
+  BarElement,
+  CategoryScale,
+  LinearScale,
+  Tooltip,
+  Legend,
+} from 'chart.js';
+
+Chart.register(BarController, BarElement, CategoryScale, LinearScale, Tooltip, Legend);
+
+function StudentsByGradeChart({ buckets }: { buckets: Array<{ label: string; count: number }> }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  const chartRef = useRef<Chart | null>(null);
+  useEffect(() => {
+    if (!ref.current) return;
+    chartRef.current?.destroy();
+    chartRef.current = new Chart(ref.current, {
+      type: 'line',
+      data: {
+        labels: buckets.map((b) => b.label),
+        datasets: [
+          {
+            data: buckets.map((b) => b.count),
+            borderColor: '#0ea5e9',
+            backgroundColor: 'rgba(14,165,233,.12)',
+            tension: 0.35,
+            pointRadius: 3,
+            fill: true,
+          },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: { legend: { display: false } },
+        scales: {
+          x: { grid: { display: false }, ticks: { color: '#6b7280', font: { size: 10 } } },
+          y: { beginAtZero: true, grid: { color: 'rgba(0,0,0,.05)' }, ticks: { color: '#6b7280', font: { size: 10 } } },
+        },
+      },
+    });
+    return () => chartRef.current?.destroy();
+  }, [buckets]);
+  return <canvas ref={ref} style={{ width: '100%', height: '100%' }} />;
+}
+
+function RiskByGradeChart({ buckets }: { buckets: Array<{ label: string; count: number }> }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  const chartRef = useRef<Chart | null>(null);
+  useEffect(() => {
+    if (!ref.current) return;
+    chartRef.current?.destroy();
+    chartRef.current = new Chart(ref.current, {
+      type: 'doughnut',
+      data: {
+        labels: buckets.map((b) => b.label),
+        datasets: [
+          {
+            data: buckets.map((b) => b.count),
+            backgroundColor: buckets.map((_, idx) =>
+              idx === 0
+                ? 'rgba(239,68,68,0.9)'
+                : idx <= 2
+                ? 'rgba(249,115,22,0.9)'
+                : 'rgba(16,185,129,0.9)'
+            ),
+            borderColor: '#ffffff',
+            borderWidth: 2,
+          },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        cutout: '65%',
+        plugins: {
+          legend: { display: false },
+          tooltip: { callbacks: { label: (c) => ` ${c.label}: ${c.raw} at-risk` } },
+        },
+      },
+    });
+    return () => chartRef.current?.destroy();
+  }, [buckets]);
+  return <canvas ref={ref} style={{ width: '100%', height: '100%' }} />;
+}
 
 const RegionalAdminStudents: React.FC = () => {
   const [myRegion, setMyRegion] = useState<Region | null>(null);
@@ -193,6 +280,54 @@ const RegionalAdminStudents: React.FC = () => {
 
   const selectedSchool = regionSchools.find((s) => s.id === selectedSchoolId);
 
+  const analytics = useMemo(() => {
+    const total = students.length;
+    const byGrade = new Map<number, number>();
+    const atRiskByGrade = new Map<number, number>();
+    students.forEach((s: any) => {
+      if (s.grade_id != null) {
+        const g = Number(s.grade_id);
+        byGrade.set(g, (byGrade.get(g) ?? 0) + 1);
+      }
+      // Simple at-risk heuristic: explicit flag OR low score if available
+      const riskFlag =
+        Boolean(s.is_at_risk) ||
+        (typeof s.risk_level === 'string' &&
+          (s.risk_level.toLowerCase().includes('high') || s.risk_level.toLowerCase().includes('risk'))) ||
+        (typeof s.average_score_pct === 'number' && s.average_score_pct < 60) ||
+        (typeof s.average_rit_score === 'number' && s.average_rit_score < 180);
+      if (riskFlag && s.grade_id != null) {
+        const g = Number(s.grade_id);
+        atRiskByGrade.set(g, (atRiskByGrade.get(g) ?? 0) + 1);
+      }
+    });
+    const gradeBuckets = Array.from(byGrade.entries())
+      .sort((a, b) => a[0] - b[0])
+      .map(([id, count]) => ({
+        label: grades.find((g) => g.id === id)?.display_name || `Gr ${id}`,
+        count,
+      }));
+    let riskBuckets = Array.from(atRiskByGrade.entries())
+      .sort((a, b) => b[1] - a[1])
+      .map(([id, count]) => ({
+        label: grades.find((g) => g.id === id)?.display_name || `Gr ${id}`,
+        count,
+      }));
+    // If no explicit at-risk indicators yet, fall back to showing total students per grade
+    const totalAtRisk = riskBuckets.reduce((sum, b) => sum + b.count, 0);
+    if (!totalAtRisk) {
+      riskBuckets = gradeBuckets.map((b) => ({ ...b }));
+    }
+    const highestRiskBucket =
+      riskBuckets.length > 0
+        ? riskBuckets.reduce(
+            (max, b) => (b.count > max.count ? b : max),
+            riskBuckets[0]
+          )
+        : null;
+    return { total, gradeBuckets, riskBuckets, totalAtRisk, highestRiskBucket };
+  }, [students, grades]);
+
   return (
     <div className="min-h-screen bg-gray-50">
       <Navigation />
@@ -318,21 +453,111 @@ const RegionalAdminStudents: React.FC = () => {
                       <span className="font-medium">Back to Schools</span>
                     </button>
 
-                    {/* Selected School Info */}
+                    {/* Selected School header + KPI cards */}
                     <div className="bg-gradient-to-r from-blue-50 to-indigo-50 rounded-xl shadow-sm border border-blue-200 p-6">
-                      <div className="flex items-center gap-4">
-                        <div className="w-16 h-16 rounded-xl bg-blue-100 flex items-center justify-center">
-                          <Building className="h-8 w-8 text-blue-600" />
+                      <div className="flex items-start justify-between gap-4">
+                        <div className="flex items-start gap-4">
+                          <div className="w-12 h-12 rounded-xl bg-blue-100 flex items-center justify-center">
+                            <Building className="h-7 w-7 text-blue-600" />
+                          </div>
+                          <div>
+                            <h2 className="text-xl font-bold text-gray-900">
+                              {selectedSchool?.name}
+                            </h2>
+                            {selectedSchool?.address && (
+                              <p className="mt-1 text-xs text-gray-600 flex items-center gap-1.5">
+                                <MapPin className="h-3.5 w-3.5" />
+                                {selectedSchool.address}
+                              </p>
+                            )}
+                          </div>
                         </div>
-                        <div className="flex-1">
-                          <h2 className="text-2xl font-bold text-gray-900 mb-1">
-                            {selectedSchool?.name}
-                          </h2>
-                          {selectedSchool?.address && (
-                            <p className="text-sm text-gray-600 flex items-center gap-2">
-                              <MapPin className="h-4 w-4" />
-                              {selectedSchool.address}
-                            </p>
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-center text-xs">
+                          <div className="bg-white/80 border border-blue-100 rounded-lg px-3 py-2">
+                            <div className="text-[10px] uppercase tracking-wide text-gray-500">Total enrolled</div>
+                            <div className="mt-1 text-lg font-semibold text-gray-900">{analytics.total}</div>
+                          </div>
+                          <div className="bg-white/80 border border-blue-100 rounded-lg px-3 py-2">
+                            <div className="text-[10px] uppercase tracking-wide text-gray-500">Grades</div>
+                            <div className="mt-1 text-lg font-semibold text-gray-900">
+                              {analytics.gradeBuckets.length}
+                            </div>
+                          </div>
+                          <div className="bg-white/80 border border-blue-100 rounded-lg px-3 py-2">
+                            <div className="text-[10px] uppercase tracking-wide text-gray-500">Grades with at-risk</div>
+                            <div className="mt-1 text-lg font-semibold text-gray-900">
+                              {analytics.riskBuckets.length}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Analytics row */}
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mt-4">
+                      <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
+                        <div className="px-4 py-3 border-b border-gray-200">
+                          <div className="text-sm font-semibold text-gray-900">Enrollment by grade</div>
+                          <div className="text-xs text-gray-500">Current roster</div>
+                        </div>
+                        <div className="p-4 h-[220px]">
+                          {analytics.gradeBuckets.length ? (
+                            <StudentsByGradeChart buckets={analytics.gradeBuckets} />
+                          ) : (
+                            <div className="h-full flex items-center justify-center text-xs text-gray-400">
+                              No grade data yet.
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                      <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
+                        <div className="px-4 py-3 border-b border-gray-200">
+                          <div className="text-sm font-semibold text-gray-900">At-risk students by grade</div>
+                          <div className="text-xs text-gray-500">
+                            Derived from performance / risk flags. Shows students who may need additional support.
+                          </div>
+                        </div>
+                        <div className="p-4 h-[220px]">
+                          {analytics.riskBuckets.length ? (
+                            <div className="h-full flex">
+                              <div className="flex-1">
+                                <RiskByGradeChart buckets={analytics.riskBuckets} />
+                              </div>
+                              <div className="w-40 pl-4 flex flex-col justify-center gap-2 text-xs text-gray-600">
+                                <div>
+                                  <div className="font-semibold text-gray-900">Total at-risk</div>
+                                  <div className="text-lg font-bold text-red-600">
+                                    {analytics.totalAtRisk || analytics.riskBuckets.reduce((s, b) => s + b.count, 0)}
+                                  </div>
+                                  {analytics.total > 0 && (
+                                    <div className="text-[11px] text-gray-500">
+                                      {Math.round(
+                                        ((analytics.totalAtRisk || analytics.riskBuckets.reduce((s, b) => s + b.count, 0)) /
+                                          analytics.total) *
+                                          100
+                                      )}
+                                      % of enrolled students
+                                    </div>
+                                  )}
+                                </div>
+                                {analytics.highestRiskBucket && (
+                                  <div className="mt-1">
+                                    <div className="font-semibold text-gray-900">Highest-risk grade</div>
+                                    <div className="text-sm">
+                                      {analytics.highestRiskBucket.label}{' '}
+                                      <span className="text-gray-500">
+                                        ({analytics.highestRiskBucket.count}{' '}
+                                        {analytics.highestRiskBucket.count === 1 ? 'student' : 'students'})
+                                      </span>
+                                    </div>
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="h-full flex items-center justify-center text-xs text-gray-400">
+                              No at-risk indicators yet.
+                            </div>
                           )}
                         </div>
                       </div>
@@ -518,41 +743,115 @@ const RegionalAdminStudents: React.FC = () => {
                             Showing {startIndex + 1} to {Math.min(endIndex, filteredStudents.length)} of {filteredStudents.length} {filteredStudents.length === 1 ? 'student' : 'students'}
                           </span>
                         </div>
-                        <div className="divide-y divide-gray-200">
-                          {paginatedStudents.map((student) => (
-                            <div
-                              key={student.id}
-                              className="px-6 py-4 hover:bg-gray-50 transition-colors"
-                            >
-                              <div className="flex items-center justify-between">
-                                <div className="flex items-center gap-4 flex-1">
-                                  <div className="w-12 h-12 rounded-full bg-blue-100 flex items-center justify-center">
-                                    <Users className="h-6 w-6 text-blue-600" />
-                                  </div>
-                                  <div className="flex-1 min-w-0">
-                                    <p className="text-sm font-semibold text-gray-900">
-                                      {student.first_name || student.firstName || ''} {student.last_name || student.lastName || ''}
-                                      {(!student.first_name && !student.firstName && !student.last_name && !student.lastName) && (
-                                        <span className="text-gray-400">No name</span>
-                                      )}
-                                    </p>
-                                    <div className="flex items-center gap-4 mt-2">
-                                      <div className="flex items-center gap-2">
-                                        <span className="text-xs text-gray-500">Username:</span>
-                                        <span className="text-xs font-mono text-gray-700">{student.username}</span>
-                                      </div>
-                                      {student.grade_name && (
-                                        <div className="flex items-center gap-2">
-                                          <GraduationCap className="h-3 w-3 text-gray-400" />
-                                          <span className="text-xs text-gray-600">{student.grade_name}</span>
+                        <div className="w-full overflow-x-auto">
+                          <table className="min-w-full divide-y divide-gray-200">
+                            <thead className="bg-gray-50">
+                              <tr>
+                                <th
+                                  scope="col"
+                                  className="px-6 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider"
+                                >
+                                  Student
+                                </th>
+                                <th
+                                  scope="col"
+                                  className="px-6 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider"
+                                >
+                                  Username
+                                </th>
+                                <th
+                                  scope="col"
+                                  className="px-6 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider"
+                                >
+                                  Grade
+                                </th>
+                                <th
+                                  scope="col"
+                                  className="px-6 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider"
+                                >
+                                  Risk status
+                                </th>
+                                <th
+                                  scope="col"
+                                  className="px-6 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider"
+                                >
+                                  Performance
+                                </th>
+                              </tr>
+                            </thead>
+                            <tbody className="bg-white divide-y divide-gray-200">
+                              {paginatedStudents.map((student) => {
+                                const firstName = student.first_name || student.firstName || '';
+                                const lastName = student.last_name || student.lastName || '';
+                                const fullName = `${firstName} ${lastName}`.trim();
+                                const displayName = fullName || 'No name';
+                                const username = student.username || '—';
+                                const gradeName = student.grade_name || '—';
+                                const isAtRisk = Boolean(
+                                  student.is_at_risk ||
+                                    (typeof student.risk_level === 'string' &&
+                                      (student.risk_level.toLowerCase().includes('high') ||
+                                        student.risk_level.toLowerCase().includes('risk'))) ||
+                                    (typeof student.average_score_pct === 'number' && student.average_score_pct < 60) ||
+                                    (typeof student.average_rit_score === 'number' && student.average_rit_score < 180)
+                                );
+                                const riskLabel =
+                                  (typeof student.risk_level === 'string' && student.risk_level) ||
+                                  (isAtRisk ? 'At risk' : 'On track');
+                                const avgScore =
+                                  typeof student.average_score_pct === 'number'
+                                    ? `${student.average_score_pct.toFixed(1)}%`
+                                    : typeof student.average_rit_score === 'number'
+                                    ? `${student.average_rit_score.toFixed(1)} RIT`
+                                    : null;
+
+                                return (
+                                  <tr key={student.id} className="hover:bg-gray-50">
+                                    <td className="px-6 py-4 whitespace-nowrap">
+                                      <div className="flex items-center gap-3">
+                                        <div className="w-9 h-9 rounded-full bg-blue-100 flex items-center justify-center flex-shrink-0">
+                                          <Users className="h-5 w-5 text-blue-600" />
                                         </div>
-                                      )}
-                                    </div>
-                                  </div>
-                                </div>
-                              </div>
-                            </div>
-                          ))}
+                                        <div className="min-w-0">
+                                          <div className="text-sm font-semibold text-gray-900 truncate">
+                                            {displayName}
+                                          </div>
+                                        </div>
+                                      </div>
+                                    </td>
+                                    <td className="px-6 py-4 whitespace-nowrap">
+                                      <span className="text-sm font-mono text-gray-700">{username}</span>
+                                    </td>
+                                    <td className="px-6 py-4 whitespace-nowrap">
+                                      <div className="flex items-center gap-2">
+                                        <GraduationCap className="h-4 w-4 text-gray-400" />
+                                        <span className="text-sm text-gray-700">{gradeName}</span>
+                                      </div>
+                                    </td>
+                                    <td className="px-6 py-4 whitespace-nowrap">
+                                      <span
+                                        className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium ${
+                                          isAtRisk
+                                            ? 'bg-red-50 text-red-700 border border-red-100'
+                                            : 'bg-green-50 text-green-700 border border-green-100'
+                                        }`}
+                                      >
+                                        <span
+                                          className={`w-1.5 h-1.5 rounded-full mr-1.5 ${
+                                            isAtRisk ? 'bg-red-500' : 'bg-green-500'
+                                          }`}
+                                        />
+                                        {riskLabel}
+                                      </span>
+                                    </td>
+                                    <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-700">
+                                      {avgScore || '—'}
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
                         </div>
                         
                         {/* Pagination Controls */}

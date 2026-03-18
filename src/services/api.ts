@@ -708,6 +708,11 @@ export const regionsAPI = {
     return response.data;
   },
 
+  getMyRegionSchools: async () => {
+    const response = await api.get('/regions/me/schools');
+    return response.data;
+  },
+
   getMyRegionStudents: async (page: number = 1, limit: number = 1000, schoolId?: number) => {
     const params = new URLSearchParams();
     params.append('page', page.toString());
@@ -831,6 +836,19 @@ export const regionsAPI = {
     return response.data;
   },
 
+  getMyRegionSubjectPerformanceByType: async (filters?: { gradeId?: number; year?: number }) => {
+    const params = new URLSearchParams();
+    if (filters?.gradeId) params.append('gradeId', filters.gradeId.toString());
+    if (filters?.year) params.append('year', filters.year.toString());
+    const response = await api.get(`/regions/me/reports/performance-by-type?${params}`);
+    return response.data;
+  },
+
+  getMyRegionAssignments: async () => {
+    const response = await api.get('/regions/me/assignments');
+    return response.data;
+  },
+
   getMyRegionSchoolComparison: async (filters?: { schoolIds?: number[]; gradeId?: number; subjectId?: number; year?: number }) => {
     const params = new URLSearchParams();
     if (filters?.schoolIds && filters.schoolIds.length > 0) {
@@ -916,6 +934,13 @@ export const regionsAPI = {
   resetRegionAdminPassword: async (adminId: number) => {
     const response = await api.post(`/regions/admins/${adminId}/reset-password`);
     return response.data as { message: string; adminId: number; password: string };
+  }
+};
+
+export const geocodeAPI = {
+  batch: async (items: Array<{ id: number; address: string }>) => {
+    const response = await api.post('/geocode/batch', { items });
+    return response.data as { results: Array<{ id: number; address: string | null; lat: number | null; lng: number | null }> };
   }
 };
 
