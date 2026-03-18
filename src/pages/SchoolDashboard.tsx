@@ -4,7 +4,8 @@ import { useAuth } from '../contexts/AuthContext';
 import { schoolDashboardAPI, teachersAPI, gradesAPI, subjectsAPI } from '../services/api';
 import { Grade, Subject, Teacher } from '../types';
 import Navigation from '../components/Navigation';
-import UnifiedReportsDashboard from '../components/UnifiedReportsDashboard';
+import SchoolPerformanceOverviewReportPage from './SchoolPerformanceOverviewReportPage';
+import SchoolGradeWiseReportPage from './SchoolGradeWiseReportPage';
 import { 
   Building2, Users, TrendingUp, BarChart3, 
   GraduationCap, FileText, Edit, Trash2, UserPlus, Eye, EyeOff, AlertCircle, Loader2, X, Search
@@ -90,6 +91,7 @@ const SchoolDashboard: React.FC = () => {
   };
 
   const [activeTab, setActiveTab] = useState<'overview' | 'assessments' | 'assessmentList' | 'teachers' | 'students' | 'reports'>(getInitialTab());
+  const [reportsTab, setReportsTab] = useState<'schoolOverview' | 'gradeWise'>('schoolOverview');
   const [growthSnapshot, setGrowthSnapshot] = useState<any>(null);
   const [loadingSnapshot, setLoadingSnapshot] = useState(false);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
@@ -954,20 +956,33 @@ const SchoolDashboard: React.FC = () => {
             )}
           </div>
           <nav className="flex-1 overflow-y-auto hide-scrollbar px-3 py-4">
-            <div className="mb-6">
-              <div className="text-[10px] text-white/30 uppercase tracking-widest px-2 mb-2">Overview</div>
+            <div className="mb-2">
+              {/* Requested order: Dashboard, Teacher, Student, Assessment, Reports */}
               <button
                 className={`w-full flex items-center ${isSidebarCollapsed ? 'justify-center' : 'justify-start gap-2.5'} px-2.5 py-2 rounded-lg text-[13.5px] transition-all mb-0.5 ${
-                activeTab === 'overview'
+                  activeTab === 'overview'
                     ? 'bg-white/12 text-white'
                     : 'text-white/60 hover:bg-white/7 hover:text-white/90'
-              }`}
-              onClick={() => setActiveTab('overview')}
-            >
+                }`}
+                onClick={() => setActiveTab('overview')}
+              >
                 <BarChart3 className="h-4 w-4 flex-shrink-0" style={{ opacity: activeTab === 'overview' ? 1 : 0.8 }} />
                 {!isSidebarCollapsed && <span>Dashboard</span>}
-            </button>
-            <button
+              </button>
+
+              <button
+                className={`w-full flex items-center ${isSidebarCollapsed ? 'justify-center' : 'justify-start gap-2.5'} px-2.5 py-2 rounded-lg text-[13.5px] transition-all mb-0.5 ${
+                  activeTab === 'teachers'
+                    ? 'bg-white/12 text-white'
+                    : 'text-white/60 hover:bg-white/7 hover:text-white/90'
+                }`}
+                onClick={() => setActiveTab('teachers')}
+              >
+                <Users className="h-4 w-4 flex-shrink-0" style={{ opacity: activeTab === 'teachers' ? 1 : 0.8 }} />
+                {!isSidebarCollapsed && <span>Teachers</span>}
+              </button>
+
+              <button
                 className={`w-full flex items-center ${isSidebarCollapsed ? 'justify-center' : 'justify-start gap-2.5'} px-2.5 py-2 rounded-lg text-[13.5px] transition-all mb-0.5 ${
                   activeTab === 'students'
                     ? 'bg-white/12 text-white'
@@ -978,28 +993,7 @@ const SchoolDashboard: React.FC = () => {
                 <Users className="h-4 w-4 flex-shrink-0" style={{ opacity: activeTab === 'students' ? 1 : 0.8 }} />
                 {!isSidebarCollapsed && <span>Students</span>}
               </button>
-              <button
-                className={`w-full flex items-center ${isSidebarCollapsed ? 'justify-center' : 'justify-start gap-2.5'} px-2.5 py-2 rounded-lg text-[13.5px] transition-all mb-0.5 ${
-                  activeTab === 'assessments'
-                    ? 'bg-white/12 text-white'
-                    : 'text-white/60 hover:bg-white/7 hover:text-white/90'
-                }`}
-                onClick={() => setActiveTab('assessments')}
-              >
-                <FileText
-                  className="h-4 w-4 flex-shrink-0"
-                  style={{ opacity: activeTab === 'assessments' ? 1 : 0.8 }}
-                />
-                {!isSidebarCollapsed && <span>Assessment Reports</span>}
-                {!isSidebarCollapsed && reports.length > 0 && (
-                  <span
-                    className="ml-auto px-1.5 py-0.5 rounded-full text-[10px] font-semibold text-white"
-                    style={{ background: 'var(--gold)' }}
-                  >
-                    {reports.length}
-                  </span>
-                )}
-              </button>
+
               <button
                 className={`w-full flex items-center ${isSidebarCollapsed ? 'justify-center' : 'justify-start gap-2.5'} px-2.5 py-2 rounded-lg text-[13.5px] transition-all mb-0.5 ${
                   activeTab === 'assessmentList'
@@ -1008,37 +1002,21 @@ const SchoolDashboard: React.FC = () => {
                 }`}
                 onClick={() => setActiveTab('assessmentList')}
               >
-                <BarChart3
-                  className="h-4 w-4 flex-shrink-0"
-                  style={{ opacity: activeTab === 'assessmentList' ? 1 : 0.8 }}
-                />
-                {!isSidebarCollapsed && <span>Assessments</span>}
+                <FileText className="h-4 w-4 flex-shrink-0" style={{ opacity: activeTab === 'assessmentList' ? 1 : 0.8 }} />
+                {!isSidebarCollapsed && <span>Assessment</span>}
               </button>
-            </div>
-            <div className="mb-6">
-              <div className="text-[10px] text-white/30 uppercase tracking-widest px-2 mb-2">Administration</div>
-            <button
+
+              <button
                 className={`w-full flex items-center ${isSidebarCollapsed ? 'justify-center' : 'justify-start gap-2.5'} px-2.5 py-2 rounded-lg text-[13.5px] transition-all mb-0.5 ${
-                activeTab === 'teachers'
+                  activeTab === 'reports'
                     ? 'bg-white/12 text-white'
                     : 'text-white/60 hover:bg-white/7 hover:text-white/90'
-              }`}
-              onClick={() => setActiveTab('teachers')}
-            >
-                <Users className="h-4 w-4 flex-shrink-0" style={{ opacity: activeTab === 'teachers' ? 1 : 0.8 }} />
-                {!isSidebarCollapsed && <span>Teachers</span>}
-            </button>
-            <button
-                className={`w-full flex items-center ${isSidebarCollapsed ? 'justify-center' : 'justify-start gap-2.5'} px-2.5 py-2 rounded-lg text-[13.5px] transition-all mb-0.5 ${
-                activeTab === 'reports'
-                    ? 'bg-white/12 text-white'
-                    : 'text-white/60 hover:bg-white/7 hover:text-white/90'
-              }`}
-              onClick={() => setActiveTab('reports')}
-            >
+                }`}
+                onClick={() => setActiveTab('reports')}
+              >
                 <TrendingUp className="h-4 w-4 flex-shrink-0" style={{ opacity: activeTab === 'reports' ? 1 : 0.8 }} />
                 {!isSidebarCollapsed && <span>Reports</span>}
-            </button>
+              </button>
             </div>
           </nav>
           <div className="px-3 py-4 border-t" style={{ borderColor: 'rgba(255,255,255,0.08)' }}>
@@ -2408,6 +2386,7 @@ const SchoolDashboard: React.FC = () => {
                           <th className="text-center py-3 px-4 font-semibold text-gray-700">Assessments Assigned</th>
                           <th className="text-center py-3 px-4 font-semibold text-gray-700">Assessments Attended</th>
                           <th className="text-center py-3 px-4 font-semibold text-gray-700">Average RIT</th>
+                          <th className="text-center py-3 px-4 font-semibold text-gray-700">View Reports</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -2420,6 +2399,18 @@ const SchoolDashboard: React.FC = () => {
                             <td className="py-3 px-4 text-center">{s.attendedAssessments}</td>
                             <td className="py-3 px-4 text-center font-semibold">
                               {Math.round(s.averageRit)}
+                            </td>
+                            <td className="py-3 px-4 text-center">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  navigate(`/school/students/${s.id}/reports`);
+                                }}
+                                className="inline-flex items-center justify-center rounded-full p-2 text-gray-500 hover:text-blue-600 hover:bg-blue-50 transition"
+                                title="View reports"
+                              >
+                                <Eye className="h-4 w-4" />
+                              </button>
                             </td>
                           </tr>
                         ))}
@@ -2482,7 +2473,34 @@ const SchoolDashboard: React.FC = () => {
           {/* Reports Tab - Unified Reports Dashboard */}
           {activeTab === 'reports' && (
             <div className="h-full overflow-y-auto">
-              <UnifiedReportsDashboard />
+              <div className="bg-white rounded-[14px] p-4 border border-gray-200 mb-4" style={{ boxShadow: 'var(--shadow-sm)' }}>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setReportsTab('schoolOverview')}
+                    className={`px-3 py-2 text-sm rounded-lg border transition-colors ${
+                      reportsTab === 'schoolOverview'
+                        ? 'bg-blue-600 text-white border-blue-600'
+                        : 'bg-white border-gray-300 text-gray-700 hover:bg-gray-50'
+                    }`}
+                  >
+                    School Performance Overview
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setReportsTab('gradeWise')}
+                    className={`px-3 py-2 text-sm rounded-lg border transition-colors ${
+                      reportsTab === 'gradeWise'
+                        ? 'bg-blue-600 text-white border-blue-600'
+                        : 'bg-white border-gray-300 text-gray-700 hover:bg-gray-50'
+                    }`}
+                  >
+                    Grade-wise Performance
+                  </button>
+                </div>
+              </div>
+
+              {reportsTab === 'schoolOverview' ? <SchoolPerformanceOverviewReportPage /> : <SchoolGradeWiseReportPage />}
             </div>
           )}
           </div>

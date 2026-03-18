@@ -7,7 +7,13 @@ import {
   getSchoolGrowthSnapshot,
   getSchoolStudentsWithStats,
   getSchoolAssignments,
-  getSchoolAssignmentStudents
+  getSchoolAssignmentStudents,
+  getSchoolAssignmentQuestions,
+  getSchoolDetailedAssessmentReport,
+  getSchoolStudentAssessments,
+  getSchoolStudentAssessmentResults,
+  getSchoolStudentAssessmentCompetencies,
+  getSchoolStudentAssessmentLexileProgression
 } from '../controllers/schoolDashboardController.js';
 
 const router = express.Router();
@@ -23,5 +29,11 @@ router.get('/growth-snapshot', getSchoolGrowthSnapshot);
 router.get('/students', getSchoolStudentsWithStats);
 router.get('/assignments', getSchoolAssignments);
 router.get('/assignments/:assignmentId/students', getSchoolAssignmentStudents);
+router.get('/assignments/:assignmentId/questions', getSchoolAssignmentQuestions);
+router.get('/detailed-report/:assessmentId/:studentId', getSchoolDetailedAssessmentReport);
+router.get('/students/:studentId/assessments', getSchoolStudentAssessments);
+router.get('/students/:studentId/assessments/:assessmentId/results', getSchoolStudentAssessmentResults);
+router.get('/students/:studentId/assessments/:assessmentId/competencies', getSchoolStudentAssessmentCompetencies);
+router.get('/students/:studentId/assessments/:assessmentId/lexile-progression', getSchoolStudentAssessmentLexileProgression);
 
 export default router;

@@ -33,6 +33,15 @@ interface AssignmentStudent {
   gradeName?: string;
   hasSubmitted?: boolean;
   latestScore?: number | null;
+  latestAssessmentId?: number | null;
+}
+
+interface AssignmentQuestion {
+  id: number;
+  order: number;
+  text: string;
+  type: string;
+  dokLevel: string | number | null;
 }
 
 const SchoolAssignmentStudentsPage: React.FC = () => {
@@ -44,28 +53,17 @@ const SchoolAssignmentStudentsPage: React.FC = () => {
   );
   const [students, setStudents] = useState<AssignmentStudent[]>([]);
   const [loading, setLoading] = useState(false);
+  const [loadingInsights, setLoadingInsights] = useState(false);
   const [studentSearch, setStudentSearch] = useState('');
   const [submissionFilter, setSubmissionFilter] = useState<'all' | 'submitted' | 'not_submitted'>('all');
   const [currentPage, setCurrentPage] = useState(1);
   const studentsPerPage = 10;
 
-  // Static placeholder data for question type & DOK distributions.
-  // Replace with real data from the backend when available.
-  const questionTypeData = [
-    { name: 'Multiple Choice', value: 24 },
-    { name: 'True/False', value: 10 },
-    { name: 'Short Answer', value: 8 },
-    { name: 'Essay', value: 5 }
-  ];
+  const [questionTypeData, setQuestionTypeData] = useState<Array<{ name: string; value: number }>>([]);
 
   const questionTypeColors = ['#3b82f6', '#10b981', '#f97316', '#a855f7'];
 
-  const dokLevelData = [
-    { level: 'DOK 1', count: 18 },
-    { level: 'DOK 2', count: 15 },
-    { level: 'DOK 3', count: 10 },
-    { level: 'DOK 4', count: 4 }
-  ];
+  const [dokLevelData, setDokLevelData] = useState<Array<{ level: string; count: number }>>([]);
 
   useEffect(() => {
     const loadStudents = async () => {
@@ -83,6 +81,61 @@ const SchoolAssignmentStudentsPage: React.FC = () => {
     };
 
     loadStudents();
+  }, [assignmentId]);
+
+  useEffect(() => {
+    const loadInsights = async () => {
+      if (!assignmentId) return;
+      try {
+        setLoadingInsights(true);
+        const data = await schoolDashboardAPI.getAssignmentQuestions(Number(assignmentId));
+        const questions: AssignmentQuestion[] = data.questions || [];
+
+        const typeCounts = new Map<string, number>();
+        const dokCounts = new Map<number, number>([
+          [1, 0],
+          [2, 0],
+          [3, 0],
+          [4, 0]
+        ]);
+
+        for (const q of questions) {
+          const t = (q.type || '').trim() || 'Not Set';
+          typeCounts.set(t, (typeCounts.get(t) || 0) + 1);
+
+          const rawDok = q.dokLevel;
+          const dok =
+            typeof rawDok === 'number'
+              ? rawDok
+              : typeof rawDok === 'string'
+              ? Number(rawDok)
+              : NaN;
+          if ([1, 2, 3, 4].includes(dok)) {
+            dokCounts.set(dok, (dokCounts.get(dok) || 0) + 1);
+          }
+        }
+
+        const typesArr = Array.from(typeCounts.entries())
+          .map(([name, value]) => ({ name, value }))
+          .sort((a, b) => b.value - a.value);
+
+        const dokArr = [1, 2, 3, 4].map((n) => ({
+          level: `DOK ${n}`,
+          count: dokCounts.get(n) || 0
+        }));
+
+        setQuestionTypeData(typesArr);
+        setDokLevelData(dokArr);
+      } catch (error) {
+        console.error('Error loading assignment insights:', error);
+        setQuestionTypeData([]);
+        setDokLevelData([]);
+      } finally {
+        setLoadingInsights(false);
+      }
+    };
+
+    loadInsights();
   }, [assignmentId]);
 
   const summaryStats = useMemo(() => {
@@ -175,9 +228,9 @@ const SchoolAssignmentStudentsPage: React.FC = () => {
             {/* Empty sidebar body so main content keeps same width/margins */}
           </aside>
 
-          <main className="flex-1 overflow-y-auto hide-scrollbar px-4 md:px-10 lg:px-16 py-12">
+          <main className="flex-1 overflow-y-auto hide-scrollbar px-4 md:px-8 lg:px-10 2xl:px-14 py-12">
             <div
-              className="w-full max-w-[1500px] mx-auto bg-white rounded-2xl p-8"
+              className="w-full max-w-[2000px] mx-auto bg-white rounded-2xl p-8"
               style={{
                 boxShadow: 'var(--shadow-lg)',
                 marginTop: '2.5rem'
@@ -205,14 +258,29 @@ const SchoolAssignmentStudentsPage: React.FC = () => {
                     </div>
                   )}
                 </div>
-                <button
-                  type="button"
-                  onClick={() => navigate('/school?tab=assessmentList')}
-                  className="inline-flex items-center gap-1 px-4 py-2 text-sm border border-gray-300 rounded-full text-gray-700 hover:bg-gray-50 shadow-sm"
-                >
-                  <X className="h-4 w-4" />
-                  Back
-                </button>
+                <div className="flex items-center gap-3">
+                  {assignment?.id && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        navigate(`/school/assignments/${assignment.id}/questions`, {
+                          state: { assignment }
+                        })
+                      }
+                      className="inline-flex items-center gap-1 px-4 py-2 text-sm border border-blue-600 text-blue-600 rounded-full hover:bg-blue-50 shadow-sm"
+                    >
+                      View Assessment
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => navigate('/school?tab=assessmentList')}
+                    className="inline-flex items-center gap-1 px-4 py-2 text-sm border border-gray-300 rounded-full text-gray-700 hover:bg-gray-50 shadow-sm"
+                  >
+                    <X className="h-4 w-4" />
+                    Back
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -222,44 +290,70 @@ const SchoolAssignmentStudentsPage: React.FC = () => {
                 <p className="text-xs font-medium text-gray-500 uppercase tracking-wide mb-1">
                   Question Types
                 </p>
-                <div className="h-48">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <PieChart>
-                      <Pie
-                        data={questionTypeData}
-                        dataKey="value"
-                        nameKey="name"
-                        cx="50%"
-                        cy="50%"
-                        outerRadius={60}
-                        labelLine={false}
-                      >
-                        {questionTypeData.map((_, index) => (
-                          <Cell key={`qt-${index}`} fill={questionTypeColors[index % questionTypeColors.length]} />
-                        ))}
-                      </Pie>
-                      <Tooltip formatter={(value: any) => [`${value} questions`, 'Count']} />
-                      <Legend verticalAlign="bottom" height={24} />
-                    </PieChart>
-                  </ResponsiveContainer>
-                </div>
+                {loadingInsights ? (
+                  <div className="h-48 flex items-center justify-center text-sm text-gray-500">
+                    Loading chart...
+                  </div>
+                ) : questionTypeData.length === 0 ? (
+                  <div className="h-48 flex items-center justify-center text-sm text-gray-500">
+                    No question data available.
+                  </div>
+                ) : (
+                  <div className="h-48">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <PieChart>
+                        <Pie
+                          data={questionTypeData}
+                          dataKey="value"
+                          nameKey="name"
+                          cx="50%"
+                          cy="50%"
+                          outerRadius={60}
+                          labelLine={false}
+                        >
+                          {questionTypeData.map((_, index) => (
+                            <Cell
+                              key={`qt-${index}`}
+                              fill={questionTypeColors[index % questionTypeColors.length]}
+                            />
+                          ))}
+                        </Pie>
+                        <Tooltip formatter={(value: any) => [`${value} questions`, 'Count']} />
+                        <Legend verticalAlign="bottom" height={24} />
+                      </PieChart>
+                    </ResponsiveContainer>
+                  </div>
+                )}
               </div>
 
               <div className="bg-gray-50 rounded-xl px-4 py-3">
                 <p className="text-xs font-medium text-gray-500 uppercase tracking-wide mb-1">
                   DOK Level Distribution
                 </p>
-                <div className="h-48">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={dokLevelData} margin={{ top: 10, right: 16, left: -16, bottom: 0 }}>
-                      <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                      <XAxis dataKey="level" tick={{ fontSize: 11 }} />
-                      <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
-                      <Tooltip formatter={(value: any) => [`${value} questions`, 'Count']} />
-                      <Bar dataKey="count" radius={[6, 6, 0, 0]} fill="#3b82f6" />
-                    </BarChart>
-                  </ResponsiveContainer>
-                </div>
+                {loadingInsights ? (
+                  <div className="h-48 flex items-center justify-center text-sm text-gray-500">
+                    Loading chart...
+                  </div>
+                ) : dokLevelData.length === 0 ? (
+                  <div className="h-48 flex items-center justify-center text-sm text-gray-500">
+                    No question data available.
+                  </div>
+                ) : (
+                  <div className="h-48">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart
+                        data={dokLevelData}
+                        margin={{ top: 10, right: 16, left: -16, bottom: 0 }}
+                      >
+                        <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                        <XAxis dataKey="level" tick={{ fontSize: 11 }} />
+                        <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
+                        <Tooltip formatter={(value: any) => [`${value} questions`, 'Count']} />
+                        <Bar dataKey="count" radius={[6, 6, 0, 0]} fill="#3b82f6" />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -405,9 +499,30 @@ const SchoolAssignmentStudentsPage: React.FC = () => {
                         <td className="px-5 py-3 text-center">
                           <button
                             type="button"
-                            onClick={() => navigate('/school?tab=reports')}
-                            className="inline-flex items-center justify-center rounded-full p-1.5 text-gray-500 hover:text-blue-600 hover:bg-blue-50 transition"
-                            title="View report"
+                            disabled={!s.hasSubmitted || !s.latestAssessmentId}
+                            onClick={() => {
+                              if (!assignment || !s.latestAssessmentId) return;
+                              navigate(
+                                `/school/assignments/${assignment.id}/students/${s.id}/report`,
+                                {
+                                  state: {
+                                    assignment,
+                                    student: s,
+                                    assessmentId: s.latestAssessmentId
+                                  }
+                                }
+                              );
+                            }}
+                            className={`inline-flex items-center justify-center rounded-full p-1.5 transition ${
+                              s.hasSubmitted && s.latestAssessmentId
+                                ? 'text-gray-500 hover:text-blue-600 hover:bg-blue-50'
+                                : 'text-gray-300 cursor-not-allowed'
+                            }`}
+                            title={
+                              s.hasSubmitted && s.latestAssessmentId
+                                ? 'View detailed report'
+                                : 'Report available after submission'
+                            }
                           >
                             <Eye className="h-4 w-4" />
                           </button>
