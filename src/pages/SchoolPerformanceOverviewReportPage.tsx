@@ -115,6 +115,7 @@ const SchoolPerformanceOverviewReportPage: React.FC = () => {
   const [heatmap, setHeatmap] = useState<{ points: any[]; grades: any[]; competencies: any[] } | null>(null);
   const [passCompletion, setPassCompletion] = useState<any[]>([]);
   const [overview, setOverview] = useState<any>(null);
+  const [assignedCompletedTrend, setAssignedCompletedTrend] = useState<any[]>([]);
 
   const [trendMetric, setTrendMetric] = useState<'score' | 'rit' | 'participation'>('score');
 
@@ -170,7 +171,8 @@ const SchoolPerformanceOverviewReportPage: React.FC = () => {
           part,
           dist,
           heat,
-          passComp
+          passComp,
+          acTrend
         ] = await Promise.all([
           reportsAPI.getSchoolOverview(apiFilters),
           reportsAPI.getPerformanceTrend(apiFilters),
@@ -178,7 +180,8 @@ const SchoolPerformanceOverviewReportPage: React.FC = () => {
           reportsAPI.getParticipation({ academicYear: apiFilters.academicYear, term: apiFilters.term, subjectId: apiFilters.subjectId }),
           reportsAPI.getScoreDistribution(apiFilters),
           reportsAPI.getCompetencyHeatmap({ subjectId: apiFilters.subjectId }),
-          reportsAPI.getPassCompletionTrend(apiFilters)
+          reportsAPI.getPassCompletionTrend(apiFilters),
+          reportsAPI.getAssignedCompletedTrend(apiFilters)
         ]);
 
         if (!alive) return;
@@ -186,29 +189,36 @@ const SchoolPerformanceOverviewReportPage: React.FC = () => {
         setPerformanceTrend((pTrend?.points || []).map((r: any) => ({
           month: r.month,
           label: fmtMonth(r.month),
-          avg_score: Number(r.avg_score || 0),
-          avg_rit: Number(r.avg_rit || 0),
-          participation_rate: Number(r.participation_rate || 0)
+          assessments_taken: r.assessments_taken == null ? null : Number(r.assessments_taken),
+          avg_score: r.avg_score == null ? null : Number(r.avg_score),
+          avg_rit: r.avg_rit == null ? null : Number(r.avg_rit),
+          participation_rate: r.participation_rate == null ? null : Number(r.participation_rate)
         })));
         setGrowthTrend((gTrend?.points || []).map((r: any) => ({
           term: r.term,
-          avg_rit: Number(r.avg_rit || 0),
-          growth: Number(r.growth || 0)
+          avg_rit: r.avg_rit == null ? null : Number(r.avg_rit),
+          growth: r.growth == null ? null : Number(r.growth)
         })));
         setParticipation((part?.rows || []).map((r: any) => ({
           gradeId: r.gradeId,
           assigned: Number(r.assigned || 0),
           completed: Number(r.completed || 0),
           pending: Number(r.pending || 0),
-          completion_rate: Number(r.completion_rate || 0)
+          completion_rate: r.completion_rate == null ? null : Number(r.completion_rate)
         })));
         setScoreDist((dist?.rows || []).map((r: any) => ({ ...r, count: Number(r.count || 0) })));
         setHeatmap(heat || null);
         setPassCompletion((passComp?.points || []).map((r: any) => ({
           month: r.month,
           label: fmtMonth(r.month),
-          pass_rate: Number(r.pass_rate || 0),
-          completion_rate: Number(r.completion_rate || 0)
+          pass_rate: r.pass_rate == null ? null : Number(r.pass_rate),
+          completion_rate: r.completion_rate == null ? null : Number(r.completion_rate)
+        })));
+        setAssignedCompletedTrend((acTrend?.points || []).map((r: any) => ({
+          month: r.month,
+          label: fmtMonth(r.month),
+          assigned: Number(r.assigned || 0),
+          completed: Number(r.completed || 0)
         })));
       } catch (e: any) {
         if (!alive) return;
@@ -378,7 +388,22 @@ const SchoolPerformanceOverviewReportPage: React.FC = () => {
       )}
 
       {/* Advanced analytics section (charts-only; skips duplicates) */}
-      <AdvancedSchoolOverviewAnalytics performanceTrend={performanceTrend} passCompletion={passCompletion} scoreDist={scoreDist} />
+      <AdvancedSchoolOverviewAnalytics
+        performanceTrend={performanceTrend}
+        passCompletion={passCompletion}
+        scoreDist={scoreDist}
+        assignedCompletedTrend={assignedCompletedTrend}
+        participationSummary={
+          overview?.meta
+            ? {
+                assigned: Number(overview.meta.assigned || 0),
+                completed: Number(overview.meta.completed || 0),
+                totalStudents: Number(overview.meta.total_students || 0),
+                completionRate: Number(overview?.current?.completion_rate || 0)
+              }
+            : null
+        }
+      />
 
       {/* 12-col layout sections */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
