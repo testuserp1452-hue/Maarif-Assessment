@@ -187,7 +187,9 @@ export const getGrowthData = async (req, res) => {
     }
 
     // Get all periods (from filtered subject(s) or all assessments)
-    const periodWhere = allSubjects ? 'rit_score IS NOT NULL' : 'subject_id IN (' + finalSubjectIds.map(() => '?').join(',') + ') AND rit_score IS NOT NULL';
+    const periodWhere = allSubjects
+      ? "rit_score IS NOT NULL AND (purpose IS NULL OR purpose = 'EXAM')"
+      : "subject_id IN (" + finalSubjectIds.map(() => '?').join(',') + ") AND rit_score IS NOT NULL AND (purpose IS NULL OR purpose = 'EXAM')";
     const periodParams = allSubjects ? [] : finalSubjectIds.map(id => parseInt(id));
     const allPeriods = await executeQuery(`
       SELECT DISTINCT 
@@ -214,6 +216,7 @@ export const getGrowthData = async (req, res) => {
       FROM assessments a
       JOIN users u ON a.student_id = u.id
       WHERE a.rit_score IS NOT NULL
+        AND (a.purpose IS NULL OR a.purpose = 'EXAM')
     `;
     const districtParams = [];
     if (!allSubjects) {
@@ -253,6 +256,7 @@ export const getGrowthData = async (req, res) => {
         FROM assessments a
         JOIN users u ON a.student_id = u.id
         WHERE a.rit_score IS NOT NULL
+          AND (a.purpose IS NULL OR a.purpose = 'EXAM')
         AND u.school_id IN (${placeholders})
       `;
       const schoolParams = [...finalSchoolIds.map(id => parseInt(id))];
@@ -314,6 +318,7 @@ export const getGrowthData = async (req, res) => {
         FROM assessments a
         JOIN users u ON a.student_id = u.id
         WHERE a.rit_score IS NOT NULL
+          AND (a.purpose IS NULL OR a.purpose = 'EXAM')
         ${subjectClause}
         AND u.school_id IN (${schoolPlaceholders})
         AND u.grade_id IN (${gradePlaceholders})
@@ -341,6 +346,7 @@ export const getGrowthData = async (req, res) => {
         FROM assessments a
         JOIN users u ON a.student_id = u.id
         WHERE a.rit_score IS NOT NULL
+          AND (a.purpose IS NULL OR a.purpose = 'EXAM')
         ${subjectClause}
         AND u.school_id = ?
         AND u.grade_id = ?
@@ -370,6 +376,7 @@ export const getGrowthData = async (req, res) => {
           FROM assessments
           WHERE student_id IN (${studentPlaceholders})
           AND rit_score IS NOT NULL
+          AND (purpose IS NULL OR purpose = 'EXAM')
           GROUP BY student_id, year, assessment_period
           ORDER BY student_id, year ASC, 
             CASE assessment_period WHEN 'BOY' THEN 1 WHEN 'EOY' THEN 2 END ASC

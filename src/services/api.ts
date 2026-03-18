@@ -1580,8 +1580,12 @@ export const studentAPI = {
     return response.data;
   },
 
-  getDashboardData: async (term?: string): Promise<DashboardData[]> => {
-    const url = term ? `/student/assessments/dashboard?term=${term}` : '/student/assessments/dashboard';
+  getDashboardData: async (term?: string, purpose?: 'EXAM' | 'PRACTICE' | 'ALL'): Promise<DashboardData[]> => {
+    const params = new URLSearchParams();
+    if (term) params.append('term', term);
+    if (purpose) params.append('purpose', purpose);
+    const qs = params.toString();
+    const url = qs ? `/student/assessments/dashboard?${qs}` : '/student/assessments/dashboard';
     const response = await api.get(url);
     return response.data;
   },
@@ -1592,7 +1596,7 @@ export const studentAPI = {
   },
 
   getDetailedResults: async (assessmentId: number) => {
-    const response = await api.get(`/student/assessments/results/detailed/${assessmentId}`);
+    const response = await api.get(`/student/assessments/results/detailed/${assessmentId}?_t=${Date.now()}`);
     return response.data;
   },
 

@@ -332,6 +332,7 @@ interface GeneralFormData {
   description: string;
   subjectId: number;
   gradeId: number;
+  purpose?: 'EXAM' | 'PRACTICE';
   /** Optional time limit. If not set, will be auto-computed from question times + buffer */
   timeLimitMinutes: number | null;
   questionCount: number;
@@ -367,6 +368,7 @@ const CreateAssessmentPage: React.FC = () => {
     description: '',
     subjectId: 0,
     gradeId: 0,
+    purpose: 'EXAM',
     timeLimitMinutes: null, // Optional - will be auto-computed from questions + buffer
     questionCount: 10,
     difficultyLevel: 225,
@@ -611,7 +613,7 @@ const CreateAssessmentPage: React.FC = () => {
     }
     
     // Validate Standard mode specific fields
-    if (mode === 'Standard') {
+    if (mode === 'Standard' && generalData.purpose !== 'PRACTICE') {
       if (!generalData.assessmentPeriod) {
         newErrors.assessmentPeriod = 'Assessment period is required for Standard assignments';
       }
@@ -1590,6 +1592,43 @@ const CreateAssessmentPage: React.FC = () => {
                   </div>
 
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                    {/* Purpose */}
+                    <div className="md:col-span-2">
+                      <label className="block text-sm font-medium text-gray-700 mb-2">
+                        Assessment Purpose *
+                      </label>
+                      <div className="flex space-x-6">
+                        <label className="flex items-center p-3 border rounded-lg cursor-pointer hover:bg-gray-50 flex-1">
+                          <input
+                            type="radio"
+                            name="purpose"
+                            value="EXAM"
+                            checked={generalData.purpose === 'EXAM' || !generalData.purpose}
+                            onChange={(e) => handleGeneralChange('purpose', e.target.value)}
+                            className="mr-3 h-5 w-5 text-blue-600 focus:ring-blue-500"
+                          />
+                          <div>
+                            <div className="font-medium text-gray-900">Exam (Default)</div>
+                            <div className="text-sm text-gray-500">Real assessment. Impacts growth metrics and competencies.</div>
+                          </div>
+                        </label>
+                        <label className="flex items-center p-3 border rounded-lg cursor-pointer hover:bg-gray-50 flex-1">
+                          <input
+                            type="radio"
+                            name="purpose"
+                            value="PRACTICE"
+                            checked={generalData.purpose === 'PRACTICE'}
+                            onChange={(e) => handleGeneralChange('purpose', e.target.value)}
+                            className="mr-3 h-5 w-5 text-blue-600 focus:ring-blue-500"
+                          />
+                          <div>
+                            <div className="font-medium text-gray-900">Practice</div>
+                            <div className="text-sm text-gray-500">Safe sandbox. Answers revealed at the end, excluded from analytics.</div>
+                          </div>
+                        </label>
+                      </div>
+                    </div>
+
                     {/* Subject */}
                     <div>
                       <label className="block text-sm font-medium text-gray-700 mb-2">
@@ -1737,8 +1776,8 @@ const CreateAssessmentPage: React.FC = () => {
                     </div>
                   )}
 
-                  {/* Assessment Period and Year (Standard Mode Only) */}
-                  {mode === 'Standard' && (
+                  {/* Assessment Period and Year (Standard Mode Only, except Practice) */}
+                  {mode === 'Standard' && generalData.purpose !== 'PRACTICE' && (
                     <div className="space-y-4 border-t pt-6">
                       <h3 className="text-lg font-semibold text-gray-900">Assessment Period</h3>
                       

@@ -49,6 +49,7 @@ export const getStudentAssignments = async (req, res) => {
       SELECT DISTINCT
         a.id,
         a.name,
+        a.purpose as purpose,
         a.description,
         a.subject_id as subjectId,
         a.grade_id as gradeId,
@@ -84,6 +85,7 @@ export const getStudentAssignments = async (req, res) => {
       SELECT DISTINCT
         a.id,
         a.name,
+        a.purpose as purpose,
         a.description,
         a.subject_id as subjectId,
         a.grade_id as gradeId,
@@ -117,6 +119,7 @@ export const getStudentAssignments = async (req, res) => {
           WHERE ass.assignment_id = a.id 
             AND ass.student_id = ? 
             AND ass.rit_score IS NOT NULL
+            AND (ass.purpose IS NULL OR ass.purpose = 'EXAM')
         )
       ORDER BY a.created_at DESC
     `, [studentGradeId, studentId, studentId]);
@@ -162,6 +165,7 @@ export const getCompletedAssignments = async (req, res) => {
       SELECT DISTINCT
         a.id,
         a.name,
+        a.purpose as purpose,
         a.description,
         a.subject_id as subjectId,
         a.grade_id as gradeId,
@@ -180,7 +184,7 @@ export const getCompletedAssignments = async (req, res) => {
       JOIN assignment_students ast ON a.id = ast.assignment_id
       JOIN subjects s ON a.subject_id = s.id
       JOIN grades g ON a.grade_id = g.id
-      LEFT JOIN assessments ass ON ass.assignment_id = a.id AND ass.student_id = ? AND ass.rit_score IS NOT NULL
+      LEFT JOIN assessments ass ON ass.assignment_id = a.id AND ass.student_id = ? AND ass.rit_score IS NOT NULL AND (ass.purpose IS NULL OR ass.purpose = 'EXAM')
       WHERE ast.student_id = ?
         AND ast.is_completed = 1
         AND a.is_active = 1
@@ -193,6 +197,7 @@ export const getCompletedAssignments = async (req, res) => {
       SELECT DISTINCT
         a.id,
         a.name,
+        a.purpose as purpose,
         a.description,
         a.subject_id as subjectId,
         a.grade_id as gradeId,
@@ -214,6 +219,7 @@ export const getCompletedAssignments = async (req, res) => {
       WHERE a.grade_id = ?
         AND a.is_active = 1
         AND ass.rit_score IS NOT NULL
+        AND (ass.purpose IS NULL OR ass.purpose = 'EXAM')
         AND NOT EXISTS (
           SELECT 1 FROM assignment_students ast 
           WHERE ast.assignment_id = a.id AND ast.student_id = ?
@@ -268,6 +274,7 @@ export const startStandardAssignment = async (req, res) => {
         a.total_questions as totalQuestions,
         a.question_sequence as questionSequence,
         a.option_sequence as optionSequence,
+        a.purpose as purpose,
         s.name as subjectName
       FROM assignments a
       JOIN subjects s ON a.subject_id = s.id
@@ -350,8 +357,8 @@ export const startStandardAssignment = async (req, res) => {
     const assessmentResult = await executeQuery(`
       INSERT INTO assessments 
       (student_id, subject_id, grade_id, assessment_period, year, 
-       total_questions, time_limit_minutes, assessment_mode, assignment_id)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+       total_questions, time_limit_minutes, assessment_mode, assignment_id, purpose)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `, [
       studentId,
       assignment.subjectId,
@@ -361,7 +368,8 @@ export const startStandardAssignment = async (req, res) => {
       assignment.totalQuestions,
       assignment.timeLimitMinutes,
       'Standard',
-      assignmentId
+      assignmentId,
+      assignment.purpose || 'EXAM'
     ]);
 
     const assessmentId = assessmentResult.insertId;
@@ -461,7 +469,8 @@ export const startAdaptiveAssignment = async (req, res) => {
         a.grade_id as gradeId,
         a.time_limit_minutes as timeLimitMinutes,
         a.total_questions as totalQuestions,
-        a.difficulty_level as difficultyLevel
+        a.difficulty_level as difficultyLevel,
+        a.purpose as purpose
       FROM assignments a
       WHERE a.id = ? AND a.is_active = 1 AND a.is_published = 1
     `, [assignmentId]);
@@ -511,6 +520,7 @@ export const startAdaptiveAssignment = async (req, res) => {
       SELECT rit_score 
       FROM assessments 
       WHERE student_id = ? AND subject_id = ? AND year = ?
+        AND (purpose IS NULL OR purpose = 'EXAM')
       ORDER BY date_taken DESC LIMIT 1
     `, [studentId, assignment.subjectId, new Date().getFullYear()]);
 
@@ -546,8 +556,8 @@ export const startAdaptiveAssignment = async (req, res) => {
     const assessmentResult = await executeQuery(`
       INSERT INTO assessments 
       (student_id, subject_id, grade_id, assessment_period, year, 
-       total_questions, time_limit_minutes, assessment_mode, assignment_id)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+       total_questions, time_limit_minutes, assessment_mode, assignment_id, purpose)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `, [
       studentId,
       assignment.subjectId,
@@ -557,7 +567,8 @@ export const startAdaptiveAssignment = async (req, res) => {
       assignment.totalQuestions,
       assignment.timeLimitMinutes,
       'Adaptive',
-      assignmentId
+      assignmentId,
+      assignment.purpose || 'EXAM'
     ]);
 
     const assessmentId = assessmentResult.insertId;
