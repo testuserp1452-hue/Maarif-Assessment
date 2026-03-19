@@ -1418,6 +1418,45 @@ export const teacherDashboardAPI = {
   getGrowthData: async (filters?: { gradeId?: number; subjectId?: number }) => {
     const response = await api.post('/teacher/growth-data', filters || {});
     return response.data;
+  },
+
+  getAssignments: async () => {
+    const response = await api.get('/teacher/assignments');
+    return response.data;
+  },
+
+  createAssignment: async (assignmentData: any) => {
+    const response = await api.post('/teacher/assignments', assignmentData);
+    return response.data;
+  },
+
+  getAssignmentById: async (id: number) => {
+    const response = await api.get(`/teacher/assignments/${id}`);
+    return response.data;
+  },
+
+  updateAssignment: async (id: number, assignmentData: any) => {
+    const response = await api.put(`/teacher/assignments/${id}`, assignmentData);
+    return response.data;
+  },
+
+  deleteAssignment: async (id: number) => {
+    const response = await api.delete(`/teacher/assignments/${id}`);
+    return response.data;
+  },
+  
+  getQuestions: async (subjectId: number, page: number = 1, limit: number = 20, gradeId?: number | null, status?: string) => {
+    const params = new URLSearchParams();
+    params.append('page', page.toString());
+    params.append('limit', limit.toString());
+    if (gradeId !== null && gradeId !== undefined) {
+      params.append('gradeId', gradeId.toString());
+    }
+    if (status) {
+      params.append('status', status);
+    }
+    const response = await api.get(`/teacher/questions/${subjectId}?${params}`);
+    return response.data;
   }
 };
 

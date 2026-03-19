@@ -1,9 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { Grade, Subject, School, Question } from '../types';
-import { gradesAPI, subjectsAPI, schoolsAPI, adminAPI, assignmentsAPI, studentsAPI } from '../services/api';
+import { gradesAPI, subjectsAPI, schoolsAPI, adminAPI, assignmentsAPI, studentsAPI, teacherDashboardAPI } from '../services/api';
 import Navigation from '../components/Navigation';
 import AdminSidebar from '../components/AdminSidebar';
+import TeacherSidebar from '../components/TeacherSidebar';
 import { ArrowLeft, Clock, Hash, Save, Info, FileQuestion, Users, ChevronRight, CheckCircle, Loader2, Search, X, CheckCircle2, Sparkles, Target, Plus, Filter, ChevronUp, ChevronDown, List, Type, FileText, ArrowLeftRight, Droplets, BookOpen, Tag } from 'lucide-react';
 import AssessmentWarnings from '../components/AssessmentWarnings';
 
@@ -35,6 +36,10 @@ interface AssignFormData {
 }
 
 const EditAssessmentPage: React.FC = () => {
+  const userStr = localStorage.getItem('user');
+  const user = userStr ? JSON.parse(userStr) : null;
+  const isTeacherMode = (user?.role || '').toLowerCase() === 'teacher';
+
   const navigate = useNavigate();
   const { id } = useParams<{ id: string }>();
   const assignmentId = parseInt(id || '0');
@@ -52,7 +57,7 @@ const EditAssessmentPage: React.FC = () => {
     description: '',
     subjectId: 0,
     gradeId: 0,
-    purpose: 'EXAM',
+    purpose: isTeacherMode ? 'PRACTICE' : 'EXAM',
     timeLimitMinutes: null,
     questionCount: 10,
     difficultyLevel: 225,
@@ -99,6 +104,16 @@ const EditAssessmentPage: React.FC = () => {
   const [showBlueprintBuilder, setShowBlueprintBuilder] = useState<boolean>(false);
   const [blueprint, setBlueprint] = useState<any>(null);
   const [blueprintSuggestions, setBlueprintSuggestions] = useState<Record<string, Question[]>>({});
+
+  // Teacher safety rails: lock purpose to PRACTICE and remove AI/Blueprint UI state.
+  useEffect(() => {
+    if (!isTeacherMode) return;
+    setGeneralData(prev => ({ ...prev, purpose: 'PRACTICE' }));
+    setShowAiGenerator(false);
+    setShowBlueprintBuilder(false);
+    setBlueprint(null);
+    setBlueprintSuggestions({});
+  }, [isTeacherMode]);
   
   const [assignData, setAssignData] = useState<AssignFormData>({
     selectedSchools: [],
@@ -156,15 +171,34 @@ const EditAssessmentPage: React.FC = () => {
         gradesAPI.getActive(),
         subjectsAPI.getAll(),
         schoolsAPI.getAll(1, 1000),
-        studentsAPI.getAll(1, 10000),
+        isTeacherMode ? teacherDashboardAPI.getStudents(null, null, null) : studentsAPI.getAll(1, 10000),
         assignmentsAPI.getById(assignmentId)
       ]);
       
-      setGrades(gradesData);
+      
+      let allowedGrades = gradesData;
+      if (isTeacherMode) {
+        try {
+          const dashboard = await teacherDashboardAPI.getDashboard();
+          const assignedGradeIds = dashboard.assigned_grades.map((g: { id: any; }) => g.id);
+          allowedGrades = gradesData.filter(g => assignedGradeIds.includes(g.id));
+        } catch (e) { console.error('Failed to fetch dashboard for grades', e); }
+      }
+      setGrades(allowedGrades);
       setSubjects(subjectsData);
       const schoolsData = Array.isArray(schoolsResponse) ? schoolsResponse : (schoolsResponse.schools || []);
       setSchools(schoolsData);
-      const studentsList = studentsData.students || [];
+      const rawStudentsList = studentsData.students || [];
+      const studentsList = isTeacherMode
+        ? rawStudentsList.map((s: any) => ({
+            ...s,
+            first_name: s.first_name ?? s.firstName ?? '',
+            last_name: s.last_name ?? s.lastName ?? '',
+            grade_id: s.grade_id ?? s.gradeId ?? s.grade?.id ?? null,
+            grade_name: s.grade_name ?? s.gradeName ?? s.grade?.name ?? null,
+            school_name: s.school_name ?? s.schoolName ?? schoolsData.find((sch: any) => Number(sch.id) === Number(user?.school_id))?.name ?? null
+          }))
+        : rawStudentsList;
       setStudents(studentsList);
       setFilteredStudents(studentsList);
       
@@ -219,7 +253,7 @@ const EditAssessmentPage: React.FC = () => {
     try {
       setQuestionsLoading(true);
       // Fetch all questions including Draft (AI-generated questions are saved as Draft)
-      const response = await adminAPI.getQuestions(generalData.subjectId, 1, 100, generalData.gradeId, 'all');
+      const response = await (isTeacherMode ? teacherDashboardAPI : adminAPI).getQuestions(generalData.subjectId, 1, 100, generalData.gradeId, 'all');
       setAvailableQuestions(response.questions || []);
     } catch (error) {
       console.error('Error loading questions:', error);
@@ -230,6 +264,8 @@ const EditAssessmentPage: React.FC = () => {
   };
 
   const handleGeneralChange = (field: keyof GeneralFormData, value: any) => {
+    // Teachers cannot change purpose (always PRACTICE).
+    if (isTeacherMode && field === 'purpose') return;
     setGeneralData(prev => ({ ...prev, [field]: value }));
     if (errors[field]) {
       setErrors(prev => ({ ...prev, [field]: '' }));
@@ -382,11 +418,11 @@ const EditAssessmentPage: React.FC = () => {
         }
       };
 
-      await assignmentsAPI.update(assignmentId, assignmentData);
+      await (isTeacherMode ? teacherDashboardAPI.updateAssignment : assignmentsAPI.update)(assignmentId, assignmentData);
       
       setShowSuccessPopup(true);
       setTimeout(() => {
-        navigate('/admin', { state: { activeTab: 'configs' } });
+        navigate(isTeacherMode ? '/teacher?tab=reports' : '/admin', isTeacherMode ? {} : { state: { activeTab: 'configs' } });
       }, 2000);
     } catch (error: any) {
       console.error('Error updating assessment:', error);
@@ -901,7 +937,7 @@ const EditAssessmentPage: React.FC = () => {
           <Navigation />
         </div>
         <div className="flex pt-16">
-          <AdminSidebar />
+          {isTeacherMode ? <TeacherSidebar activeView="reports" onViewChange={() => {}} sidebarOpen={false} setSidebarOpen={() => {}} /> : <AdminSidebar />}
           <main className="flex-1 ml-64 min-h-[calc(100vh-4rem)] bg-gray-50 flex items-center justify-center">
             <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600"></div>
           </main>
@@ -929,11 +965,11 @@ const EditAssessmentPage: React.FC = () => {
         <Navigation />
       </div>
       <div className="flex pt-16">
-        <AdminSidebar />
+        {isTeacherMode ? <TeacherSidebar activeView="reports" onViewChange={() => {}} sidebarOpen={false} setSidebarOpen={() => {}} /> : <AdminSidebar />}
         <main className="flex-1 ml-64 min-h-[calc(100vh-4rem)] bg-gray-50">
           <div className="w-full px-6 py-8">
             <button
-              onClick={() => navigate('/admin', { state: { activeTab: 'configs' } })}
+              onClick={() => navigate(isTeacherMode ? '/teacher?tab=reports' : '/admin', isTeacherMode ? {} : { state: { activeTab: 'configs' } })}
               className="flex items-center space-x-2 text-gray-600 hover:text-gray-900 mb-6"
             >
               <ArrowLeft className="h-5 w-5" />
@@ -1034,36 +1070,48 @@ const EditAssessmentPage: React.FC = () => {
                         <label className="block text-sm font-medium text-gray-700 mb-2">
                           Assessment Purpose *
                         </label>
-                        <div className="flex space-x-6">
-                          <label className="flex items-center p-3 border rounded-lg cursor-pointer hover:bg-gray-50 flex-1">
-                            <input
-                              type="radio"
-                              name="purpose"
-                              value="EXAM"
-                              checked={generalData.purpose === 'EXAM' || !generalData.purpose}
-                              onChange={(e) => handleGeneralChange('purpose', e.target.value)}
-                              className="mr-3 h-5 w-5 text-blue-600 focus:ring-blue-500"
-                            />
-                            <div>
-                              <div className="font-medium text-gray-900">Exam (Default)</div>
-                              <div className="text-sm text-gray-500">Real assessment. Impacts growth metrics and competencies.</div>
+                        {isTeacherMode ? (
+                          <div className="flex space-x-6">
+                            <div className="flex items-center p-3 border rounded-lg bg-gray-50 flex-1">
+                              <div className="flex flex-col">
+                                <div className="font-medium text-gray-900">Practice</div>
+                                <div className="text-sm text-gray-500">Teachers can only create practice assessments.</div>
+                              </div>
+                              <input type="hidden" name="purpose" value="PRACTICE" />
                             </div>
-                          </label>
-                          <label className="flex items-center p-3 border rounded-lg cursor-pointer hover:bg-gray-50 flex-1">
-                            <input
-                              type="radio"
-                              name="purpose"
-                              value="PRACTICE"
-                              checked={generalData.purpose === 'PRACTICE'}
-                              onChange={(e) => handleGeneralChange('purpose', e.target.value)}
-                              className="mr-3 h-5 w-5 text-blue-600 focus:ring-blue-500"
-                            />
-                            <div>
-                              <div className="font-medium text-gray-900">Practice</div>
-                              <div className="text-sm text-gray-500">Safe sandbox. Answers revealed at the end, excluded from analytics.</div>
-                            </div>
-                          </label>
-                        </div>
+                          </div>
+                        ) : (
+                          <div className="flex space-x-6">
+                            <label className="flex items-center p-3 border rounded-lg cursor-pointer hover:bg-gray-50 flex-1">
+                              <input
+                                type="radio"
+                                name="purpose"
+                                value="EXAM"
+                                checked={generalData.purpose === 'EXAM' || !generalData.purpose}
+                                onChange={(e) => handleGeneralChange('purpose', e.target.value)}
+                                className="mr-3 h-5 w-5 text-blue-600 focus:ring-blue-500"
+                              />
+                              <div>
+                                <div className="font-medium text-gray-900">Exam (Default)</div>
+                                <div className="text-sm text-gray-500">Real assessment. Impacts growth metrics and competencies.</div>
+                              </div>
+                            </label>
+                            <label className="flex items-center p-3 border rounded-lg cursor-pointer hover:bg-gray-50 flex-1">
+                              <input
+                                type="radio"
+                                name="purpose"
+                                value="PRACTICE"
+                                checked={generalData.purpose === 'PRACTICE'}
+                                onChange={(e) => handleGeneralChange('purpose', e.target.value)}
+                                className="mr-3 h-5 w-5 text-blue-600 focus:ring-blue-500"
+                              />
+                              <div>
+                                <div className="font-medium text-gray-900">Practice</div>
+                                <div className="text-sm text-gray-500">Safe sandbox. Answers revealed at the end, excluded from analytics.</div>
+                              </div>
+                            </label>
+                          </div>
+                        )}
                       </div>
 
                       {/* Subject */}
@@ -1355,7 +1403,7 @@ const EditAssessmentPage: React.FC = () => {
                     <div className="flex items-center justify-end space-x-3 pt-6 border-t">
                       <button
                         type="button"
-                        onClick={() => navigate('/admin', { state: { activeTab: 'configs' } })}
+                        onClick={() => navigate(isTeacherMode ? '/teacher?tab=reports' : '/admin', isTeacherMode ? {} : { state: { activeTab: 'configs' } })}
                         className="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50"
                       >
                         Cancel
@@ -1412,7 +1460,8 @@ const EditAssessmentPage: React.FC = () => {
                             >
                               Refresh Questions
                             </button>
-                            <button
+                            {!isTeacherMode && (
+<button
                               type="button"
                               onClick={() => setShowBlueprintBuilder(!showBlueprintBuilder)}
                               className="flex items-center space-x-2 px-3 py-1.5 text-sm font-medium text-indigo-700 bg-indigo-50 border border-indigo-200 rounded-md hover:bg-indigo-100 transition-colors"
@@ -1420,7 +1469,8 @@ const EditAssessmentPage: React.FC = () => {
                               <Target className="h-4 w-4" />
                               <span>{showBlueprintBuilder ? 'Hide' : 'Show'} Blueprint</span>
                             </button>
-                            {selectedQuestions.length < generalData.questionCount && (
+)}
+                            {!isTeacherMode && selectedQuestions.length < generalData.questionCount && (
                               <button
                                 type="button"
                                 onClick={() => setShowAiGenerator(!showAiGenerator)}
