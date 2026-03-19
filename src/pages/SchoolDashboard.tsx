@@ -6,6 +6,7 @@ import { Grade, Subject, Teacher } from '../types';
 import Navigation from '../components/Navigation';
 import SchoolPerformanceOverviewReportPage from './SchoolPerformanceOverviewReportPage';
 import SchoolGradeWiseReportPage from './SchoolGradeWiseReportPage';
+import SchoolStudentPerformanceReportPage from './SchoolStudentPerformanceReportPage';
 import { 
   Building2, Users, TrendingUp, BarChart3, 
   GraduationCap, FileText, Edit, Trash2, UserPlus, Eye, EyeOff, AlertCircle, Loader2, X, Search
@@ -91,7 +92,7 @@ const SchoolDashboard: React.FC = () => {
   };
 
   const [activeTab, setActiveTab] = useState<'overview' | 'assessments' | 'assessmentList' | 'teachers' | 'students' | 'reports'>(getInitialTab());
-  const [reportsTab, setReportsTab] = useState<'schoolOverview' | 'gradeWise'>('schoolOverview');
+  const [reportsTab, setReportsTab] = useState<'schoolOverview' | 'gradeWise' | 'studentPerformance'>('schoolOverview');
   const [growthSnapshot, setGrowthSnapshot] = useState<any>(null);
   const [loadingSnapshot, setLoadingSnapshot] = useState(false);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
@@ -2497,10 +2498,27 @@ const SchoolDashboard: React.FC = () => {
                   >
                     Grade-wise Performance
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => setReportsTab('studentPerformance')}
+                    className={`px-3 py-2 text-sm rounded-lg border transition-colors ${
+                      reportsTab === 'studentPerformance'
+                        ? 'bg-blue-600 text-white border-blue-600'
+                        : 'bg-white border-gray-300 text-gray-700 hover:bg-gray-50'
+                    }`}
+                  >
+                    Student Performance
+                  </button>
                 </div>
               </div>
 
-              {reportsTab === 'schoolOverview' ? <SchoolPerformanceOverviewReportPage /> : <SchoolGradeWiseReportPage />}
+              {reportsTab === 'schoolOverview' ? (
+                <SchoolPerformanceOverviewReportPage />
+              ) : reportsTab === 'gradeWise' ? (
+                <SchoolGradeWiseReportPage />
+              ) : (
+                <SchoolStudentPerformanceReportPage />
+              )}
             </div>
           )}
           </div>
