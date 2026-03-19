@@ -15,7 +15,8 @@ import {
   getGradeWiseParticipationTrend,
   getGradeWiseSlope,
   getAssignedCompletedTrend,
-  getGradeWiseAssignedBySubject
+  getGradeWiseAssignedBySubject,
+  getStudentPerformanceReport
 } from '../controllers/reportsController.js';
 
 const router = express.Router();
@@ -38,6 +39,7 @@ router.get('/grade-wise/participation-trend', getGradeWiseParticipationTrend);
 router.get('/grade-wise/slope', getGradeWiseSlope);
 router.get('/grade-wise/assigned-by-subject', getGradeWiseAssignedBySubject);
 router.get('/assigned-completed-trend', getAssignedCompletedTrend);
+router.get('/student-performance', getStudentPerformanceReport);
 
 export default router;
 

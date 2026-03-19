@@ -344,25 +344,42 @@ const GradeWisePerformanceReport: React.FC<Props> = ({ summary, scoreTrend, grow
         </div>
 
         <div className="xl:col-span-12">
-          <Card title="Pass rate vs participation (grouped bars)" subtitle="Two bars per grade: Pass% and Participation%.">
+          <Card
+            title="Grade-wise assigned vs completed assessments"
+            subtitle="Grouped bars show assigned vs completed counts per grade (real data)."
+          >
             <div className="h-80">
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart
                   data={rows.map((r) => ({
                     gradeName: r.gradeName,
-                    passRate: r.passRate ?? null,
-                    participationRate: r.participationRate ?? null
+                    assigned: Number(r.assigned || 0),
+                    completed: Number(r.completedAssigned || 0),
+                    completionRate:
+                      Number(r.assigned || 0) > 0 ? Number(((Number(r.completedAssigned || 0) / Number(r.assigned || 0)) * 100).toFixed(1)) : null
                   }))}
                   margin={{ top: 10, right: 16, left: 0, bottom: 6 }}
                 >
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                  <CartesianGrid strokeDasharray="4 4" stroke="#e2e8f0" vertical={false} />
                   <XAxis dataKey="gradeName" tick={{ fontSize: 11 }} />
-                  <YAxis domain={[0, 100]} tick={{ fontSize: 11 }} />
-                  <Tooltip />
+                  <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
+                  <Tooltip
+                    content={({ active, payload, label }: any) => {
+                      if (!active || !payload?.length) return null;
+                      const p = payload[0]?.payload || {};
+                      return (
+                        <div className="bg-white border border-gray-200 rounded-lg px-3 py-2 text-xs shadow-sm">
+                          <div className="font-semibold text-gray-900">{label}</div>
+                          <div className="text-gray-700">Assigned: {Number(p.assigned || 0)}</div>
+                          <div className="text-gray-700">Completed: {Number(p.completed || 0)}</div>
+                          <div className="text-gray-700">Completion rate: {p.completionRate == null ? '—' : `${Number(p.completionRate).toFixed(1)}%`}</div>
+                        </div>
+                      );
+                    }}
+                  />
                   <Legend />
-                  <Bar dataKey="passRate" name="Pass %" fill={COLORS.green} radius={[6, 6, 0, 0]} />
-                  <Bar dataKey="participationRate" name="Participation %" fill={COLORS.blue} radius={[6, 6, 0, 0]} />
-                  <ReferenceLine y={60} stroke={COLORS.red} strokeDasharray="4 4" />
+                  <Bar dataKey="assigned" name="Assigned" fill="#93c5fd" radius={[10, 10, 0, 0]} />
+                  <Bar dataKey="completed" name="Completed" fill="#34d399" radius={[10, 10, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
             </div>

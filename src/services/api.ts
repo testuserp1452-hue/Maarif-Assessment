@@ -1231,6 +1231,31 @@ export const reportsAPI = {
     const q = params.toString();
     const response = await api.get(`/reports/assigned-completed-trend${q ? `?${q}` : ''}`);
     return response.data;
+  },
+  getStudentPerformanceReport: async (filters?: {
+    academicYear?: string | number;
+    term?: string;
+    gradeId?: string | number;
+    subjectId?: string | number;
+    teacherId?: string | number;
+    startDate?: string;
+    endDate?: string;
+    studentId?: string | number;
+    schoolId?: number;
+  }) => {
+    const params = new URLSearchParams();
+    if (filters?.academicYear != null) params.set('academicYear', String(filters.academicYear));
+    if (filters?.term) params.set('term', filters.term);
+    if (filters?.gradeId != null) params.set('gradeId', String(filters.gradeId));
+    if (filters?.subjectId != null) params.set('subjectId', String(filters.subjectId));
+    if (filters?.teacherId != null) params.set('teacherId', String(filters.teacherId));
+    if (filters?.startDate) params.set('startDate', filters.startDate);
+    if (filters?.endDate) params.set('endDate', filters.endDate);
+    if (filters?.studentId != null) params.set('studentId', String(filters.studentId));
+    if (filters?.schoolId != null) params.set('schoolId', String(filters.schoolId));
+    const q = params.toString();
+    const response = await api.get(`/reports/student-performance${q ? `?${q}` : ''}`);
+    return response.data;
   }
 };
 

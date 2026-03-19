@@ -36,7 +36,7 @@ export const getSchoolDashboard = async (req, res) => {
         COUNT(DISTINCT sub.id) AS total_subjects
       FROM schools s
       LEFT JOIN users u ON s.id = u.school_id AND u.role = 'student'
-      LEFT JOIN assessments a ON u.id = a.student_id AND (a.purpose IS NULL OR a.purpose = 'EXAM')
+      LEFT JOIN assessments a ON u.id = a.student_id
       LEFT JOIN grades g ON u.grade_id = g.id
       LEFT JOIN subjects sub ON a.subject_id = sub.id
       WHERE s.id = ?
@@ -53,7 +53,7 @@ export const getSchoolDashboard = async (req, res) => {
       FROM schools s
       LEFT JOIN users u ON s.id = u.school_id AND u.role = 'student'
       LEFT JOIN grades g ON u.grade_id = g.id
-      LEFT JOIN assessments a ON u.id = a.student_id AND a.rit_score IS NOT NULL AND (a.purpose IS NULL OR a.purpose = 'EXAM')
+      LEFT JOIN assessments a ON u.id = a.student_id AND a.rit_score IS NOT NULL
       WHERE s.id = ?
       GROUP BY g.id, g.display_name
       ORDER BY COALESCE(g.grade_level, 999), g.display_name
@@ -69,7 +69,7 @@ export const getSchoolDashboard = async (req, res) => {
         COUNT(DISTINCT u.id) as student_count
       FROM schools s
       JOIN users u ON s.id = u.school_id AND u.role = 'student'
-      JOIN assessments a ON u.id = a.student_id AND a.rit_score IS NOT NULL AND (a.purpose IS NULL OR a.purpose = 'EXAM')
+      JOIN assessments a ON u.id = a.student_id AND a.rit_score IS NOT NULL
       JOIN subjects sub ON a.subject_id = sub.id
       WHERE s.id = ?
       GROUP BY sub.id, sub.name
@@ -96,7 +96,6 @@ export const getSchoolDashboard = async (req, res) => {
       JOIN grades g ON a.grade_id = g.id
       WHERE s.id = ? 
         AND a.rit_score IS NOT NULL
-        AND (a.purpose IS NULL OR a.purpose = 'EXAM')
       ORDER BY a.date_taken DESC
       LIMIT 20
     `, [schoolId]);

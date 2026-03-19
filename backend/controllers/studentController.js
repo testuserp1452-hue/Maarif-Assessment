@@ -481,7 +481,6 @@ export const startAssessment = async (req, res) => {
          AND subject_id = ? 
          AND year = ? 
          AND rit_score IS NOT NULL
-         AND (purpose IS NULL OR purpose = 'EXAM')
        ORDER BY date_taken DESC 
        LIMIT 1`,
       [studentId, subjectId, currentYear]
@@ -1641,7 +1640,6 @@ export const getAssessmentResults = async (req, res) => {
         u.first_name,
         u.last_name,
         u.username,
-        a.purpose,
         a.archetype,
         a.archetype_description
       FROM assessments a
@@ -1669,7 +1667,6 @@ export const getAssessmentResults = async (req, res) => {
       AND subject_id = ? 
       AND id != ? 
       AND rit_score IS NOT NULL
-      AND (purpose IS NULL OR purpose = 'EXAM')
       ORDER BY year DESC, 
         CASE assessment_period 
           WHEN 'BOY' THEN 1 
@@ -2034,7 +2031,7 @@ export const getAssessmentResults = async (req, res) => {
         dateTaken: assessment.date_taken,
         duration: assessment.duration_minutes,
         mode: assessment.assessment_mode || 'Adaptive',
-        purpose: assessment.purpose || 'EXAM',
+        purpose: 'EXAM',
         archetype: assessment.archetype,
         archetypeDescription: assessment.archetype_description
       },
@@ -2565,7 +2562,6 @@ export const getGrowthOverTime = async (req, res) => {
         SELECT id, assessment_period, year, rit_score, date_taken
         FROM assessments 
         WHERE student_id = ? AND subject_id = ? AND rit_score IS NOT NULL
-        AND (purpose IS NULL OR purpose = 'EXAM')
         ORDER BY year DESC, assessment_period DESC, date_taken DESC
       `, [studentId, subjectId]);
       
@@ -2593,7 +2589,6 @@ export const getGrowthOverTime = async (req, res) => {
           WHERE student_id = ? 
           AND subject_id = ? 
           AND rit_score IS NOT NULL
-          AND (purpose IS NULL OR purpose = 'EXAM')
         ) ranked
         WHERE rn = 1
         ORDER BY year ASC, 
@@ -2616,7 +2611,6 @@ export const getGrowthOverTime = async (req, res) => {
       JOIN users u ON a.student_id = u.id
       WHERE a.subject_id = ? 
       AND a.rit_score IS NOT NULL
-      AND (a.purpose IS NULL OR a.purpose = 'EXAM')
       AND u.school_id = ?
       AND u.grade_id = ?
       GROUP BY a.assessment_period, a.year
@@ -2756,7 +2750,7 @@ export const getAvailableSubjects = async (req, res) => {
 export const getDashboardData = async (req, res) => {
   try {
     const studentId = req.user.id;
-    const { term, purpose } = req.query; // purpose: EXAM | PRACTICE | ALL (default EXAM)
+    const { term } = req.query;
 
     let query = `
       SELECT 
@@ -2768,7 +2762,6 @@ export const getDashboardData = async (req, res) => {
         a.date_taken,
         a.year,
         a.assignment_id,
-        a.purpose,
         s.id as subject_id,
         s.name as subject_name,
         ass.name as assignment_name
@@ -2780,18 +2773,6 @@ export const getDashboardData = async (req, res) => {
     `;
 
     const params = [studentId];
-
-    // Purpose filter (default EXAM to preserve existing behavior)
-    const normalizedPurpose = (purpose || 'EXAM').toString().toUpperCase();
-    if (normalizedPurpose === 'PRACTICE') {
-      query += ` AND a.purpose = 'PRACTICE'`;
-    } else if (normalizedPurpose === 'ALL') {
-      // include both EXAM and PRACTICE (and NULL for backward compatibility)
-      query += ` AND (a.purpose IS NULL OR a.purpose IN ('EXAM','PRACTICE'))`;
-    } else {
-      // EXAM
-      query += ` AND (a.purpose IS NULL OR a.purpose = 'EXAM')`;
-    }
 
     // Add term filter if provided (format: "Winter 2016-2017")
     if (term) {
@@ -2848,7 +2829,6 @@ export const getAvailableTerms = async (req, res) => {
       FROM assessments a
       WHERE a.student_id = ? 
         AND a.rit_score IS NOT NULL
-        AND (a.purpose IS NULL OR a.purpose = 'EXAM')
       ORDER BY a.year DESC, 
         CASE a.assessment_period 
           WHEN 'Fall' THEN 1 
@@ -2881,7 +2861,7 @@ export const getCompetencyScores = async (req, res) => {
 
     // Verify the assessment belongs to the student
     const assessmentCheck = await executeQuery(
-      'SELECT id, purpose FROM assessments WHERE id = ? AND student_id = ?',
+      'SELECT id FROM assessments WHERE id = ? AND student_id = ?',
       [assessmentId, studentId]
     );
 
@@ -2890,11 +2870,6 @@ export const getCompetencyScores = async (req, res) => {
         error: 'Assessment not found',
         code: 'ASSESSMENT_NOT_FOUND'
       });
-    }
-
-    // PRACTICE attempts do not have competency analytics
-    if ((assessmentCheck[0].purpose || 'EXAM') === 'PRACTICE') {
-      return res.json([]);
     }
 
     // Get competency scores for this assessment (include parent_id for hierarchy)

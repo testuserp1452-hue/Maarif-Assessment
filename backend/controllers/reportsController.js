@@ -30,8 +30,7 @@ function buildSubmissionsWhere({ schoolId, academicYear, term, gradeId, subjectI
   where.push('u.school_id = ?');
   params.push(schoolId);
   where.push('a.rit_score IS NOT NULL');
-  // EXAM-only: practice attempts must not appear in existing reports
-  where.push("(a.purpose IS NULL OR a.purpose = 'EXAM')");
+  // Note: some deployments don't have assessments.purpose; keep filters schema-safe.
 
   if (normalize(gradeId) && gradeId !== 'all') {
     where.push('u.grade_id = ?');
@@ -61,6 +60,44 @@ function buildSubmissionsWhere({ schoolId, academicYear, term, gradeId, subjectI
     params.push(endDate);
   }
 
+  return { clause: `WHERE ${where.join(' AND ')}`, params };
+}
+
+function buildAssignmentsWhere({ schoolId, academicYear, term, gradeId, subjectId, teacherId, startDate, endDate }) {
+  const where = [];
+  const params = [];
+  where.push("u.role = 'student'");
+  where.push('u.school_id = ?');
+  params.push(schoolId);
+  if (normalize(gradeId) && gradeId !== 'all') {
+    where.push('u.grade_id = ?');
+    params.push(Number(gradeId));
+  }
+  if (normalize(subjectId) && subjectId !== 'all') {
+    where.push('asg.subject_id = ?');
+    params.push(Number(subjectId));
+  }
+  if (normalize(term) && term !== 'all') {
+    where.push('asg.assessment_period = ?');
+    params.push(String(term));
+  }
+  if (normalize(academicYear) && academicYear !== 'all') {
+    where.push('(asg.year = ? OR YEAR(asg.start_date) = ?)');
+    params.push(Number(academicYear));
+    params.push(Number(academicYear));
+  }
+  if (normalize(teacherId) && teacherId !== 'all') {
+    where.push('asg.created_by = ?');
+    params.push(Number(teacherId));
+  }
+  if (normalize(startDate)) {
+    where.push('asg.start_date >= ?');
+    params.push(startDate);
+  }
+  if (normalize(endDate)) {
+    where.push('asg.start_date <= ?');
+    params.push(endDate);
+  }
   return { clause: `WHERE ${where.join(' AND ')}`, params };
 }
 
@@ -171,7 +208,6 @@ export async function getSchoolOverviewSummary(req, res) {
       WHERE u.role = 'student'
         AND u.school_id = ?
         AND a.rit_score IS NOT NULL
-        AND (a.purpose IS NULL OR a.purpose = 'EXAM')
         AND a.assignment_id IS NOT NULL
         AND (? = 'all' OR u.grade_id = ?)
         AND (? = 'all' OR a.subject_id = ?)
@@ -797,6 +833,9 @@ export async function getGradeWiseSummary(req, res) {
       const scoreMedian = scores.length ? quantile(scores, 0.5) : null;
       const scoreQ3 = scores.length ? quantile(scores, 0.75) : null;
       const scoreMax = scores.length ? quantile(scores, 0.98) : null;
+      const distHigh = scores.filter((v) => v > 80).length;
+      const distMedium = scores.filter((v) => v >= 60 && v <= 80).length;
+      const distLow = scores.filter((v) => v < 60).length;
 
       const growth = growthMap.has(gid) ? growthMap.get(gid) : null;
       const growthNorm = growth == null ? null : Math.max(0, Math.min(100, ((Number(growth) + 5) / 15) * 100));
@@ -816,6 +855,7 @@ export async function getGradeWiseSummary(req, res) {
         participationRate,
         completionRate,
         growth,
+        distribution: { high: distHigh, medium: distMedium, low: distLow },
         scoreMin,
         scoreQ1,
         scoreMedian,
@@ -1174,5 +1214,434 @@ export async function getGradeWiseAssignedBySubject(req, res) {
   } catch (e) {
     console.error('getGradeWiseAssignedBySubject error:', e);
     res.status(500).json({ error: 'Failed to fetch grade-wise assigned-by-subject' });
+  }
+}
+
+// GET /api/reports/student-performance
+// Advanced student analytics for school admins (charts-only UI).
+// Optional: pass studentId to fetch drill-down detail bundle.
+export async function getStudentPerformanceReport(req, res) {
+  try {
+    const schoolId = getSchoolId(req);
+    if (!schoolId) return res.status(400).json({ error: 'schoolId is required' });
+
+    const {
+      academicYear = 'all',
+      term = 'all',
+      gradeId = 'all',
+      subjectId = 'all',
+      teacherId = 'all',
+      startDate,
+      endDate,
+      studentId
+    } = req.query;
+
+    const subs = buildSubmissionsWhere({ schoolId, academicYear, term, gradeId, subjectId, startDate, endDate });
+    const asg = buildAssignmentsWhere({ schoolId, academicYear, term, gradeId, subjectId, teacherId, startDate, endDate });
+
+    // Base student rows (capped to 1200 for safety)
+    const students = await executeQuery(
+      `
+      SELECT
+        u.id AS studentId,
+        u.first_name,
+        u.last_name,
+        u.username,
+        u.grade_id AS gradeId,
+        g.display_name AS gradeName
+      FROM users u
+      LEFT JOIN grades g ON g.id = u.grade_id
+      WHERE u.role='student'
+        AND u.school_id = ?
+        AND (? = 'all' OR u.grade_id = ?)
+      ORDER BY COALESCE(g.grade_level, 999), g.display_name, u.last_name, u.first_name
+      LIMIT 1200
+      `,
+      [schoolId, gradeId, Number(gradeId || 0)]
+    );
+
+    // Completed assessments summary per student
+    const completed = await executeQuery(
+      `
+      SELECT
+        a.student_id AS studentId,
+        COUNT(*) AS completedAssessments,
+        AVG((a.correct_answers / NULLIF(a.total_questions,0)) * 100) AS avgScore,
+        AVG(a.rit_score) AS avgRit,
+        MIN(a.rit_score) AS minRit,
+        MAX(a.rit_score) AS maxRit,
+        AVG(a.duration_minutes) AS avgDuration
+      FROM assessments a
+      JOIN users u ON u.id = a.student_id
+      ${subs.clause}
+      GROUP BY a.student_id
+      `,
+      subs.params
+    );
+    const completedByStudent = new Map(completed.map((r) => [Number(r.studentId), r]));
+
+    // Assigned/started/completed funnel per student (assignment-scoped)
+    const funnel = await executeQuery(
+      `
+      SELECT
+        u.id AS studentId,
+        COUNT(DISTINCT ast.assignment_id) AS assigned,
+        COUNT(DISTINCT CASE WHEN a0.id IS NOT NULL THEN ast.assignment_id END) AS started,
+        COUNT(DISTINCT CASE WHEN a1.id IS NOT NULL THEN ast.assignment_id END) AS completed
+      FROM assignment_students ast
+      JOIN users u ON u.id = ast.student_id
+      JOIN assignments asg ON asg.id = ast.assignment_id
+      LEFT JOIN assessments a0 ON a0.assignment_id = ast.assignment_id AND a0.student_id = u.id
+      LEFT JOIN assessments a1 ON a1.assignment_id = ast.assignment_id AND a1.student_id = u.id AND a1.rit_score IS NOT NULL
+      ${asg.clause}
+      GROUP BY u.id
+      `,
+      asg.params
+    );
+    const funnelByStudent = new Map(funnel.map((r) => [Number(r.studentId), r]));
+
+    // Competency mastery per student (overall %) using assessment_responses, limited to selected filters.
+    const mastery = await executeQuery(
+      `
+      SELECT
+        a.student_id AS studentId,
+        (SUM(CASE WHEN ar.is_correct = 1 THEN 1 ELSE 0 END) / NULLIF(COUNT(*),0)) * 100 AS masteryPct
+      FROM assessment_responses ar
+      JOIN assessments a ON a.id = ar.assessment_id
+      JOIN users u ON u.id = a.student_id
+      ${subs.clause}
+      GROUP BY a.student_id
+      `,
+      subs.params
+    );
+    const masteryByStudent = new Map(mastery.map((r) => [Number(r.studentId), Number(r.masteryPct || 0)]));
+
+    // Build table rows
+    const rows = students.map((s) => {
+      const sid = Number(s.studentId);
+      const c = completedByStudent.get(sid) || {};
+      const f = funnelByStudent.get(sid) || {};
+      const assignedN = Number(f.assigned || 0);
+      const completedN = Number(f.completed || 0);
+      const participation = assignedN > 0 ? (completedN / assignedN) * 100 : null;
+      const avgScore = c.avgScore == null ? null : Number(Number(c.avgScore).toFixed(2));
+      const avgRit = c.avgRit == null ? null : Number(Number(c.avgRit).toFixed(2));
+      const growth = c.maxRit == null || c.minRit == null ? null : Number(Number(c.maxRit - c.minRit).toFixed(2));
+      const masteryPct = masteryByStudent.has(sid) ? Number(Number(masteryByStudent.get(sid)).toFixed(2)) : null;
+
+      let band = 'Low';
+      if (avgScore != null && growth != null && avgScore > 80 && growth > 4) band = 'High';
+      else if (avgScore != null && avgScore >= 60) band = 'Medium';
+      else if (growth != null && growth < 0) band = 'Low';
+
+      return {
+        studentId: sid,
+        name: `${s.first_name || ''} ${s.last_name || ''}`.trim() || s.username,
+        gradeId: s.gradeId == null ? null : Number(s.gradeId),
+        gradeName: s.gradeName || null,
+        avgScore,
+        rit: avgRit,
+        growth,
+        participation,
+        competencyMastery: masteryPct,
+        completedAssessments: Number(c.completedAssessments || 0),
+        assignedAssessments: assignedN,
+        startedAssessments: Number(f.started || 0),
+        performanceTag: band
+      };
+    });
+
+    // Distribution buckets for histogram
+    const buckets = [
+      { label: '0–40', lo: 0, hi: 40 },
+      { label: '40–60', lo: 40, hi: 60 },
+      { label: '60–75', lo: 60, hi: 75 },
+      { label: '75–90', lo: 75, hi: 90 },
+      { label: '90–100', lo: 90, hi: 100.0001 }
+    ];
+    const histogram = buckets.map((b) => ({
+      bucket: b.label,
+      count: rows.filter((r) => r.avgScore != null && r.avgScore >= b.lo && r.avgScore < b.hi).length
+    }));
+
+    // Box plot stats across student avgScore
+    const scores = rows.map((r) => r.avgScore).filter((v) => v != null).map((v) => Number(v)).sort((a, b) => a - b);
+    const q = (p) => {
+      if (!scores.length) return null;
+      const idx = (scores.length - 1) * p;
+      const lo = Math.floor(idx);
+      const hi = Math.ceil(idx);
+      if (lo === hi) return scores[lo];
+      const w = idx - lo;
+      return scores[lo] * (1 - w) + scores[hi] * w;
+    };
+    const box = {
+      min: scores.length ? scores[0] : null,
+      q1: q(0.25),
+      median: q(0.5),
+      q3: q(0.75),
+      max: scores.length ? scores[scores.length - 1] : null
+    };
+
+    // Participation donut (completed vs missed, assignment-scoped)
+    const totalAssigned = rows.reduce((acc, r) => acc + Number(r.assignedAssessments || 0), 0);
+    const totalCompleted = rows.reduce((acc, r) => acc + Number(r.completedAssessments ? Math.min(r.completedAssessments, r.assignedAssessments || 0) : 0), 0);
+    const participationDonut = [
+      { name: 'Completed', value: totalCompleted },
+      { name: 'Missed', value: Math.max(0, totalAssigned - totalCompleted) }
+    ];
+
+    // Funnel aggregated
+    const funnelAgg = {
+      assigned: rows.reduce((acc, r) => acc + Number(r.assignedAssessments || 0), 0),
+      started: rows.reduce((acc, r) => acc + Number(r.startedAssessments || 0), 0),
+      completed: rows.reduce((acc, r) => acc + Number(r.completedAssessments || 0), 0)
+    };
+
+    // Time spent vs score (scatter) from assessments
+    const timeSpent = await executeQuery(
+      `
+      SELECT
+        a.student_id AS studentId,
+        a.duration_minutes AS minutes,
+        ((a.correct_answers / NULLIF(a.total_questions,0)) * 100) AS scorePct
+      FROM assessments a
+      JOIN users u ON u.id = a.student_id
+      ${subs.clause}
+        AND a.duration_minutes IS NOT NULL
+      LIMIT 5000
+      `,
+      subs.params
+    );
+    const timeSpentScatter = timeSpent
+      .map((r) => ({ studentId: Number(r.studentId), minutes: Number(r.minutes || 0), score: r.scorePct == null ? null : Number(Number(r.scorePct).toFixed(2)) }))
+      .filter((r) => r.score != null);
+
+    // Student segmentation pie
+    const seg = { High: 0, Medium: 0, Low: 0 };
+    rows.forEach((r) => {
+      if (r.performanceTag === 'High') seg.High += 1;
+      else if (r.performanceTag === 'Medium') seg.Medium += 1;
+      else seg.Low += 1;
+    });
+    const segmentationPie = [
+      { name: 'High Performer', value: seg.High },
+      { name: 'Average Performer', value: seg.Medium },
+      { name: 'At Risk', value: seg.Low }
+    ];
+
+    // Trend points for top 10 students (monthly avg score)
+    const top10 = rows
+      .filter((r) => r.avgScore != null)
+      .slice()
+      .sort((a, b) => Number(b.avgScore || -Infinity) - Number(a.avgScore || -Infinity))
+      .slice(0, 10);
+    const topIds = top10.map((r) => r.studentId);
+    let topTrend = [];
+    if (topIds.length) {
+      const placeholders = topIds.map(() => '?').join(',');
+      const trendRows = await executeQuery(
+        `
+        SELECT
+          a.student_id AS studentId,
+          DATE_FORMAT(a.date_taken, '%Y-%m-01') AS month,
+          AVG((a.correct_answers / NULLIF(a.total_questions,0)) * 100) AS avg_score
+        FROM assessments a
+        JOIN users u ON u.id = a.student_id
+        ${subs.clause}
+          AND a.student_id IN (${placeholders})
+        GROUP BY a.student_id, DATE_FORMAT(a.date_taken, '%Y-%m-01')
+        ORDER BY month ASC
+        `,
+        [...subs.params, ...topIds]
+      );
+      const byMonth = new Map();
+      for (const r of trendRows) {
+        const m = String(r.month);
+        if (!byMonth.has(m)) byMonth.set(m, { month: m });
+        byMonth.get(m)[`s${Number(r.studentId)}`] = r.avg_score == null ? null : Number(Number(r.avg_score).toFixed(2));
+      }
+      topTrend = Array.from(byMonth.values()).sort((a, b) => String(a.month).localeCompare(String(b.month)));
+    }
+
+    // Heatmap: top competencies by attempts (limit to 12) and top students (limit 60)
+    const topStudents = rows
+      .slice()
+      .sort((a, b) => Number(b.completedAssessments || 0) - Number(a.completedAssessments || 0))
+      .slice(0, 60);
+    const topStudentIds = topStudents.map((r) => r.studentId);
+
+    let competencies = [];
+    let heatmap = [];
+    if (topStudentIds.length) {
+      const placeholders = topStudentIds.map(() => '?').join(',');
+      const topComps = await executeQuery(
+        `
+        SELECT
+          c.id AS competencyId,
+          c.code,
+          c.name,
+          COUNT(*) AS attempted
+        FROM assessment_responses ar
+        JOIN assessments a ON a.id = ar.assessment_id
+        JOIN users u ON u.id = a.student_id
+        JOIN questions q ON q.id = ar.question_id
+        JOIN questions_competencies qc ON qc.question_id = q.id
+        JOIN competencies c ON c.id = qc.competency_id
+        ${subs.clause}
+          AND a.student_id IN (${placeholders})
+        GROUP BY c.id, c.code, c.name
+        ORDER BY attempted DESC
+        LIMIT 12
+        `,
+        [...subs.params, ...topStudentIds]
+      );
+      competencies = topComps.map((c) => ({ competencyId: Number(c.competencyId), code: c.code, name: c.name }));
+      if (competencies.length) {
+        const compIds = competencies.map((c) => c.competencyId);
+        const compPh = compIds.map(() => '?').join(',');
+        const masteryCells = await executeQuery(
+          `
+          SELECT
+            a.student_id AS studentId,
+            qc.competency_id AS competencyId,
+            (SUM(CASE WHEN ar.is_correct = 1 THEN 1 ELSE 0 END) / NULLIF(COUNT(*),0)) * 100 AS masteryPct
+          FROM assessment_responses ar
+          JOIN assessments a ON a.id = ar.assessment_id
+          JOIN users u ON u.id = a.student_id
+          JOIN questions q ON q.id = ar.question_id
+          JOIN questions_competencies qc ON qc.question_id = q.id
+          ${subs.clause}
+            AND a.student_id IN (${placeholders})
+            AND qc.competency_id IN (${compPh})
+          GROUP BY a.student_id, qc.competency_id
+          `,
+          [...subs.params, ...topStudentIds, ...compIds]
+        );
+        heatmap = masteryCells.map((r) => ({
+          studentId: Number(r.studentId),
+          competencyId: Number(r.competencyId),
+          masteryPct: r.masteryPct == null ? null : Number(Number(r.masteryPct).toFixed(2))
+        }));
+      }
+    }
+
+    // Drill-down bundle (optional)
+    let drilldown = null;
+    if (normalize(studentId)) {
+      const sid = Number(studentId);
+      const belongs = await executeQuery(`SELECT id FROM users WHERE id = ? AND role='student' AND school_id = ?`, [sid, schoolId]);
+      if (belongs.length) {
+        const detailSubs = buildSubmissionsWhere({ schoolId, academicYear, term, gradeId: 'all', subjectId, startDate, endDate });
+        // growth over time by term
+        const growthLine = await executeQuery(
+          `
+          SELECT a.assessment_period AS term, AVG(a.rit_score) AS rit, AVG((a.correct_answers/NULLIF(a.total_questions,0))*100) AS score
+          FROM assessments a
+          JOIN users u ON u.id = a.student_id
+          ${detailSubs.clause}
+            AND a.student_id = ?
+            AND a.assessment_period IN ('BOY','MOY','EOY')
+          GROUP BY a.assessment_period
+          `,
+          [...detailSubs.params, sid]
+        );
+        const byTerm = new Map([['BOY', { term: 'BOY', rit: null, score: null }], ['MOY', { term: 'MOY', rit: null, score: null }], ['EOY', { term: 'EOY', rit: null, score: null }]]);
+        growthLine.forEach((r) => {
+          byTerm.set(String(r.term), { term: String(r.term), rit: r.rit == null ? null : Number(Number(r.rit).toFixed(2)), score: r.score == null ? null : Number(Number(r.score).toFixed(2)) });
+        });
+        const ordered = ['BOY', 'MOY', 'EOY'].map((t) => byTerm.get(t));
+
+        // waterfall contributions (ordered assessments by date, compute delta rit)
+        const wf = await executeQuery(
+          `
+          SELECT a.id, a.date_taken AS dateTaken, a.rit_score AS rit
+          FROM assessments a
+          JOIN users u ON u.id = a.student_id
+          ${detailSubs.clause}
+            AND a.student_id = ?
+          ORDER BY a.date_taken ASC, a.id ASC
+          LIMIT 30
+          `,
+          [...detailSubs.params, sid]
+        );
+        let prev = null;
+        const waterfall = wf
+          .filter((r) => r.rit != null)
+          .map((r) => {
+            const cur = Number(r.rit);
+            const delta = prev == null ? 0 : cur - prev;
+            prev = cur;
+            return { id: Number(r.id), label: String(r.dateTaken).slice(0, 10), delta: Number(delta.toFixed(2)), rit: cur };
+          });
+
+        // radar competencies: reuse heatmap competencies if available, else top 8 for this student
+        let radar = [];
+        const radarComps = competencies?.length
+          ? competencies.slice(0, 8)
+          : await executeQuery(
+              `
+              SELECT c.id AS competencyId, c.code, c.name, COUNT(*) AS attempted
+              FROM assessment_responses ar
+              JOIN assessments a ON a.id = ar.assessment_id
+              JOIN users u ON u.id = a.student_id
+              JOIN questions q ON q.id = ar.question_id
+              JOIN questions_competencies qc ON qc.question_id = q.id
+              JOIN competencies c ON c.id = qc.competency_id
+              ${detailSubs.clause}
+                AND a.student_id = ?
+              GROUP BY c.id, c.code, c.name
+              ORDER BY attempted DESC
+              LIMIT 8
+              `,
+              [...detailSubs.params, sid]
+            );
+        const radarIds = radarComps.map((c) => Number(c.competencyId));
+        if (radarIds.length) {
+          const compPh = radarIds.map(() => '?').join(',');
+          const radarRows = await executeQuery(
+            `
+            SELECT qc.competency_id AS competencyId,
+              (SUM(CASE WHEN ar.is_correct = 1 THEN 1 ELSE 0 END) / NULLIF(COUNT(*),0)) * 100 AS masteryPct
+            FROM assessment_responses ar
+            JOIN assessments a ON a.id = ar.assessment_id
+            JOIN users u ON u.id = a.student_id
+            JOIN questions q ON q.id = ar.question_id
+            JOIN questions_competencies qc ON qc.question_id = q.id
+            ${detailSubs.clause}
+              AND a.student_id = ?
+              AND qc.competency_id IN (${compPh})
+            GROUP BY qc.competency_id
+            `,
+            [...detailSubs.params, sid, ...radarIds]
+          );
+          const m = new Map(radarRows.map((r) => [Number(r.competencyId), Number(r.masteryPct || 0)]));
+          radar = radarComps.map((c) => ({
+            competency: c.code || c.name,
+            mastery: Number(Number(m.get(Number(c.competencyId)) || 0).toFixed(2))
+          }));
+        }
+
+        drilldown = { studentId: sid, growthLine: ordered, waterfall, radar };
+      }
+    }
+
+    res.json({
+      meta: { schoolId, filters: { academicYear, term, gradeId, subjectId, teacherId, startDate: normalize(startDate), endDate: normalize(endDate) } },
+      rows,
+      histogram,
+      box,
+      participationDonut,
+      funnel: funnelAgg,
+      timeSpentScatter,
+      segmentationPie,
+      topTrend,
+      topStudents: top10.map((r) => ({ studentId: r.studentId, name: r.name })),
+      heatmap: { students: topStudents.map((s) => ({ studentId: s.studentId, name: s.name, gradeName: s.gradeName })), competencies, cells: heatmap },
+      drilldown
+    });
+  } catch (e) {
+    console.error('getStudentPerformanceReport error:', e);
+    res.status(500).json({ error: 'Failed to fetch student performance report' });
   }
 }
