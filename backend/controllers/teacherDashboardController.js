@@ -1648,17 +1648,27 @@ export const createTeacherAssignment = async (req, res) => {
     const generalGradeId = req.body.general.gradeId != null ? Number(req.body.general.gradeId) : null;
     const generalSubjectId = req.body.general.subjectId != null ? Number(req.body.general.subjectId) : null;
 
+    if (generalSubjectId == null || Number.isNaN(generalSubjectId)) {
+      return res.status(400).json({ error: 'Subject is required' });
+    }
+
     if (!user.school_id || !allowedGradeIds.length || generalGradeId == null || !allowedGradeIds.includes(generalGradeId)) {
       return res.status(403).json({ error: 'Access denied: grade scope' });
     }
 
-    // Subject must be configured for the chosen grade.
-    const subjectAllowed = await executeQuery(
+    // Subject must be configured for the chosen grade OR have questions in question bank for the same subject+grade.
+    const subjectAllowedByConfig = await executeQuery(
       'SELECT 1 FROM assessment_configurations WHERE subject_id = ? AND grade_id = ? LIMIT 1',
       [generalSubjectId, generalGradeId]
     );
-    if (subjectAllowed.length === 0) {
-      return res.status(403).json({ error: 'Access denied: subject scope' });
+    if (subjectAllowedByConfig.length === 0) {
+      const subjectAllowedByQuestions = await executeQuery(
+        'SELECT 1 FROM questions WHERE subject_id = ? AND grade_id = ? LIMIT 1',
+        [generalSubjectId, generalGradeId]
+      );
+      if (subjectAllowedByQuestions.length === 0) {
+        return res.status(403).json({ error: 'Access denied: subject scope' });
+      }
     }
 
     // Filter grade selection to teacher-allowed grades (or default to general grade).
@@ -1814,16 +1824,26 @@ export const updateTeacherAssignment = async (req, res) => {
     const generalGradeId = req.body.general.gradeId != null ? Number(req.body.general.gradeId) : null;
     const generalSubjectId = req.body.general.subjectId != null ? Number(req.body.general.subjectId) : null;
 
+    if (generalSubjectId == null || Number.isNaN(generalSubjectId)) {
+      return res.status(400).json({ error: 'Subject is required' });
+    }
+
     if (!user.school_id || !allowedGradeIds.length || generalGradeId == null || !allowedGradeIds.includes(generalGradeId)) {
       return res.status(403).json({ error: 'Access denied: grade scope' });
     }
 
-    const subjectAllowed = await executeQuery(
+    const subjectAllowedByConfig = await executeQuery(
       'SELECT 1 FROM assessment_configurations WHERE subject_id = ? AND grade_id = ? LIMIT 1',
       [generalSubjectId, generalGradeId]
     );
-    if (subjectAllowed.length === 0) {
-      return res.status(403).json({ error: 'Access denied: subject scope' });
+    if (subjectAllowedByConfig.length === 0) {
+      const subjectAllowedByQuestions = await executeQuery(
+        'SELECT 1 FROM questions WHERE subject_id = ? AND grade_id = ? LIMIT 1',
+        [generalSubjectId, generalGradeId]
+      );
+      if (subjectAllowedByQuestions.length === 0) {
+        return res.status(403).json({ error: 'Access denied: subject scope' });
+      }
     }
 
     const selectedGrades = Array.isArray(req.body.assign.selectedGrades)

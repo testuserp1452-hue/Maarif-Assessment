@@ -592,6 +592,7 @@ const CreateAssessmentPage: React.FC = () => {
             last_name: s.last_name ?? s.lastName ?? '',
             grade_id: s.grade_id ?? s.gradeId ?? s.grade?.id ?? null,
             grade_name: s.grade_name ?? s.gradeName ?? s.grade?.name ?? null,
+            school_id: s.school_id ?? s.schoolId ?? (user?.school_id != null ? Number(user.school_id) : null),
             school_name: s.school_name ?? s.schoolName ?? schoolsData.find((sch: any) => Number(sch.id) === Number(user?.school_id))?.name ?? null
           }))
         : rawStudentsList;
@@ -800,8 +801,11 @@ const CreateAssessmentPage: React.FC = () => {
       
       setCreatedAssignmentId(assignmentId);
       
-      // Navigate to AssessmentConfigList instead of assign step
-      navigate('/admin', { state: { activeTab: 'configs' } });
+      // Navigate to role-appropriate dashboard area
+      navigate(
+        isTeacherMode ? '/teacher?tab=reports' : '/admin',
+        isTeacherMode ? {} : { state: { activeTab: 'configs' } }
+      );
       
     } catch (error: any) {
       console.error('Error creating draft assessment:', error);
@@ -925,7 +929,7 @@ const CreateAssessmentPage: React.FC = () => {
         };
 
         console.log('Activating draft assignment with data:', assignmentData);
-        await assignmentsAPI.update(createdAssignmentId, assignmentData);
+        await (isTeacherMode ? teacherDashboardAPI.updateAssignment : assignmentsAPI.update)(createdAssignmentId, assignmentData);
       } else {
         // Create new assignment (direct creation without draft)
         const assignmentData = {
@@ -956,7 +960,10 @@ const CreateAssessmentPage: React.FC = () => {
       
       setShowSuccessPopup(true);
       setTimeout(() => {
-        navigate('/admin', { state: { activeTab: 'configs' } });
+        navigate(
+          isTeacherMode ? '/teacher?tab=reports' : '/admin',
+          isTeacherMode ? {} : { state: { activeTab: 'configs' } }
+        );
       }, 2000);
     } catch (error: any) {
       console.error('Error creating/activating assessment:', error);
@@ -1988,7 +1995,7 @@ const CreateAssessmentPage: React.FC = () => {
                   <div className="flex items-center justify-end space-x-3 pt-6 border-t">
                     <button
                       type="button"
-                      onClick={() => navigate('/admin', { state: { activeTab: 'configs' } })}
+                      onClick={() => navigate(isTeacherMode ? '/teacher?tab=reports' : '/admin', isTeacherMode ? {} : { state: { activeTab: 'configs' } })}
                       className="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50"
                     >
                       Cancel
