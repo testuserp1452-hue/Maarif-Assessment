@@ -1,3 +1,5 @@
+import { createAssignment, getAssignmentById, updateAssignment, deleteAssignment } from './assignmentsController.js';
+import { getQuestionsBySubject } from './adminController.js';
 import { executeQuery } from '../config/database.js';
 import {
   getDokReport,
@@ -40,10 +42,23 @@ export const getTeacherDashboard = async (req, res) => {
       return res.json({
         teacher_id: teacherId,
         assigned_grades: [],
+        available_subjects: [],
         statistics: {},
         recent_assessments: []
       });
     }
+
+    // Subjects available to the teacher, derived from assessment configurations
+    const availableSubjects = await executeQuery(`
+      SELECT DISTINCT 
+        s.id,
+        s.name,
+        s.description
+      FROM subjects s
+      JOIN assessment_configurations ac ON s.id = ac.subject_id
+      WHERE ac.grade_id IN (${gradeIds.map(() => '?').join(',')})
+      ORDER BY s.name
+    `, gradeIds);
 
     // Get statistics for assigned grades
     const stats = await executeQuery(`
@@ -114,6 +129,7 @@ export const getTeacherDashboard = async (req, res) => {
         name: ga.grade_name,
         gradeLevel: ga.grade_level
       })),
+      available_subjects: availableSubjects,
       statistics: stats[0] || {},
       grade_statistics: gradeStats,
       recent_assessments: recentAssessments
@@ -1599,3 +1615,356 @@ export const getTeacherDetailedAssessmentReport = async (req, res) => {
     });
   }
 };
+
+// Teacher Assignment Wrappers
+
+// Create assignment (forced to Practice, assigned to current teacher)
+export const createTeacherAssignment = async (req, res) => {
+  try {
+    const user = req.user;
+    if (user.role !== 'teacher') {
+      return res.status(403).json({ error: 'Access denied' });
+    }
+
+    req.body = req.body || {};
+    req.body.general = req.body.general || {};
+    
+    // Force purpose to PRACTICE for teacher-created assignments
+    req.body.general.purpose = 'PRACTICE';
+    
+    // Auto-assign to teacher's school
+    req.body.assign = req.body.assign || {};
+    if (user.school_id) {
+      req.body.assign.selectedSchools = [user.school_id];
+    }
+
+    // Enforce teacher's grade/subject scope (prevents creating outside assigned grades)
+    const allowedGradeRows = await executeQuery(
+      'SELECT grade_id FROM teacher_grade_assignments WHERE teacher_id = ?',
+      [user.id]
+    );
+    const allowedGradeIds = allowedGradeRows.map(r => Number(r.grade_id)).filter(Boolean);
+
+    const generalGradeId = req.body.general.gradeId != null ? Number(req.body.general.gradeId) : null;
+    const generalSubjectId = req.body.general.subjectId != null ? Number(req.body.general.subjectId) : null;
+
+    if (!user.school_id || !allowedGradeIds.length || generalGradeId == null || !allowedGradeIds.includes(generalGradeId)) {
+      return res.status(403).json({ error: 'Access denied: grade scope' });
+    }
+
+    // Subject must be configured for the chosen grade.
+    const subjectAllowed = await executeQuery(
+      'SELECT 1 FROM assessment_configurations WHERE subject_id = ? AND grade_id = ? LIMIT 1',
+      [generalSubjectId, generalGradeId]
+    );
+    if (subjectAllowed.length === 0) {
+      return res.status(403).json({ error: 'Access denied: subject scope' });
+    }
+
+    // Filter grade selection to teacher-allowed grades (or default to general grade).
+    const selectedGrades = Array.isArray(req.body.assign.selectedGrades)
+      ? req.body.assign.selectedGrades
+          .map(id => Number(id))
+          .filter(id => allowedGradeIds.includes(id))
+      : [];
+    req.body.assign.selectedGrades = selectedGrades.length > 0 ? selectedGrades : [generalGradeId];
+
+    // Filter explicit student selection to teacher's school + allowed grades.
+    if (Array.isArray(req.body.assign.selectedStudents) && req.body.assign.selectedStudents.length > 0) {
+      const selectedStudentIds = req.body.assign.selectedStudents
+        .map(id => Number(id))
+        .filter(id => Boolean(id));
+
+      if (selectedStudentIds.length === 0) {
+        return res.status(400).json({ error: 'Invalid selectedStudents payload' });
+      }
+
+      const placeholders = selectedStudentIds.map(() => '?').join(',');
+      const gradePlaceholders = allowedGradeIds.map(() => '?').join(',');
+      const validStudents = await executeQuery(
+        `
+          SELECT id
+          FROM users
+          WHERE id IN (${placeholders})
+            AND role = 'student'
+            AND school_id = ?
+            AND grade_id IN (${gradePlaceholders})
+        `,
+        [...selectedStudentIds, user.school_id, ...allowedGradeIds]
+      );
+
+      const validStudentIds = validStudents.map(r => Number(r.id));
+      if (validStudentIds.length === 0) {
+        return res.status(403).json({ error: 'Access denied: student scope' });
+      }
+
+      req.body.assign.selectedStudents = validStudentIds;
+    }
+    
+    // Call the original createAssignment logic
+    return createAssignment(req, res);
+  } catch (error) {
+    console.error('Error creating teacher assignment:', error);
+    res.status(500).json({ error: 'Failed to create assignment' });
+  }
+};
+
+// Get all assignments created by the teacher
+export const getTeacherAssignments = async (req, res) => {
+  try {
+    const user = req.user;
+    if (user.role !== 'teacher') {
+      return res.status(403).json({ error: 'Access denied' });
+    }
+
+    const assignments = await executeQuery(`
+      SELECT 
+        a.id,
+        a.name,
+        a.description,
+        a.subject_id as subjectId,
+        a.grade_id as gradeId,
+        a.time_limit_minutes as timeLimitMinutes,
+        a.total_questions as totalQuestions,
+        a.is_active as isActive,
+        a.is_published as isPublished,
+        a.question_sequence as questionSequence,
+        a.option_sequence as optionSequence,
+        a.difficulty_level as difficultyLevel,
+        a.assignment_mode as mode,
+        a.created_at as createdAt,
+        a.updated_at as updatedAt,
+        a.computed_duration_sec as computedDurationSec,
+        a.target_duration_sec as targetDurationSec,
+        a.buffer_percent as bufferPercent,
+        a.purpose,
+        s.name as subjectName,
+        g.display_name as gradeName
+      FROM assignments a
+      JOIN subjects s ON a.subject_id = s.id
+      JOIN grades g ON a.grade_id = g.id
+      WHERE a.created_by = ?
+      ORDER BY a.created_at DESC
+    `, [user.id]);
+
+    res.json(assignments);
+  } catch (error) {
+    console.error('Error fetching teacher assignments:', error);
+    res.status(500).json({ error: 'Failed to fetch assignments' });
+  }
+};
+
+// Get specific assignment details (ensures teacher owns it)
+export const getTeacherAssignmentById = async (req, res) => {
+  try {
+    const user = req.user;
+    if (user.role !== 'teacher') return res.status(403).json({ error: 'Access denied' });
+
+    const { id } = req.params;
+    const assignmentCheck = await executeQuery('SELECT created_by FROM assignments WHERE id = ?', [id]);
+    
+    if (assignmentCheck.length === 0) {
+      return res.status(404).json({ error: 'Assignment not found' });
+    }
+    if (assignmentCheck[0].created_by !== user.id) {
+      return res.status(403).json({ error: 'Access denied: You can only view assignments you created.' });
+    }
+
+    return getAssignmentById(req, res);
+  } catch (error) {
+    console.error('Error fetching teacher assignment by id:', error);
+    res.status(500).json({ error: 'Failed to fetch assignment' });
+  }
+};
+
+// Update assignment (ensures teacher owns it)
+export const updateTeacherAssignment = async (req, res) => {
+  try {
+    const user = req.user;
+    if (user.role !== 'teacher') return res.status(403).json({ error: 'Access denied' });
+
+    const { id } = req.params;
+    const assignmentCheck = await executeQuery('SELECT created_by FROM assignments WHERE id = ?', [id]);
+    
+    if (assignmentCheck.length === 0) {
+      return res.status(404).json({ error: 'Assignment not found' });
+    }
+    if (assignmentCheck[0].created_by !== user.id) {
+      return res.status(403).json({ error: 'Access denied: You can only edit assignments you created.' });
+    }
+
+    req.body = req.body || {};
+    req.body.general = req.body.general || {};
+    // Ensure purpose stays PRACTICE
+    req.body.general.purpose = 'PRACTICE';
+    
+    // Auto-assign to teacher's school
+    req.body.assign = req.body.assign || {};
+    if (user.school_id) {
+      req.body.assign.selectedSchools = [user.school_id];
+    }
+
+    // Enforce teacher's grade/subject scope
+    const allowedGradeRows = await executeQuery(
+      'SELECT grade_id FROM teacher_grade_assignments WHERE teacher_id = ?',
+      [user.id]
+    );
+    const allowedGradeIds = allowedGradeRows.map(r => Number(r.grade_id)).filter(Boolean);
+
+    const generalGradeId = req.body.general.gradeId != null ? Number(req.body.general.gradeId) : null;
+    const generalSubjectId = req.body.general.subjectId != null ? Number(req.body.general.subjectId) : null;
+
+    if (!user.school_id || !allowedGradeIds.length || generalGradeId == null || !allowedGradeIds.includes(generalGradeId)) {
+      return res.status(403).json({ error: 'Access denied: grade scope' });
+    }
+
+    const subjectAllowed = await executeQuery(
+      'SELECT 1 FROM assessment_configurations WHERE subject_id = ? AND grade_id = ? LIMIT 1',
+      [generalSubjectId, generalGradeId]
+    );
+    if (subjectAllowed.length === 0) {
+      return res.status(403).json({ error: 'Access denied: subject scope' });
+    }
+
+    const selectedGrades = Array.isArray(req.body.assign.selectedGrades)
+      ? req.body.assign.selectedGrades
+          .map(id => Number(id))
+          .filter(id => allowedGradeIds.includes(id))
+      : [];
+    req.body.assign.selectedGrades = selectedGrades.length > 0 ? selectedGrades : [generalGradeId];
+
+    if (Array.isArray(req.body.assign.selectedStudents) && req.body.assign.selectedStudents.length > 0) {
+      const selectedStudentIds = req.body.assign.selectedStudents
+        .map(id => Number(id))
+        .filter(id => Boolean(id));
+
+      if (selectedStudentIds.length === 0) {
+        return res.status(400).json({ error: 'Invalid selectedStudents payload' });
+      }
+
+      const placeholders = selectedStudentIds.map(() => '?').join(',');
+      const gradePlaceholders = allowedGradeIds.map(() => '?').join(',');
+      const validStudents = await executeQuery(
+        `
+        SELECT id
+        FROM users
+        WHERE id IN (${placeholders})
+          AND role = 'student'
+          AND school_id = ?
+          AND grade_id IN (${gradePlaceholders})
+        `,
+        [...selectedStudentIds, user.school_id, ...allowedGradeIds]
+      );
+
+      const validStudentIds = validStudents.map(r => Number(r.id));
+      if (validStudentIds.length === 0) {
+        return res.status(403).json({ error: 'Access denied: student scope' });
+      }
+
+      req.body.assign.selectedStudents = validStudentIds;
+    }
+
+    return updateAssignment(req, res);
+  } catch (error) {
+    console.error('Error updating teacher assignment:', error);
+    res.status(500).json({ error: 'Failed to update assignment' });
+  }
+};
+
+// Delete assignment (ensures teacher owns it)
+export const deleteTeacherAssignment = async (req, res) => {
+  try {
+    const user = req.user;
+    if (user.role !== 'teacher') return res.status(403).json({ error: 'Access denied' });
+
+    const { id } = req.params;
+    const assignmentCheck = await executeQuery('SELECT created_by FROM assignments WHERE id = ?', [id]);
+    
+    if (assignmentCheck.length === 0) {
+      return res.status(404).json({ error: 'Assignment not found' });
+    }
+    if (assignmentCheck[0].created_by !== user.id) {
+      return res.status(403).json({ error: 'Access denied: You can only delete assignments you created.' });
+    }
+
+    return deleteAssignment(req, res);
+  } catch (error) {
+    console.error('Error deleting teacher assignment:', error);
+    res.status(500).json({ error: 'Failed to delete assignment' });
+  }
+};
+
+// Get Questions by subject for teacher
+export const getTeacherQuestions = async (req, res) => {
+  try {
+    const user = req.user;
+    if (user.role !== 'teacher') return res.status(403).json({ error: 'Access denied' });
+    
+    const teacherId = user.id;
+    const subjectId = req.params.subjectId;
+
+    // Only support grade-scoped question loading for teacher-safety.
+    const gradeId =
+      req.query.gradeId && req.query.gradeId !== 'null' ? parseInt(req.query.gradeId, 10) : null;
+
+    const page = parseInt(req.query.page, 10) || 1;
+    const limit = parseInt(req.query.limit, 10) || 20;
+    const emptyResponse = () => ({
+      questions: [],
+      pagination: {
+        currentPage: page,
+        totalPages: 0,
+        totalQuestions: 0,
+        questionsPerPage: limit,
+        hasNextPage: false,
+        hasPreviousPage: false
+      }
+    });
+
+    const gradeRows = await executeQuery(
+      'SELECT grade_id FROM teacher_grade_assignments WHERE teacher_id = ?',
+      [teacherId]
+    );
+    const allowedGradeIds = gradeRows.map(r => Number(r.grade_id)).filter(Boolean);
+
+    if (!allowedGradeIds.length || gradeId == null) {
+      return res.json(emptyResponse());
+    }
+
+    if (!allowedGradeIds.includes(gradeId)) {
+      return res.json(emptyResponse());
+    }
+
+    // Prefer configured subject-grade mapping, but allow existing question bank as fallback.
+    const subjectAllowedByConfig = await executeQuery(
+      `SELECT 1
+       FROM assessment_configurations
+       WHERE subject_id = ?
+         AND grade_id = ?
+       LIMIT 1`,
+      [subjectId, gradeId]
+    );
+
+    if (subjectAllowedByConfig.length === 0) {
+      const subjectAllowedByQuestions = await executeQuery(
+        `SELECT 1
+         FROM questions
+         WHERE subject_id = ?
+           AND grade_id = ?
+         LIMIT 1`,
+        [subjectId, gradeId]
+      );
+
+      if (subjectAllowedByQuestions.length === 0) {
+        return res.json(emptyResponse());
+      }
+    }
+
+    // Uses the same logic as the admin questions endpoint (but now scoped by grade + subject).
+    return getQuestionsBySubject(req, res);
+  } catch (error) {
+    console.error('Error fetching questions for teacher:', error);
+    res.status(500).json({ error: 'Failed to fetch questions' });
+  }
+};
+

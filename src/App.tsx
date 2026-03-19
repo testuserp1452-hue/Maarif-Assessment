@@ -248,6 +248,22 @@ const AppContent: React.FC = () => {
         }
       />
       <Route
+        path="/teacher/assessments/new"
+        element={
+          <ProtectedRoute requiredRole="teacher">
+            <CreateAssessmentPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/teacher/assessments/edit/:id"
+        element={
+          <ProtectedRoute requiredRole="teacher">
+            <EditAssessmentPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
         path="/regional_admin_dashboard"
         element={
           <ProtectedRoute requiredRole="regional">

@@ -1,9 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Grade, Subject, School, Question, Blueprint, BlueprintRequirement, QuestionType, Competency } from '../types';
-import { gradesAPI, subjectsAPI, schoolsAPI, adminAPI, assignmentsAPI, studentsAPI } from '../services/api';
+import { gradesAPI, subjectsAPI, schoolsAPI, adminAPI, assignmentsAPI, studentsAPI, teacherDashboardAPI } from '../services/api';
 import Navigation from '../components/Navigation';
 import AdminSidebar from '../components/AdminSidebar';
+import TeacherSidebar from '../components/TeacherSidebar';
 import RichTextEditor from '../components/RichTextEditor';
 import { ArrowLeft, Clock, Hash, Save, Zap, List, Info, FileQuestion, Users, ChevronRight, CheckCircle, FileDown, Filter, CheckCircle2, Type, FileText, ArrowLeftRight, Droplets, Sparkles, Loader2, X, Plus, Edit, CheckCircle2 as CheckCircleIcon, Tag, BookOpen, Search, ChevronDown, ChevronUp, Target, CheckCircle as CheckCircleIcon2, RefreshCw } from 'lucide-react';
 import AssessmentWarnings from '../components/AssessmentWarnings';
@@ -354,6 +355,10 @@ interface AssignFormData {
 }
 
 const CreateAssessmentPage: React.FC = () => {
+  const userStr = localStorage.getItem('user');
+  const user = userStr ? JSON.parse(userStr) : null;
+  const isTeacherMode = (user?.role || '').toLowerCase() === 'teacher';
+
   const navigate = useNavigate();
   const [mode, setMode] = useState<AssessmentMode | null>(null);
   const [currentStep, setCurrentStep] = useState<Step>('general');
@@ -368,7 +373,8 @@ const CreateAssessmentPage: React.FC = () => {
     description: '',
     subjectId: 0,
     gradeId: 0,
-    purpose: 'EXAM',
+    // Default purpose based on current auth role (avoid JSON.parse(null) type issues)
+    purpose: isTeacherMode ? 'PRACTICE' : 'EXAM',
     timeLimitMinutes: null, // Optional - will be auto-computed from questions + buffer
     questionCount: 10,
     difficultyLevel: 225,
@@ -416,6 +422,16 @@ const CreateAssessmentPage: React.FC = () => {
   const [showBlueprintBuilder, setShowBlueprintBuilder] = useState<boolean>(false);
   const [blueprint, setBlueprint] = useState<Blueprint | null>(null);
   const [blueprintSuggestions, setBlueprintSuggestions] = useState<Record<string, Question[]>>({}); // Map requirement ID to suggested questions
+
+  // Teacher safety rails: lock purpose to PRACTICE and remove AI/Blueprint UI state.
+  useEffect(() => {
+    if (!isTeacherMode) return;
+    setGeneralData(prev => ({ ...prev, purpose: 'PRACTICE' }));
+    setShowAiGenerator(false);
+    setShowBlueprintBuilder(false);
+    setBlueprint(null);
+    setBlueprintSuggestions({});
+  }, [isTeacherMode]);
   
   // Add state for context tracking
   const [modalContext, setModalContext] = useState<'blueprint' | 'ai' | 'filter'>('blueprint');
@@ -529,16 +545,56 @@ const CreateAssessmentPage: React.FC = () => {
         gradesAPI.getActive(),
         subjectsAPI.getAll(),
         schoolsAPI.getAll(1, 1000), // Get all schools with large limit
-        studentsAPI.getAll(1, 10000) // Get all students with large limit
+        isTeacherMode ? teacherDashboardAPI.getStudents(null, null, null) : studentsAPI.getAll(1, 10000) // Get all students with large limit
       ]);
-      setGrades(gradesData);
-      setSubjects(subjectsData);
+      
+      let allowedGrades = gradesData;
+      let allowedSubjectIds: Set<number> | null = null;
+      if (isTeacherMode) {
+        try {
+          const dashboard = await teacherDashboardAPI.getDashboard();
+          const assignedGradeIds = dashboard.assigned_grades.map((g: { id: any; }) => g.id);
+          allowedGrades = gradesData.filter(g => assignedGradeIds.includes(g.id));
+
+          if (Array.isArray(dashboard?.available_subjects) && dashboard.available_subjects.length > 0) {
+            allowedSubjectIds = new Set(dashboard.available_subjects.map((s: any) => s.id));
+          }
+        } catch (e) { console.error('Failed to fetch dashboard for grades', e); }
+      }
+      setGrades(allowedGrades);
+      if (allowedSubjectIds) {
+        setSubjects(subjectsData.filter(s => allowedSubjectIds!.has(s.id)));
+      } else {
+        setSubjects(subjectsData);
+      }
       // Handle paginated response structure
       const schoolsData = Array.isArray(schoolsResponse) ? schoolsResponse : (schoolsResponse.schools || []);
-      setSchools(schoolsData);
+      const teacherSchoolId = user?.school_id != null ? Number(user.school_id) : null;
+      const scopedSchools = (isTeacherMode && teacherSchoolId != null)
+        ? schoolsData.filter((s: any) => Number(s.id) === teacherSchoolId)
+        : schoolsData;
+      setSchools(scopedSchools);
+
+      // Lock teacher assignment scope to their own school.
+      if (isTeacherMode && teacherSchoolId != null) {
+        setAssignData(prev => ({
+          ...prev,
+          selectedSchools: [teacherSchoolId]
+        }));
+      }
       
-      // Handle students data
-      const studentsList = studentsData.students || [];
+      // Handle students data (teacher endpoint returns a different shape than admin endpoint)
+      const rawStudentsList = studentsData.students || [];
+      const studentsList = isTeacherMode
+        ? rawStudentsList.map((s: any) => ({
+            ...s,
+            first_name: s.first_name ?? s.firstName ?? '',
+            last_name: s.last_name ?? s.lastName ?? '',
+            grade_id: s.grade_id ?? s.gradeId ?? s.grade?.id ?? null,
+            grade_name: s.grade_name ?? s.gradeName ?? s.grade?.name ?? null,
+            school_name: s.school_name ?? s.schoolName ?? schoolsData.find((sch: any) => Number(sch.id) === Number(user?.school_id))?.name ?? null
+          }))
+        : rawStudentsList;
       setStudents(studentsList);
       setFilteredStudents(studentsList);
     } catch (error) {
@@ -555,7 +611,7 @@ const CreateAssessmentPage: React.FC = () => {
     try {
       setQuestionsLoading(true);
       // Fetch all questions including Draft (AI-generated questions are saved as Draft)
-      const response = await adminAPI.getQuestions(generalData.subjectId, 1, 100, generalData.gradeId, 'all');
+      const response = await (isTeacherMode ? teacherDashboardAPI : adminAPI).getQuestions(generalData.subjectId, 1, 100, generalData.gradeId, 'all');
       setAvailableQuestions(response.questions || []);
     } catch (error) {
       console.error('Error loading questions:', error);
@@ -571,6 +627,8 @@ const CreateAssessmentPage: React.FC = () => {
   };
 
   const handleGeneralChange = (field: keyof GeneralFormData, value: any) => {
+    // Teachers cannot change purpose (always PRACTICE).
+    if (isTeacherMode && field === 'purpose') return;
     setGeneralData(prev => ({ ...prev, [field]: value }));
     if (errors[field]) {
       setErrors(prev => ({ ...prev, [field]: '' }));
@@ -726,7 +784,7 @@ const CreateAssessmentPage: React.FC = () => {
         is_active: 0 // Set as draft
       };
 
-      const response = await assignmentsAPI.create(assignmentData);
+      const response = await (isTeacherMode ? teacherDashboardAPI.createAssignment : assignmentsAPI.create)(assignmentData);
       
       // Debug: Log the actual response structure
       console.log('API Response:', response);
@@ -893,7 +951,7 @@ const CreateAssessmentPage: React.FC = () => {
           is_active: 1 // Set as active
         };
 
-        await assignmentsAPI.create(assignmentData);
+        await (isTeacherMode ? teacherDashboardAPI.createAssignment : assignmentsAPI.create)(assignmentData);
       }
       
       setShowSuccessPopup(true);
@@ -1396,7 +1454,7 @@ const CreateAssessmentPage: React.FC = () => {
         
         <div className="flex pt-16">
           {/* Fixed Sidebar */}
-          <AdminSidebar />
+          {isTeacherMode ? <TeacherSidebar activeView="reports" onViewChange={() => {}} sidebarOpen={false} setSidebarOpen={() => {}} /> : <AdminSidebar />}
 
           {/* Main Content Area */}
           <main className="flex-1 ml-64 min-h-[calc(100vh-4rem)] bg-gray-50">
@@ -1431,13 +1489,13 @@ const CreateAssessmentPage: React.FC = () => {
       
       <div className="flex pt-16">
         {/* Fixed Sidebar */}
-        <AdminSidebar />
+        {isTeacherMode ? <TeacherSidebar activeView="reports" onViewChange={() => {}} sidebarOpen={false} setSidebarOpen={() => {}} /> : <AdminSidebar />}
 
         {/* Main Content Area */}
         <main className="flex-1 ml-64 min-h-[calc(100vh-4rem)] bg-gray-50">
           <div className="w-full px-6 py-8">
             <button
-              onClick={() => navigate('/admin', { state: { activeTab: 'configs' } })}
+              onClick={() => navigate(isTeacherMode ? '/teacher?tab=reports' : '/admin', isTeacherMode ? {} : { state: { activeTab: 'configs' } })}
               className="flex items-center space-x-2 text-gray-600 hover:text-gray-900 mb-6"
             >
               <ArrowLeft className="h-5 w-5" />
@@ -1597,6 +1655,17 @@ const CreateAssessmentPage: React.FC = () => {
                       <label className="block text-sm font-medium text-gray-700 mb-2">
                         Assessment Purpose *
                       </label>
+                    {isTeacherMode ? (
+                      <div className="flex space-x-6">
+                        <div className="flex items-center p-3 border rounded-lg bg-gray-50 flex-1">
+                          <div className="flex flex-col">
+                            <div className="font-medium text-gray-900">Practice</div>
+                            <div className="text-sm text-gray-500">Create Practice Assessmnent for your Students</div>
+                          </div>
+                          <input type="hidden" name="purpose" value="PRACTICE" />
+                        </div>
+                      </div>
+                    ) : (
                       <div className="flex space-x-6">
                         <label className="flex items-center p-3 border rounded-lg cursor-pointer hover:bg-gray-50 flex-1">
                           <input
@@ -1627,6 +1696,7 @@ const CreateAssessmentPage: React.FC = () => {
                           </div>
                         </label>
                       </div>
+                    )}
                     </div>
 
                     {/* Subject */}
@@ -1963,14 +2033,18 @@ const CreateAssessmentPage: React.FC = () => {
                         </p>
                         <div className="flex items-center space-x-3">
                           {selectedQuestions.length < generalData.questionCount ? (
-                            <button
-                              type="button"
-                              onClick={() => setShowAiGenerator(!showAiGenerator)}
-                              className="flex items-center space-x-2 px-3 py-1.5 text-sm font-medium text-purple-700 bg-purple-50 border border-purple-200 rounded-md hover:bg-purple-100 transition-colors"
-                            >
-                              <Sparkles className="h-4 w-4" />
-                              <span>{showAiGenerator ? 'Hide' : 'Generate'} AI Questions ({generalData.questionCount - selectedQuestions.length} needed)</span>
-                            </button>
+                            !isTeacherMode ? (
+                              <button
+                                type="button"
+                                onClick={() => setShowAiGenerator(!showAiGenerator)}
+                                className="flex items-center space-x-2 px-3 py-1.5 text-sm font-medium text-purple-700 bg-purple-50 border border-purple-200 rounded-md hover:bg-purple-100 transition-colors"
+                              >
+                                <Sparkles className="h-4 w-4" />
+                                <span>
+                                  {showAiGenerator ? 'Hide' : 'Generate'} AI Questions ({generalData.questionCount - selectedQuestions.length} needed)
+                                </span>
+                              </button>
+                            ) : null
                           ) : (
                             <div className="flex items-center space-x-2 px-3 py-1.5 text-sm font-medium text-green-700 bg-green-50 border border-green-200 rounded-md">
                               <CheckCircle className="h-4 w-4" />
@@ -1984,14 +2058,16 @@ const CreateAssessmentPage: React.FC = () => {
                         >
                           Refresh Questions
                         </button>
-                          <button
-                            type="button"
-                            onClick={() => setShowBlueprintBuilder(!showBlueprintBuilder)}
-                            className="flex items-center space-x-2 px-3 py-1.5 text-sm font-medium text-indigo-700 bg-indigo-50 border border-indigo-200 rounded-md hover:bg-indigo-100 transition-colors"
-                          >
-                            <Target className="h-4 w-4" />
-                            <span>{showBlueprintBuilder ? 'Hide' : 'Show'} Blueprint</span>
-                          </button>
+                          {!isTeacherMode && (
+                            <button
+                              type="button"
+                              onClick={() => setShowBlueprintBuilder(!showBlueprintBuilder)}
+                              className="flex items-center space-x-2 px-3 py-1.5 text-sm font-medium text-indigo-700 bg-indigo-50 border border-indigo-200 rounded-md hover:bg-indigo-100 transition-colors"
+                            >
+                              <Target className="h-4 w-4" />
+                              <span>{showBlueprintBuilder ? 'Hide' : 'Show'} Blueprint</span>
+                            </button>
+                          )}
                         </div>
                       </div>
 
@@ -3751,33 +3827,42 @@ const CreateAssessmentPage: React.FC = () => {
                   </div>
 
                   {/* Schools Selection */}
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-2">
-                      Select Schools (Optional)
-                    </label>
-                    {errors.schools && (
-                      <p className="mb-2 text-sm text-red-600">{errors.schools}</p>
-                    )}
-                    <div className="grid grid-cols-2 md:grid-cols-3 gap-3 max-h-48 overflow-y-auto border border-gray-200 rounded-md p-4">
-                      {schools.map((school) => (
-                        <label key={school.id} className="flex items-center space-x-2 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={assignData.selectedSchools.includes(school.id)}
-                            onChange={(e) => {
-                              if (e.target.checked) {
-                                handleAssignChange('selectedSchools', [...assignData.selectedSchools, school.id]);
-                              } else {
-                                handleAssignChange('selectedSchools', assignData.selectedSchools.filter(id => id !== school.id));
-                              }
-                            }}
-                            className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
-                          />
-                          <span className="text-sm text-gray-700">{school.name}</span>
-                        </label>
-                      ))}
+                  {!isTeacherMode ? (
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 mb-2">
+                        Select Schools (Optional)
+                      </label>
+                      {errors.schools && (
+                        <p className="mb-2 text-sm text-red-600">{errors.schools}</p>
+                      )}
+                      <div className="grid grid-cols-2 md:grid-cols-3 gap-3 max-h-48 overflow-y-auto border border-gray-200 rounded-md p-4">
+                        {schools.map((school) => (
+                          <label key={school.id} className="flex items-center space-x-2 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={assignData.selectedSchools.includes(school.id)}
+                              onChange={(e) => {
+                                if (e.target.checked) {
+                                  handleAssignChange('selectedSchools', [...assignData.selectedSchools, school.id]);
+                                } else {
+                                  handleAssignChange('selectedSchools', assignData.selectedSchools.filter(id => id !== school.id));
+                                }
+                              }}
+                              className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                            />
+                            <span className="text-sm text-gray-700">{school.name}</span>
+                          </label>
+                        ))}
+                      </div>
                     </div>
-                  </div>
+                  ) : (
+                    <div className="bg-blue-50 border border-blue-200 rounded-md p-4">
+                      <div className="text-sm font-medium text-blue-800">School scope</div>
+                      <div className="text-sm text-blue-700 mt-1">
+                        Your practice assignments are limited to your school only.
+                      </div>
+                    </div>
+                  )}
 
                   {/* Grades Selection */}
                   <div>

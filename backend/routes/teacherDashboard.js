@@ -16,7 +16,13 @@ import {
   getTeacherDifficultyBandReport,
   getTeacherCompetencyMastery,
   getTeacherCompetencyFrameworks,
-  getTeacherGrowthData
+  getTeacherGrowthData,
+  createTeacherAssignment,
+  getTeacherAssignments,
+  getTeacherAssignmentById,
+  updateTeacherAssignment,
+  deleteTeacherAssignment,
+  getTeacherQuestions
 } from '../controllers/teacherDashboardController.js';
 
 const router = express.Router();
@@ -41,5 +47,13 @@ router.get('/difficulty-band-report', getTeacherDifficultyBandReport);
 router.get('/competency-mastery', getTeacherCompetencyMastery);
 router.get('/competency-frameworks', getTeacherCompetencyFrameworks);
 router.get('/detailed-report/:assessmentId/:studentId', getTeacherDetailedAssessmentReport);
+
+// Endpoints for Teacher to manage limited Practice assessments
+router.get('/assignments', getTeacherAssignments);
+router.post('/assignments', createTeacherAssignment);
+router.get('/assignments/:id', getTeacherAssignmentById);
+router.put('/assignments/:id', updateTeacherAssignment);
+router.delete('/assignments/:id', deleteTeacherAssignment);
+router.get('/questions/:subjectId', getTeacherQuestions);
 
 export default router;
