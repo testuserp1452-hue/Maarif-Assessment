@@ -1625,6 +1625,7 @@ export const getAssessmentResults = async (req, res) => {
         a.id,
         a.student_id,
         a.subject_id,
+        a.purpose,
         a.assessment_period,
         a.rit_score,
         a.estimated_lexile,
@@ -2031,7 +2032,7 @@ export const getAssessmentResults = async (req, res) => {
         dateTaken: assessment.date_taken,
         duration: assessment.duration_minutes,
         mode: assessment.assessment_mode || 'Adaptive',
-        purpose: 'EXAM',
+        purpose: assessment.purpose || 'EXAM',
         archetype: assessment.archetype,
         archetypeDescription: assessment.archetype_description
       },
@@ -2750,7 +2751,7 @@ export const getAvailableSubjects = async (req, res) => {
 export const getDashboardData = async (req, res) => {
   try {
     const studentId = req.user.id;
-    const { term } = req.query;
+    const { term, purpose } = req.query; // purpose: EXAM | PRACTICE | ALL (default EXAM)
 
     let query = `
       SELECT 
@@ -2762,6 +2763,7 @@ export const getDashboardData = async (req, res) => {
         a.date_taken,
         a.year,
         a.assignment_id,
+        COALESCE(a.purpose, ass.purpose, 'EXAM') as purpose,
         s.id as subject_id,
         s.name as subject_name,
         ass.name as assignment_name
@@ -2773,6 +2775,17 @@ export const getDashboardData = async (req, res) => {
     `;
 
     const params = [studentId];
+
+    // Purpose filter (default EXAM)
+    const normalizedPurpose = (purpose || 'EXAM').toString().toUpperCase();
+    if (normalizedPurpose === 'PRACTICE') {
+      query += ` AND COALESCE(a.purpose, ass.purpose, 'EXAM') = 'PRACTICE'`;
+    } else if (normalizedPurpose === 'ALL') {
+      query += ` AND COALESCE(a.purpose, ass.purpose, 'EXAM') IN ('EXAM','PRACTICE')`;
+    } else {
+      // EXAM
+      query += ` AND COALESCE(a.purpose, ass.purpose, 'EXAM') = 'EXAM'`;
+    }
 
     // Add term filter if provided (format: "Winter 2016-2017")
     if (term) {

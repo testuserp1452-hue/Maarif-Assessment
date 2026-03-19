@@ -196,6 +196,7 @@ const EditAssessmentPage: React.FC = () => {
             last_name: s.last_name ?? s.lastName ?? '',
             grade_id: s.grade_id ?? s.gradeId ?? s.grade?.id ?? null,
             grade_name: s.grade_name ?? s.gradeName ?? s.grade?.name ?? null,
+            school_id: s.school_id ?? s.schoolId ?? (user?.school_id != null ? Number(user.school_id) : null),
             school_name: s.school_name ?? s.schoolName ?? schoolsData.find((sch: any) => Number(sch.id) === Number(user?.school_id))?.name ?? null
           }))
         : rawStudentsList;
