@@ -12,6 +12,7 @@ import ItemSwapSuggestions from '../components/ItemSwapSuggestions';
 import CompetencySelectorModal from '../components/CompetencySelectorModal';
 import StandardFocusSelectorModal from '../components/StandardFocusSelectorModal';
 import { exportAssessmentToPDF } from '../utils/pdfExport';
+import { exportOfflineAssessmentZip } from '../utils/offlineAssessmentExport';
 import { getGradeNumber, getLexileRangeForGrade } from '../utils/lexileK12';
 
 type AssessmentMode = 'Standard' | 'Adaptive';
@@ -872,8 +873,24 @@ const CreateAssessmentPage: React.FC = () => {
         difficultyLevel: generalData.difficultyLevel,
         questionCount: selectedQuestionsData.length
       };
-
-      await exportAssessmentToPDF(selectedQuestionsData, metadata);
+      
+      const selectedStudentRecords = students.filter(s => assignData.selectedStudents.includes(s.id));
+      if (selectedStudentRecords.length > 0) {
+        await exportOfflineAssessmentZip(
+          selectedQuestionsData,
+          {
+            title: metadata.title,
+            subject: metadata.subject,
+            grade: metadata.grade,
+            timeLimitMinutes: metadata.timeLimitMinutes,
+            questionCount: metadata.questionCount,
+            assignmentId: createdAssignmentId
+          },
+          selectedStudentRecords
+        );
+      } else {
+        await exportAssessmentToPDF(selectedQuestionsData, metadata);
+      }
     } catch (error) {
       console.error('Error exporting PDF:', error);
       alert('Failed to export PDF. Please try again.');
