@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { School, SchoolType } from '../types';
-import { schoolsAPI, schoolTypesAPI, locationAPI } from '../services/api';
+import { Region, School, SchoolType } from '../types';
+import { schoolsAPI, schoolTypesAPI, locationAPI, regionsAPI } from '../services/api';
 import SchoolTypeForm from './SchoolTypeForm';
 import RegionForm from './RegionForm';
 import { RefreshCw, Eye, EyeOff, CheckCircle, X } from 'lucide-react';
@@ -64,6 +64,8 @@ const SchoolForm: React.FC<SchoolFormProps> = ({ school, onClose, onSchoolCreate
   const [selectedSchoolTypeId, setSelectedSchoolTypeId] = useState<number | null>(null);
   const [showSchoolTypeForm, setShowSchoolTypeForm] = useState(false);
   const [showRegionForm, setShowRegionForm] = useState(false);
+  const [regions, setRegions] = useState<Region[]>([]);
+  const [selectedRegionId, setSelectedRegionId] = useState<number | ''>('');
 
   const [countries, setCountries] = useState<Array<{ code: string; name: string }>>([]);
   const [states, setStates] = useState<Array<{ code: string; name: string }>>([]);
@@ -123,6 +125,7 @@ const SchoolForm: React.FC<SchoolFormProps> = ({ school, onClose, onSchoolCreate
 
   useEffect(() => {
     loadSchoolTypes();
+    loadRegions();
   }, [refreshTrigger, showSchoolTypeForm]);
 
   const loadSchoolTypes = async () => {
@@ -131,6 +134,15 @@ const SchoolForm: React.FC<SchoolFormProps> = ({ school, onClose, onSchoolCreate
       setSchoolTypes(response.schoolTypes || []);
     } catch (err) {
       console.error('Error loading school types:', err);
+    }
+  };
+
+  const loadRegions = async () => {
+    try {
+      const response = await regionsAPI.getAll();
+      setRegions(response.regions || []);
+    } catch (err) {
+      console.error('Error loading regions:', err);
     }
   };
 
@@ -229,9 +241,18 @@ const SchoolForm: React.FC<SchoolFormProps> = ({ school, onClose, onSchoolCreate
           const u = (full as School & { username?: string }).username;
           if (u) setUsername(u);
         }).catch(() => {});
+        if (school.regions && school.regions.length > 0) {
+          setSelectedRegionId(school.regions[0].id);
+        } else {
+          regionsAPI.getBySchool(school.id).then((data) => {
+            const list = data.regions || [];
+            setSelectedRegionId(list[0]?.id ?? '');
+          }).catch(() => setSelectedRegionId(''));
+        }
       }
     } else {
       // Reset for new school
+      setSelectedRegionId('');
       setCountryCode('+1');
       setPhoneNumber('');
 
@@ -317,6 +338,10 @@ const SchoolForm: React.FC<SchoolFormProps> = ({ school, onClose, onSchoolCreate
         if (username.trim()) updateData.username = username.trim();
         if (password) updateData.password = password;
         const updateResponse = await schoolsAPI.update(school.id, updateData);
+        await regionsAPI.assignToSchool(
+          school.id,
+          selectedRegionId !== '' ? [Number(selectedRegionId)] : []
+        );
         onSchoolUpdated();
         if (updateResponse?.credentials) {
           setCredentials(updateResponse.credentials);
@@ -331,6 +356,9 @@ const SchoolForm: React.FC<SchoolFormProps> = ({ school, onClose, onSchoolCreate
           username,
           password,
         };
+        if (selectedRegionId !== '') {
+          createData.regionIds = [Number(selectedRegionId)];
+        }
         const response = await schoolsAPI.create(createData);
         
         // Show success message immediately - this should always appear
@@ -629,6 +657,38 @@ const SchoolForm: React.FC<SchoolFormProps> = ({ school, onClose, onSchoolCreate
                 {phoneNumber.length}/10 digits
               </p>
             </div>
+          </div>
+
+          {/* Region: below contact email/phone, before login credentials */}
+          <div className="border-t border-gray-200 pt-3 mt-2">
+            <div className="flex items-center justify-between mb-1">
+              <label htmlFor="region" className="block text-sm font-medium text-gray-700">
+                Region
+              </label>
+              <button
+                type="button"
+                onClick={() => setShowRegionForm(true)}
+                className="text-sm text-blue-600 hover:text-blue-800 font-medium"
+              >
+                + Add Region
+              </button>
+            </div>
+            <select
+              id="region"
+              value={selectedRegionId === '' ? '' : String(selectedRegionId)}
+              onChange={(e) => {
+                const v = e.target.value;
+                setSelectedRegionId(v ? parseInt(v, 10) : '');
+              }}
+              className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+            >
+              <option value="">Select region</option>
+              {regions.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.name}
+                </option>
+              ))}
+            </select>
           </div>
 
           {/* School Login Credentials - show for both create and edit */}
