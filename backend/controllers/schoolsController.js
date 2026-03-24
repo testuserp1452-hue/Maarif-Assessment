@@ -1,6 +1,159 @@
 import { executeQuery } from '../config/database.js';
 import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
+import { Country, State, City } from 'country-state-city';
+
+const isMissingSchoolGeoColumnsError = (error) => {
+  const msg = error?.message?.toLowerCase?.() || '';
+  return (
+    msg.includes('unknown column') &&
+    (msg.includes('s.country') || msg.includes('country') || msg.includes('s.state') || msg.includes('state') || msg.includes('s.city') || msg.includes('city'))
+  );
+};
+
+// Stored format requested by UI:
+// `Actual Address, city, state, country`
+// This helper parses the stored `address` back into its parts so the edit form
+// can show:
+// - dropdowns: country/state/city
+// - textarea: actual address only
+const parseAddressGeoTail = (address) => {
+  if (address === undefined || address === null) return null;
+  const addr = String(address).trim();
+  if (!addr) return null;
+
+  const parts = addr
+    .split(',')
+    .map((p) => p.trim())
+    .filter(Boolean);
+
+  if (parts.length < 4) return null;
+
+  // Tail is always the last 3 segments
+  const country = parts[parts.length - 1];
+  const state = parts[parts.length - 2];
+  const city = parts[parts.length - 3];
+  const actualAddress = parts.slice(0, parts.length - 3).join(', ');
+
+  return { actualAddress, city, state, country };
+};
+
+const normalizeSchoolGeoForEdit = (school) => {
+  if (!school) return school;
+
+  const parsed = parseAddressGeoTail(school.address);
+  if (!parsed) return school;
+
+  const cityFromRow = (school.city ?? '').toString().trim();
+  const stateFromRow = (school.state ?? '').toString().trim();
+  const countryFromRow = (school.country ?? '').toString().trim();
+
+  const equalIgnoreCase = (a, b) =>
+    String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
+
+  // If columns exist, only apply parsing when it matches the tail.
+  // If columns are missing/empty, always apply parsing (backwards compatibility).
+  const cityOk = !cityFromRow ? true : equalIgnoreCase(cityFromRow, parsed.city);
+  const stateOk = !stateFromRow ? true : equalIgnoreCase(stateFromRow, parsed.state);
+  const countryOk = !countryFromRow ? true : equalIgnoreCase(countryFromRow, parsed.country);
+
+  if (!cityOk || !stateOk || !countryOk) return school;
+
+  school.address = parsed.actualAddress;
+  if (!cityFromRow) school.city = parsed.city;
+  if (!stateFromRow) school.state = parsed.state;
+  if (!countryFromRow) school.country = parsed.country;
+
+  return school;
+};
+
+const buildFormattedAddress = ({ address, country, state, city }) => {
+  const rawAddress = address === undefined || address === null ? '' : String(address).trim();
+  const cityStr = city === undefined || city === null ? '' : String(city).trim();
+  const stateStr = state === undefined || state === null ? '' : String(state).trim();
+  const countryStr = country === undefined || country === null ? '' : String(country).trim();
+
+  // If the frontend accidentally sends `address` that already includes
+  // `, city, state, country` at the end, remove the tail to prevent duplication.
+  const parsed = parseAddressGeoTail(rawAddress);
+  const equalsIgnoreCase = (a, b) =>
+    String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
+
+  const tailMatches =
+    parsed &&
+    (!cityStr || equalsIgnoreCase(parsed.city, cityStr)) &&
+    (!stateStr || equalsIgnoreCase(parsed.state, stateStr)) &&
+    (!countryStr || equalsIgnoreCase(parsed.country, countryStr));
+
+  const actualAddress = tailMatches ? parsed.actualAddress : rawAddress;
+
+  return [actualAddress, cityStr, stateStr, countryStr]
+    .map((v) => (v ? String(v).trim() : ''))
+    .filter(Boolean)
+    .join(', ');
+};
+
+const equalsIgnoreCase = (a, b) =>
+  String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
+
+const resolveCityCoordinates = ({ country, state, city }) => {
+  const cityName = String(city || '').trim();
+  const stateName = String(state || '').trim();
+  const countryName = String(country || '').trim();
+
+  if (!cityName || !countryName) return null;
+
+  try {
+    const countries = Country.getAllCountries();
+    const matchedCountry = countries.find((c) => equalsIgnoreCase(c.name, countryName));
+    if (!matchedCountry?.isoCode) return null;
+
+    let matchedState = null;
+    if (stateName) {
+      const states = State.getStatesOfCountry(matchedCountry.isoCode);
+      matchedState = states.find((s) => equalsIgnoreCase(s.name, stateName)) || null;
+    }
+
+    let candidates = [];
+    if (matchedState?.isoCode) {
+      candidates = City.getCitiesOfState(matchedCountry.isoCode, matchedState.isoCode);
+    } else {
+      candidates = City.getCitiesOfCountry(matchedCountry.isoCode);
+    }
+
+    if (!Array.isArray(candidates) || candidates.length === 0) return null;
+
+    const matchedCity =
+      candidates.find((c) => equalsIgnoreCase(c.name, cityName)) ||
+      candidates.find((c) => String(c.name || '').trim().toLowerCase().includes(cityName.toLowerCase())) ||
+      null;
+
+    if (!matchedCity) return null;
+
+    const lat = Number(matchedCity.latitude);
+    const lng = Number(matchedCity.longitude);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+
+    return { lat, lng };
+  } catch (error) {
+    console.error('resolveCityCoordinates error:', error);
+    return null;
+  }
+};
+
+const attachSchoolCoordinates = (school) => {
+  if (!school) return school;
+  const resolved = resolveCityCoordinates({
+    country: school.country,
+    state: school.state,
+    city: school.city,
+  });
+  if (resolved) {
+    school.lat = resolved.lat;
+    school.lng = resolved.lng;
+  }
+  return school;
+};
 
 // Get all schools
 export const getAllSchools = async (req, res) => {
@@ -19,12 +172,34 @@ export const getAllSchools = async (req, res) => {
     // Embed limit and offset directly to avoid parameter binding issues
     const validatedLimit = Math.max(1, Math.min(1000, limit)); // Ensure limit is between 1 and 1000
     const validatedOffset = Math.max(0, offset); // Ensure offset is non-negative
-    const schools = await executeQuery(
-      `SELECT s.id, s.name, s.address, s.contact_email, s.contact_phone, s.school_type_id, st.name AS school_type, s.created_at
-       FROM schools s
-       LEFT JOIN school_types st ON s.school_type_id = st.id
-       ORDER BY s.name LIMIT ${validatedLimit} OFFSET ${validatedOffset}`
-    );
+    let schools;
+    try {
+      schools = await executeQuery(
+        `SELECT s.id, s.name, s.address, s.country, s.state, s.city, s.contact_email, s.contact_phone, s.school_type_id, st.name AS school_type, s.created_at
+         FROM schools s
+         LEFT JOIN school_types st ON s.school_type_id = st.id
+         ORDER BY s.name LIMIT ${validatedLimit} OFFSET ${validatedOffset}`
+      );
+    } catch (error) {
+      // Backwards compatibility: handle deployments where the geo columns
+      // (`country`, `state`, `city`) haven't been added to the DB yet.
+      if (!isMissingSchoolGeoColumnsError(error)) throw error;
+
+      schools = await executeQuery(
+        `SELECT s.id, s.name, s.address,
+                NULL as country, NULL as state, NULL as city,
+                s.contact_email, s.contact_phone, s.school_type_id, st.name AS school_type, s.created_at
+         FROM schools s
+         LEFT JOIN school_types st ON s.school_type_id = st.id
+         ORDER BY s.name LIMIT ${validatedLimit} OFFSET ${validatedOffset}`
+      );
+    }
+
+    // Ensure edit form can populate country/state/city from stored address (if geo columns are missing)
+    schools.forEach((school) => {
+      normalizeSchoolGeoForEdit(school);
+      attachSchoolCoordinates(school);
+    });
 
     // Get regions for each school
     const schoolsWithRegions = await Promise.all(
@@ -72,13 +247,28 @@ export const getSchoolById = async (req, res) => {
   try {
     const { id } = req.params;
 
-    const schools = await executeQuery(
-      `SELECT s.id, s.name, s.address, s.contact_email, s.contact_phone, s.school_type_id, st.name AS school_type, s.created_at
-       FROM schools s
-       LEFT JOIN school_types st ON s.school_type_id = st.id
-       WHERE s.id = ?`,
-      [id]
-    );
+    let schools;
+    try {
+      schools = await executeQuery(
+        `SELECT s.id, s.name, s.address, s.country, s.state, s.city, s.contact_email, s.contact_phone, s.school_type_id, st.name AS school_type, s.created_at
+         FROM schools s
+         LEFT JOIN school_types st ON s.school_type_id = st.id
+         WHERE s.id = ?`,
+        [id]
+      );
+    } catch (error) {
+      if (!isMissingSchoolGeoColumnsError(error)) throw error;
+
+      schools = await executeQuery(
+        `SELECT s.id, s.name, s.address,
+                NULL as country, NULL as state, NULL as city,
+                s.contact_email, s.contact_phone, s.school_type_id, st.name AS school_type, s.created_at
+         FROM schools s
+         LEFT JOIN school_types st ON s.school_type_id = st.id
+         WHERE s.id = ?`,
+        [id]
+      );
+    }
 
     if (schools.length === 0) {
       return res.status(404).json({
@@ -87,7 +277,7 @@ export const getSchoolById = async (req, res) => {
       });
     }
 
-    const school = schools[0];
+    const school = attachSchoolCoordinates(normalizeSchoolGeoForEdit(schools[0]));
     const schoolUser = await executeQuery(
       "SELECT username FROM users WHERE school_id = ? AND role = 'school' LIMIT 1",
       [id]
@@ -108,7 +298,11 @@ export const getSchoolById = async (req, res) => {
 // Create new school (admin only)
 export const createSchool = async (req, res) => {
   try {
-    const { name, address, contact_email, contact_phone, school_type_id, username, password, regionIds } = req.body;
+    const { name, address, country, state, city, contact_email, contact_phone, school_type_id, username, password, regionIds } = req.body;
+    
+    // Store geo info inside the address field as requested:
+    // `Actual Address, city, state, country`
+    const formattedAddress = buildFormattedAddress({ address, country, state, city });
 
     // Check if school already exists
     const existingSchools = await executeQuery(
@@ -124,10 +318,22 @@ export const createSchool = async (req, res) => {
     }
 
     // Insert new school
-    const result = await executeQuery(
-      'INSERT INTO schools (name, address, contact_email, contact_phone, school_type_id) VALUES (?, ?, ?, ?, ?)',
-      [name, address, contact_email, contact_phone, school_type_id || null]
-    );
+    let result;
+    try {
+      result = await executeQuery(
+        'INSERT INTO schools (name, address, country, state, city, contact_email, contact_phone, school_type_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        [name, formattedAddress, country || null, state || null, city || null, contact_email, contact_phone, school_type_id || null]
+      );
+    } catch (error) {
+      // Backwards compatibility: handle deployments where the geo columns
+      // (`country`, `state`, `city`) haven't been added to the DB yet.
+      if (!isMissingSchoolGeoColumnsError(error)) throw error;
+
+      result = await executeQuery(
+        'INSERT INTO schools (name, address, contact_email, contact_phone, school_type_id) VALUES (?, ?, ?, ?, ?)',
+        [name, formattedAddress, contact_email, contact_phone, school_type_id || null]
+      );
+    }
 
     const schoolId = result.insertId;
 
@@ -199,11 +405,24 @@ export const createSchool = async (req, res) => {
     }
 
     // Get the created school
-    const newSchools = await executeQuery(
-      `SELECT s.id, s.name, s.address, s.contact_email, s.contact_phone, s.school_type_id, st.name AS school_type, s.created_at
-       FROM schools s LEFT JOIN school_types st ON s.school_type_id = st.id WHERE s.id = ?`,
-      [schoolId]
-    );
+    let newSchools;
+    try {
+      newSchools = await executeQuery(
+        `SELECT s.id, s.name, s.address, s.country, s.state, s.city, s.contact_email, s.contact_phone, s.school_type_id, st.name AS school_type, s.created_at
+         FROM schools s LEFT JOIN school_types st ON s.school_type_id = st.id WHERE s.id = ?`,
+        [schoolId]
+      );
+    } catch (error) {
+      if (!isMissingSchoolGeoColumnsError(error)) throw error;
+
+      newSchools = await executeQuery(
+        `SELECT s.id, s.name, s.address,
+                NULL as country, NULL as state, NULL as city,
+                s.contact_email, s.contact_phone, s.school_type_id, st.name AS school_type, s.created_at
+         FROM schools s LEFT JOIN school_types st ON s.school_type_id = st.id WHERE s.id = ?`,
+        [schoolId]
+      );
+    }
 
     res.status(201).json({
       message: 'School created successfully',
@@ -227,7 +446,11 @@ export const createSchool = async (req, res) => {
 export const updateSchool = async (req, res) => {
   try {
     const { id } = req.params;
-    const { name, address, contact_email, contact_phone, school_type_id, username, password } = req.body;
+    const { name, address, country, state, city, contact_email, contact_phone, school_type_id, username, password } = req.body;
+    
+    // Store geo info inside the address field as requested:
+    // `Actual Address, city, state, country`
+    const formattedAddress = buildFormattedAddress({ address, country, state, city });
 
     // Check if school exists
     const existingSchools = await executeQuery(
@@ -258,10 +481,19 @@ export const updateSchool = async (req, res) => {
     const resolvedTypeId = school_type_id !== undefined ? school_type_id : existingSchools[0].school_type_id;
 
     // Update school
-    await executeQuery(
-      'UPDATE schools SET name = ?, address = ?, contact_email = ?, contact_phone = ?, school_type_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
-      [name, address, contact_email, contact_phone, resolvedTypeId, id]
-    );
+    try {
+      await executeQuery(
+        'UPDATE schools SET name = ?, address = ?, country = ?, state = ?, city = ?, contact_email = ?, contact_phone = ?, school_type_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+        [name, formattedAddress, country || null, state || null, city || null, contact_email, contact_phone, resolvedTypeId, id]
+      );
+    } catch (error) {
+      if (!isMissingSchoolGeoColumnsError(error)) throw error;
+
+      await executeQuery(
+        'UPDATE schools SET name = ?, address = ?, contact_email = ?, contact_phone = ?, school_type_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+        [name, formattedAddress, contact_email, contact_phone, resolvedTypeId, id]
+      );
+    }
 
     let credentials = null;
     const updateCredentials = username !== undefined && username !== '' || password !== undefined && password !== '';
@@ -302,11 +534,24 @@ export const updateSchool = async (req, res) => {
     }
 
     // Get updated school
-    const updatedSchools = await executeQuery(
-      `SELECT s.id, s.name, s.address, s.contact_email, s.contact_phone, s.school_type_id, st.name AS school_type, s.created_at
-       FROM schools s LEFT JOIN school_types st ON s.school_type_id = st.id WHERE s.id = ?`,
-      [id]
-    );
+    let updatedSchools;
+    try {
+      updatedSchools = await executeQuery(
+        `SELECT s.id, s.name, s.address, s.country, s.state, s.city, s.contact_email, s.contact_phone, s.school_type_id, st.name AS school_type, s.created_at
+         FROM schools s LEFT JOIN school_types st ON s.school_type_id = st.id WHERE s.id = ?`,
+        [id]
+      );
+    } catch (error) {
+      if (!isMissingSchoolGeoColumnsError(error)) throw error;
+
+      updatedSchools = await executeQuery(
+        `SELECT s.id, s.name, s.address,
+                NULL as country, NULL as state, NULL as city,
+                s.contact_email, s.contact_phone, s.school_type_id, st.name AS school_type, s.created_at
+         FROM schools s LEFT JOIN school_types st ON s.school_type_id = st.id WHERE s.id = ?`,
+        [id]
+      );
+    }
 
     const payload = { message: 'School updated successfully', school: updatedSchools[0] };
     if (credentials) payload.credentials = credentials;
@@ -896,8 +1141,17 @@ export const importSchoolsFromCSV = async (req, res) => {
 
         // Insert school
         const result = await executeQuery(
-          'INSERT INTO schools (name, address, contact_email, contact_phone, school_type_id) VALUES (?, ?, ?, ?, ?)',
-          [name, address, contactEmail, contactPhone, schoolTypeId]
+          'INSERT INTO schools (name, address, country, state, city, contact_email, contact_phone, school_type_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+          [
+            name,
+            address,
+            schoolData.country || null,
+            schoolData.state || null,
+            schoolData.city || null,
+            contactEmail,
+            contactPhone,
+            schoolTypeId,
+          ]
         );
 
         const schoolId = result.insertId;

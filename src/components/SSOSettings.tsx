@@ -251,7 +251,7 @@ const SSOSettings: React.FC<SSOSettingsProps> = ({ onClose }) => {
                 <div className="text-sm text-blue-800">
                   <p className="font-medium mb-1">PowerSchool API Integration Active</p>
                   <p className="text-xs">
-                    PowerSchool API integration is enabled. Maarif Assessment Portal will synchronize student data
+                    PowerSchool API integration is enabled. Metronome Assessment Portal will synchronize student data
                     with PowerSchool at: <code className="bg-blue-100 px-1 rounded">{powerSchoolUrl}</code>
                   </p>
                 </div>
@@ -359,7 +359,7 @@ const SSOSettings: React.FC<SSOSettingsProps> = ({ onClose }) => {
                   </button>
                 </div>
                 <p className="text-xs text-gray-500 mt-1">
-                  Optional: Shared secret key for reference. Maarif Assessment Portal validates tokens via Moodle's endpoint.
+                  Optional: Shared secret key for reference. Metronome Assessment Portal validates tokens via Moodle's endpoint.
                 </p>
               </div>
 
@@ -371,7 +371,7 @@ const SSOSettings: React.FC<SSOSettingsProps> = ({ onClose }) => {
                     <div className="text-sm text-blue-800">
                       <p className="font-medium mb-1">SSO Integration Active</p>
                       <p className="text-xs">
-                        Users can now sign in via Moodle SSO. Maarif Assessment Portal will call Moodle's validation endpoint
+                        Users can now sign in via Moodle SSO. Metronome Assessment Portal will call Moodle's validation endpoint
                         at: <code className="bg-blue-100 px-1 rounded">{moodleUrl}/local/maptest/validate_sso.php</code>
                       </p>
                     </div>

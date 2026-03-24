@@ -1,11 +1,11 @@
 import jsPDF from 'jspdf';
-import maarifLogo from '../images/maarif_logo.png';
+import MetronomeLogo from '../images/Metronome.jpg';
 
-// Helper to load Maarif logo as base64
+// Helper to load Metronome logo as base64
 const loadLogoAsBase64 = async (): Promise<string | null> => {
   try {
     try {
-      const logoUrl = maarifLogo;
+      const logoUrl = MetronomeLogo;
       const response = await fetch(logoUrl);
       if (response.ok) {
         const blob = await response.blob();
@@ -23,7 +23,7 @@ const loadLogoAsBase64 = async (): Promise<string | null> => {
     } catch (e) {
       console.warn('Failed to load logo via import:', e);
     }
-    const fallbackPaths = ['/src/images/maarif_logo.png', '/images/maarif_logo.png', './src/images/maarif_logo.png'];
+    const fallbackPaths = ['/src/images/Metronome.jpg', '/images/Metronome.jpg', './src/images/Metronome.jpg'];
     for (const path of fallbackPaths) {
       try {
         const response = await fetch(path);
@@ -362,7 +362,7 @@ export const exportAssessmentToPDF = async (
     });
   };
 
-  // Load Maarif logo
+  // Load Metronome logo
   const logoBase64 = await loadLogoAsBase64();
 
   // Header: white background only (no blue)
@@ -373,7 +373,7 @@ export const exportAssessmentToPDF = async (
   const logoW = 22;
   const logoH = 14;
 
-  // Maarif logo on the right
+  // Metronome logo on the right
   if (logoBase64) {
     try {
       pdf.addImage(logoBase64, 'PNG', pageWidth - margin - logoW, 8, logoW, logoH);

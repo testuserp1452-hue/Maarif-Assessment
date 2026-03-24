@@ -69,7 +69,7 @@ const AppContent: React.FC = () => {
         <div className="bg-white p-8 rounded-xl shadow-lg">
           <div className="flex items-center space-x-4">
             <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div>
-            <span className="text-lg text-gray-700">Loading Maarif Assessment Portal...</span>
+            <span className="text-lg text-gray-700">Loading Metronome Assessment Portal...</span>
           </div>
         </div>
       </div>

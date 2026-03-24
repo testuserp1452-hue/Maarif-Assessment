@@ -2,7 +2,7 @@ import React from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { LogOut, User, ClipboardCheck } from 'lucide-react';
-import maarifLogo from '../images/maarif_logo.png';
+import MetronomeLogo from '../images/Metronome.jpg';
 
 const Navigation: React.FC = () => {
   const { user, logout } = useAuth();
@@ -39,8 +39,8 @@ const Navigation: React.FC = () => {
               className="flex items-center space-x-3 cursor-pointer hover:opacity-80 transition-opacity"
             >
               <img 
-                src={maarifLogo} 
-                alt="Maarif Logo" 
+                src={MetronomeLogo} 
+                alt="Metronome Logo" 
                 width={120}
                 height={40}
                 className="h-10 w-auto object-contain"

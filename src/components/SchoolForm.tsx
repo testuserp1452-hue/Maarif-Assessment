@@ -1,8 +1,8 @@
 import React, { useState, useEffect } from 'react';
-import { School, Region, SchoolType } from '../types';
-import { schoolsAPI, regionsAPI, schoolTypesAPI } from '../services/api';
-import RegionForm from './RegionForm';
+import { School, SchoolType } from '../types';
+import { schoolsAPI, schoolTypesAPI, locationAPI } from '../services/api';
 import SchoolTypeForm from './SchoolTypeForm';
+import RegionForm from './RegionForm';
 import { RefreshCw, Eye, EyeOff, CheckCircle, X } from 'lucide-react';
 
 interface SchoolFormProps {
@@ -47,6 +47,9 @@ const SchoolForm: React.FC<SchoolFormProps> = ({ school, onClose, onSchoolCreate
   const [formData, setFormData] = useState({
     name: '',
     address: '',
+    country: '',
+    state: '',
+    city: '',
     contact_email: '',
     contact_phone: ''
   });
@@ -57,12 +60,17 @@ const SchoolForm: React.FC<SchoolFormProps> = ({ school, onClose, onSchoolCreate
   const [error, setError] = useState('');
   const [credentials, setCredentials] = useState<{ username: string; password: string } | null>(null);
   const [showSuccessMessage, setShowSuccessMessage] = useState(false);
-  const [regions, setRegions] = useState<Region[]>([]);
-  const [selectedRegionId, setSelectedRegionId] = useState<number | null>(null);
-  const [showRegionForm, setShowRegionForm] = useState(false);
   const [schoolTypes, setSchoolTypes] = useState<SchoolType[]>([]);
   const [selectedSchoolTypeId, setSelectedSchoolTypeId] = useState<number | null>(null);
   const [showSchoolTypeForm, setShowSchoolTypeForm] = useState(false);
+  const [showRegionForm, setShowRegionForm] = useState(false);
+
+  const [countries, setCountries] = useState<Array<{ code: string; name: string }>>([]);
+  const [states, setStates] = useState<Array<{ code: string; name: string }>>([]);
+  const [cities, setCities] = useState<Array<{ name: string }>>([]);
+  const [selectedCountryCode, setSelectedCountryCode] = useState<string>('');
+  const [selectedStateCode, setSelectedStateCode] = useState<string>('');
+
   const [countryCode, setCountryCode] = useState('+1'); // Default to US/Canada
   const [phoneNumber, setPhoneNumber] = useState('');
 
@@ -101,15 +109,17 @@ const SchoolForm: React.FC<SchoolFormProps> = ({ school, onClose, onSchoolCreate
     }
   }, [formData.name, isEditing]);
 
-  // Load regions on component mount and whenever form is shown
+  // Load country list on component mount
   useEffect(() => {
-    loadRegions();
+    (async () => {
+      try {
+        const list = await locationAPI.getCountries();
+        setCountries(list || []);
+      } catch (err) {
+        console.error('Error loading countries:', err);
+      }
+    })();
   }, []);
-
-  // Reload regions when refreshTrigger changes or when RegionForm closes
-  useEffect(() => {
-    loadRegions();
-  }, [refreshTrigger, showRegionForm]);
 
   useEffect(() => {
     loadSchoolTypes();
@@ -124,20 +134,57 @@ const SchoolForm: React.FC<SchoolFormProps> = ({ school, onClose, onSchoolCreate
     }
   };
 
-  const loadRegions = async () => {
-    try {
-      const response = await regionsAPI.getAll();
-      setRegions(response.regions || []);
-    } catch (error) {
-      console.error('Error loading regions:', error);
-    }
-  };
+  // Load states when country changes
+  useEffect(() => {
+    (async () => {
+      try {
+        if (!selectedCountryCode) {
+          setStates([]);
+          setCities([]);
+          return;
+        }
+
+        const list = await locationAPI.getStates(selectedCountryCode);
+        setStates(list || []);
+        setCities([]);
+      } catch (err) {
+        console.error('Error loading states:', err);
+        setStates([]);
+        setCities([]);
+      }
+    })();
+  }, [selectedCountryCode]);
+
+  // Load cities when state changes
+  useEffect(() => {
+    (async () => {
+      try {
+        if (!selectedStateCode) {
+          setCities([]);
+          return;
+        }
+
+        // Use composite state_code (countryCode:stateCode) to keep cities correct for the selected country.
+        const compositeStateCode = selectedCountryCode
+          ? `${selectedCountryCode}:${selectedStateCode}`
+          : selectedStateCode;
+        const list = await locationAPI.getCities(compositeStateCode);
+        setCities((list || []).map((c) => ({ name: c.name })));
+      } catch (err) {
+        console.error('Error loading cities:', err);
+        setCities([]);
+      }
+    })();
+  }, [selectedStateCode]);
 
   useEffect(() => {
     if (school) {
       setFormData({
         name: school.name || '',
         address: school.address || '',
+        country: school.country || '',
+        state: school.state || '',
+        city: school.city || '',
         contact_email: school.contact_email || '',
         contact_phone: school.contact_phone || ''
       });
@@ -178,7 +225,6 @@ const SchoolForm: React.FC<SchoolFormProps> = ({ school, onClose, onSchoolCreate
       
       // Load school regions if editing
       if (school.id) {
-        loadSchoolRegions(school.id);
         schoolsAPI.getById(school.id).then((full) => {
           const u = (full as School & { username?: string }).username;
           if (u) setUsername(u);
@@ -188,17 +234,74 @@ const SchoolForm: React.FC<SchoolFormProps> = ({ school, onClose, onSchoolCreate
       // Reset for new school
       setCountryCode('+1');
       setPhoneNumber('');
+
+      setSelectedCountryCode('');
+      setSelectedStateCode('');
+      setStates([]);
+      setCities([]);
+      setFormData((prev) => ({
+        ...prev,
+        country: '',
+        state: '',
+        city: '',
+      }));
     }
   }, [school]);
 
-  const loadSchoolRegions = async (schoolId: number) => {
-    try {
-      const response = await regionsAPI.getBySchool(schoolId);
-      const firstRegion = (response.regions || [])[0] as Region | undefined;
-      setSelectedRegionId(firstRegion ? firstRegion.id : null);
-    } catch (error) {
-      console.error('Error loading school regions:', error);
+  // When editing: map saved country/state names to dropdown codes.
+  useEffect(() => {
+    if (!school) return;
+    if (!countries.length) return;
+    const targetCountry = String(school.country || '').trim().toLowerCase();
+    if (!targetCountry) return;
+
+    const found = countries.find((c) => String(c.name || '').trim().toLowerCase() === targetCountry);
+    if (found?.code) setSelectedCountryCode(found.code);
+  }, [school, countries]);
+
+  useEffect(() => {
+    if (!school) return;
+    if (!states.length) return;
+    const targetState = String(school.state || '').trim().toLowerCase();
+    if (!targetState) return;
+
+    const found = states.find((s) => String(s.name || '').trim().toLowerCase() === targetState);
+    if (found?.code) setSelectedStateCode(found.code);
+  }, [school, states]);
+
+  useEffect(() => {
+    if (!school) return;
+    if (!cities.length) return;
+    const targetCity = String(school.city || '').trim().toLowerCase();
+    if (!targetCity) return;
+
+    const found = cities.find((c) => String(c.name || '').trim().toLowerCase() === targetCity);
+    if (found?.name) {
+      setFormData((prev) => ({ ...prev, city: found.name }));
     }
+  }, [school, cities]);
+
+  const handleCountryChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
+    const code = e.target.value;
+    const countryName = countries.find((c) => c.code === code)?.name || '';
+    setSelectedCountryCode(code);
+    setSelectedStateCode('');
+    setStates([]);
+    setCities([]);
+    setFormData((prev) => ({ ...prev, country: countryName, state: '', city: '' }));
+  };
+
+  const handleStateChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
+    const code = e.target.value;
+    const stateName = states.find((s) => s.code === code)?.name || '';
+    setSelectedStateCode(code);
+    setCities([]);
+    setFormData((prev) => ({ ...prev, state: stateName, city: '' }));
+  };
+
+  const handleCityChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
+    const name = e.target.value;
+    setFormData((prev) => ({ ...prev, city: name }));
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -214,7 +317,6 @@ const SchoolForm: React.FC<SchoolFormProps> = ({ school, onClose, onSchoolCreate
         if (username.trim()) updateData.username = username.trim();
         if (password) updateData.password = password;
         const updateResponse = await schoolsAPI.update(school.id, updateData);
-        await regionsAPI.assignToSchool(school.id, selectedRegionId ? [selectedRegionId] : []);
         onSchoolUpdated();
         if (updateResponse?.credentials) {
           setCredentials(updateResponse.credentials);
@@ -222,13 +324,12 @@ const SchoolForm: React.FC<SchoolFormProps> = ({ school, onClose, onSchoolCreate
           onClose();
         }
       } else {
-        // Include username, password, and regionIds in the request
+        // Include username, password, and location hierarchy in the request
         const createData: any = {
           ...formData,
           school_type_id: selectedSchoolTypeId ?? undefined,
           username,
           password,
-          regionIds: selectedRegionId ? [selectedRegionId] : []
         };
         const response = await schoolsAPI.create(createData);
         
@@ -394,10 +495,75 @@ const SchoolForm: React.FC<SchoolFormProps> = ({ school, onClose, onSchoolCreate
             </div>
           </div>
 
-          {/* Second Row: Address (full width) */}
+          {/* Second Row: Country / State / City */}
+          <div className="grid grid-cols-3 gap-4">
+            <div>
+              <label htmlFor="country" className="block text-sm font-medium text-gray-700 mb-1">
+                Country *
+              </label>
+              <select
+                id="country"
+                value={selectedCountryCode}
+                onChange={handleCountryChange}
+                required={!isEditing}
+                className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+              >
+                <option value="">Select country</option>
+                {countries.map((c) => (
+                  <option key={c.code} value={c.code}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label htmlFor="state" className="block text-sm font-medium text-gray-700 mb-1">
+                State *
+              </label>
+              <select
+                id="state"
+                value={selectedStateCode}
+                onChange={handleStateChange}
+                required={!isEditing}
+                disabled={!selectedCountryCode}
+                className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-gray-100"
+              >
+                <option value="">Select state</option>
+                {states.map((s) => (
+                  <option key={s.code} value={s.code}>
+                    {s.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label htmlFor="city" className="block text-sm font-medium text-gray-700 mb-1">
+                City *
+              </label>
+              <select
+                id="city"
+                value={formData.city}
+                onChange={handleCityChange}
+                required={!isEditing}
+                disabled={!selectedStateCode}
+                className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-gray-100"
+              >
+                <option value="">Select city</option>
+                {cities.map((c) => (
+                  <option key={c.name} value={c.name}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {/* Third Row: Address (full width) */}
           <div>
             <label htmlFor="address" className="block text-sm font-medium text-gray-700 mb-1">
-              Address
+              Actual Address
             </label>
             <textarea
               id="address"
@@ -406,11 +572,12 @@ const SchoolForm: React.FC<SchoolFormProps> = ({ school, onClose, onSchoolCreate
               onChange={handleChange}
               rows={2}
               className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-              placeholder="Enter school address"
+              placeholder="Enter school address (street, building, etc.)"
+              required={!isEditing}
             />
           </div>
 
-          {/* Third Row: Contact Email and Contact Phone */}
+          {/* Fourth Row: Contact Email and Contact Phone */}
           <div className="grid grid-cols-2 gap-4">
             <div>
               <label htmlFor="contact_email" className="block text-sm font-medium text-gray-700 mb-1">
@@ -462,38 +629,6 @@ const SchoolForm: React.FC<SchoolFormProps> = ({ school, onClose, onSchoolCreate
                 {phoneNumber.length}/10 digits
               </p>
             </div>
-          </div>
-
-          {/* Region Selection (single region per school) */}
-          <div>
-            <div className="flex items-center justify-between mb-2">
-              <label htmlFor="region" className="block text-sm font-medium text-gray-700">
-                Region
-              </label>
-              <button
-                type="button"
-                onClick={() => setShowRegionForm(true)}
-                className="text-sm text-blue-600 hover:text-blue-800 font-medium"
-              >
-                + Add Region
-              </button>
-            </div>
-            <select
-              id="region"
-              value={selectedRegionId != null ? String(selectedRegionId) : ''}
-              onChange={(e) => {
-                const value = e.target.value;
-                setSelectedRegionId(value ? parseInt(value, 10) : null);
-              }}
-              className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-            >
-              <option value="">Select region</option>
-              {regions.map((region) => (
-                <option key={region.id} value={region.id}>
-                  {region.name} {region.code ? `(${region.code})` : ''}
-                </option>
-              ))}
-            </select>
           </div>
 
           {/* School Login Credentials - show for both create and edit */}

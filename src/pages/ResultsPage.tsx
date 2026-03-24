@@ -944,7 +944,7 @@ const ResultsPage: React.FC = () => {
         <main className={`flex-1 transition-all duration-300 ${sidebarOpen ? 'ml-64' : 'ml-20'}`}>
           <div className="w-full px-6 py-6">
         
-        {/* Results Hero — match maarif-portal: badges, score, band, scale with band labels, growth chip */}
+        {/* Results Hero — match Metronome-portal: badges, score, band, scale with band labels, growth chip */}
         <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden mb-6 relative">
           <div className="absolute top-0 right-0 w-48 h-48 rounded-full bg-blue-50/80 -translate-y-1/2 translate-x-1/2 pointer-events-none" aria-hidden />
           <div className="p-6 sm:p-8 relative">
