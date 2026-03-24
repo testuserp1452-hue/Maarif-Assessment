@@ -659,6 +659,9 @@ const SchoolForm: React.FC<SchoolFormProps> = ({ school, onClose, onSchoolCreate
             </div>
           </div>
 
+
+
+
           {/* Region: below contact email/phone, before login credentials */}
           <div className="border-t border-gray-200 pt-3 mt-2">
             <div className="flex items-center justify-between mb-1">
