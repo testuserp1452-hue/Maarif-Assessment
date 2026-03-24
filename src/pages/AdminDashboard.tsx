@@ -919,7 +919,7 @@ const AdminDashboard: React.FC = () => {
                                 Schools Overview
                               </h3>
                               <p className="text-xs text-gray-600">
-                                Manage all schools in the Maarif Assessment system. Monitor performance across different institutions.
+                                Manage all schools in the Metronome Assessment system. Monitor performance across different institutions.
                               </p>
                             </div>
                           </div>

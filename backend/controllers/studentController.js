@@ -158,7 +158,7 @@ function shuffleWithSeed(array, seed) {
 // In-memory storage for active assessment sessions
 export const activeSessions = new Map();
 
-// Maarif Adaptive Testing Algorithm - Progressive Difficulty Adjustment
+// Metronome Adaptive Testing Algorithm - Progressive Difficulty Adjustment
 const getNextQuestionDifficulty = (currentDifficulty, isCorrect) => {
   // Progressive adjustment: 3-5 points for more dynamic progression
   const adjustment = Math.floor(Math.random() * 3) + 3; // 3-5 points
@@ -517,7 +517,7 @@ export const startAssessment = async (req, res) => {
       [studentId, subjectId, studentGradeId, period, currentYear, questionCount, timeLimitMinutes]
     );
 
-    // Initialize session with Maarif adaptive tracking
+    // Initialize session with Metronome adaptive tracking
     const sessionId = `${studentId}_${subjectId}_${period}`;
     activeSessions.set(sessionId, {
       assessmentId: result.insertId,

@@ -1,4 +1,4 @@
--- Maarif-Style Adaptive Assessment Database Schema
+-- Metronome-Style Adaptive Assessment Database Schema
 
 -- Create database
 CREATE DATABASE IF NOT EXISTS map_assessment;

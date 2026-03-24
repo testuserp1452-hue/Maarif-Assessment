@@ -1150,6 +1150,17 @@ export const getStudentGrowth = async (req, res) => {
 // Get admin statistics
 export const getAdminStats = async (req, res) => {
   try {
+    // Some deployments may have partial schema migrations.
+    // Keep core dashboard stats working even if optional analytics tables/columns are missing.
+    const safeExecuteQuery = async (query, params = [], fallback = []) => {
+      try {
+        return await executeQuery(query, params);
+      } catch (err) {
+        console.warn('Optional stats query failed, using fallback:', err?.message || err);
+        return fallback;
+      }
+    };
+
     // Get total questions
     const totalQuestionsResult = await executeQuery('SELECT COUNT(*) as count FROM questions');
     const totalQuestions = totalQuestionsResult[0].count;
@@ -1316,7 +1327,7 @@ export const getAdminStats = async (req, res) => {
 
     // Get DOK distribution (questions by DOK level)
     // Count all questions, including those without DOK level (NULL = "Not Set")
-    const dokDistribution = await executeQuery(`
+    const dokDistribution = await safeExecuteQuery(`
       SELECT 
         CASE 
           WHEN dok_level IS NULL THEN 0
@@ -1338,7 +1349,7 @@ export const getAdminStats = async (req, res) => {
           ELSE 0
         END
       ORDER BY dok_level
-    `);
+    `, [], []);
 
     // Format DOK distribution with labels - ensure all levels are represented
     const dokLevels = [0, 1, 2, 3, 4];
@@ -1362,7 +1373,7 @@ export const getAdminStats = async (req, res) => {
     // Get Competency distribution (questions by competency)
     // Count distinct questions per competency (a question can be linked to multiple competencies)
     // Join with questions table to ensure we're only counting existing questions
-    const competencyDistribution = await executeQuery(`
+    const competencyDistribution = await safeExecuteQuery(`
       SELECT 
         c.id,
         c.code,
@@ -1378,7 +1389,7 @@ export const getAdminStats = async (req, res) => {
       HAVING question_count > 0
       ORDER BY question_count DESC, c.name ASC
       LIMIT 100
-    `);
+    `, [], []);
 
     // Format competency distribution - ensure question_count is a number
     const competencyDistributionFormatted = competencyDistribution.map((item) => ({
@@ -1392,7 +1403,7 @@ export const getAdminStats = async (req, res) => {
 
     // Get Lexile distribution (questions by Lexile ranges)
     // Lexile is stored on questions; range here is 0-2000 (as per validation on creation)
-    const lexileDistribution = await executeQuery(`
+    const lexileDistribution = await safeExecuteQuery(`
       SELECT 
         CASE
           WHEN q.lexile IS NULL THEN 'Not Set'
@@ -1432,7 +1443,7 @@ export const getAdminStats = async (req, res) => {
           WHEN lexile_range = '1801-2000' THEN 10
           ELSE 11
         END
-    `);
+    `, [], []);
 
     const lexileDistributionFormatted = lexileDistribution.map((item) => ({
       lexile_range: item.lexile_range || 'Other',

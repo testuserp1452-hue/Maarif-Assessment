@@ -3,7 +3,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Eye, EyeOff, AlertCircle, GraduationCap } from 'lucide-react';
 import { ssoAPI } from '../services/api';
-import maarifLogo from '../images/maarif_logo.png';
+import MetronomeLogo from '../images/Metronome.jpg';
 import loginBg from '../images/login_bg.png';
 
 const LoginPage: React.FC = () => {
@@ -111,8 +111,8 @@ const LoginPage: React.FC = () => {
             <div className="flex flex-col items-center mb-10">
               <div className="flex items-center justify-center mb-4">
                 <img
-                  src={maarifLogo}
-                  alt="Maarif"
+                  src={MetronomeLogo}
+                  alt="Metronome"
                   className="h-16 w-auto object-contain"
                 />
               </div>

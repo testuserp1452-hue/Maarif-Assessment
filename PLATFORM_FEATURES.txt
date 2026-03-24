@@ -1,7 +1,7 @@
-MAARIF ASSESSMENT PORTAL — PLATFORM FEATURES
+Metronome ASSESSMENT PORTAL — PLATFORM FEATURES
 
 Overview:
-The Maarif Assessment Portal lets organisations run tests, see how students and schools are performing, and track growth over time.
+The Metronome Assessment Portal lets organisations run tests, see how students and schools are performing, and track growth over time.
 
 
 ADMIN DASHBOARD: ANALYTICS AND GRAPHS:
@@ -96,7 +96,7 @@ We can generate similar questions for different DOK levels – we will enter a q
 
 ASSESSMENTS AND TYPES: CREATION, AND FEATURES
 
-Maarif Assessment Portal contains 2 types of assessments – Standard and Adaptive, In Standard the admin Selects the Grade and Subject and system shows all the available questions, admin then selects the questions they like, time limit(optional; for Standard it can be auto-computed from the sum of each question’s expected time plus an optional duration buffer), Number of Questions, Assessment Period (Beginning of Year, End of Year, Other), Year of the Assessment, Behavior of questions like Fixed Sequence or Random sequence for all students and fixed or random option sequence. You can save a Standard assessment as a draft (no one assigned yet) and come back later to assign it, or complete all steps and create the assignment in one go.
+Metronome Assessment Portal contains 2 types of assessments – Standard and Adaptive, In Standard the admin Selects the Grade and Subject and system shows all the available questions, admin then selects the questions they like, time limit(optional; for Standard it can be auto-computed from the sum of each question’s expected time plus an optional duration buffer), Number of Questions, Assessment Period (Beginning of Year, End of Year, Other), Year of the Assessment, Behavior of questions like Fixed Sequence or Random sequence for all students and fixed or random option sequence. You can save a Standard assessment as a draft (no one assigned yet) and come back later to assign it, or complete all steps and create the assignment in one go.
 In Standard mode, there is a Questions Step while creating the assessment
 • You can select exactly “number of questions” from the question bank (filtered by
   subject and grade). Questions can be filtered and searched.

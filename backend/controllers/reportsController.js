@@ -2,7 +2,7 @@ import { executeQuery } from '../config/database.js';
 
 /**
  * IMPORTANT:
- * Your existing Maarif codebase uses:
+ * Your existing Metronome codebase uses:
  * - users (students: role='student', with school_id, grade_id)
  * - assessments (student_id, subject_id, grade_id, assessment_period, year, date_taken, rit_score, correct_answers, total_questions, duration_minutes, assignment_id)
  * - assessment_responses (assessment_id, question_id, is_correct, question_difficulty, question_order)

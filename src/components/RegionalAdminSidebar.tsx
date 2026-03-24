@@ -96,7 +96,7 @@ const RegionalAdminSidebar: React.FC<RegionalAdminSidebarProps> = ({
               <BarChart3 className="w-3 h-3" />
             </div>
             <div>
-              <div className="ra-logo-text">Maarif</div>
+              <div className="ra-logo-text">Metronome</div>
               <div className="ra-logo-sub">Assessment Portal</div>
             </div>
           </div>

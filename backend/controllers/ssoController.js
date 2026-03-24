@@ -105,7 +105,7 @@ function validateTokenLocally(token, secretKey) {
  * Process validated user (from local or Moodle validation)
  */
 async function processValidatedUser(moodleUser, res) {
-  // Find user in Maarif Assessment Portal database by username
+  // Find user in Metronome Assessment Portal database by username
   let users = await executeQuery(
     'SELECT id, username, role, first_name, last_name, school_id, grade_id FROM users WHERE username = ?',
     [moodleUser.username]
@@ -183,7 +183,7 @@ async function processValidatedUser(moodleUser, res) {
     user = users[0];
   }
 
-  // Generate JWT token for Maarif Assessment Portal platform
+  // Generate JWT token for Metronome Assessment Portal platform
   const mapToken = jwt.sign(
     { userId: user.id },
     process.env.JWT_SECRET,

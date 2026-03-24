@@ -34,6 +34,7 @@ import regionsRoutes from './routes/regions.js';
 import schoolTypesRoutes from './routes/schoolTypes.js';
 import reportsRoutes from './routes/reports.js';
 import geocodeRoutes from './routes/geocode.js';
+import locationRoutes from './routes/locationHierarchy.js';
 import rateLimit from 'express-rate-limit';
 
 // Load environment variables
@@ -68,7 +69,7 @@ app.get('/api/health', (req, res) => {
 // API base – so /api returns 200 and lists endpoints (avoids 404 when checking "is the API up?")
 app.get('/api', (req, res) => {
   res.json({
-    message: 'Maarif Assessment Portal API',
+    message: 'Metronome Assessment Portal API',
     status: 'running',
     version: '1.2.1',
   });
@@ -95,11 +96,12 @@ app.use('/api/regions', regionsRoutes);
 app.use('/api/school-types', schoolTypesRoutes);
 app.use('/api/reports', reportsRoutes);
 app.use('/api/geocode', geocodeRoutes);
+app.use('/api/location', locationRoutes);
 
 // Root endpoint
 app.get('/', (req, res) => {
   res.json({
-    message: 'Maarif Assessment Portal API',
+    message: 'Metronome Assessment Portal API',
     version: '1.0.0',
     endpoints: {
       auth: '/api/auth',

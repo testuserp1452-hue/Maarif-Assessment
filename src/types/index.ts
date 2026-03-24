@@ -75,6 +75,11 @@ export interface School {
   id: number;
   name: string;
   address?: string;
+  country?: string;
+  state?: string;
+  city?: string;
+  lat?: number;
+  lng?: number;
   contact_email?: string;
   contact_phone?: string;
   school_type_id?: number | null;

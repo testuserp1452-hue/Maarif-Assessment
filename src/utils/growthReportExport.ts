@@ -1,7 +1,7 @@
 import jsPDF from 'jspdf';
 import html2canvas from 'html2canvas';
 import { GrowthOverTimeData } from '../types';
-import maarifLogo from '../images/maarif_logo.png';
+import MetronomeLogo from '../images/Metronome.jpg';
 
 interface ExportFilters {
   schoolName?: string | null;
@@ -16,7 +16,7 @@ const loadLogoAsBase64 = async (): Promise<string | null> => {
     // Method 1: Try the imported logo path (Vite handles this)
     try {
       // In Vite, imported images are URLs, so we can fetch them directly
-      const logoUrl = maarifLogo;
+      const logoUrl = MetronomeLogo;
       const response = await fetch(logoUrl);
       if (response.ok) {
         const blob = await response.blob();
@@ -40,11 +40,11 @@ const loadLogoAsBase64 = async (): Promise<string | null> => {
     
     // Method 2: Try direct paths (for development/production)
     const fallbackPaths = [
-      '/src/images/maarif_logo.png',
-      '/images/maarif_logo.png',
-      './src/images/maarif_logo.png',
-      './images/maarif_logo.png',
-      '/maarif_logo.png'
+      '/src/images/Metronome.jpg',
+      '/images/Metronome.jpg',
+      './src/images/Metronome.jpg',
+      './images/Metronome.jpg',
+      '/Metronome.jpg'
     ];
     
     for (const path of fallbackPaths) {

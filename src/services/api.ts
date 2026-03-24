@@ -1,9 +1,9 @@
 import axios from 'axios';
 import { Subject, Question, Assessment, AssessmentResponse, DashboardData, AdminStats, School, Grade, AssessmentConfiguration, Competency, CompetencyStats, PaginationInfo, StartAssessmentResponse, AssessmentSubmission } from '../types';
 
-// const API_BASE_URL = 'https://maarif-assessment.legatolxp.online/api/';
-// const API_BASE_URL = 'https://maarif-test.legatolxp.online/api/';
+// const API_BASE_URL = 'https://app.legato-metronome.com/api/';
  const API_BASE_URL = 'http://localhost:5000/api';
+
 
 const api = axios.create({
   baseURL: API_BASE_URL,
@@ -938,10 +938,27 @@ export const regionsAPI = {
 };
 
 export const geocodeAPI = {
-  batch: async (items: Array<{ id: number; address: string }>) => {
+  batch: async (items: Array<{ id: number; name?: string; address?: string; phone?: string; country?: string }>) => {
     const response = await api.post('/geocode/batch', { items });
     return response.data as { results: Array<{ id: number; address: string | null; lat: number | null; lng: number | null }> };
   }
+};
+
+export const locationAPI = {
+  getCountries: async (): Promise<Array<{ code: string; name: string }>> => {
+    const response = await api.get('/location/countries');
+    return response.data.countries || [];
+  },
+
+  getStates: async (countryCode: string): Promise<Array<{ code: string; name: string }>> => {
+    const response = await api.get(`/location/states/${encodeURIComponent(countryCode)}`);
+    return response.data.states || [];
+  },
+
+  getCities: async (stateCode: string): Promise<Array<{ name: string; lat?: number; lng?: number }>> => {
+    const response = await api.get(`/location/cities/${encodeURIComponent(stateCode)}`);
+    return response.data.cities || [];
+  },
 };
 
 export const teachersAPI = {

@@ -1016,16 +1016,53 @@ export default function RegionalAdminDashboard() {
         // Geocode schools by address/name and build map pins.
         // No fallback/jitter: only show schools with real geocoded coordinates.
         try {
+          const equalsIgnoreCase = (a: any, b: any) =>
+            String(a ?? '').trim().toLowerCase() === String(b ?? '').trim().toLowerCase();
+
+          const parseAddressGeoTail = (addr: string) => {
+            const parts = String(addr || '')
+              .split(',')
+              .map((p) => p.trim())
+              .filter(Boolean);
+            if (parts.length < 4) return null;
+            const country = parts[parts.length - 1];
+            const state = parts[parts.length - 2];
+            const city = parts[parts.length - 3];
+            const actualAddress = parts.slice(0, parts.length - 3).join(', ');
+            return { actualAddress, city, state, country };
+          };
+
+          const buildGeocodeAddress = (s: any) => {
+            const name = String(s.name || '').trim();
+            const rawAddress = String(s.address || '').trim();
+            const city = String(s.city || '').trim();
+            const state = String(s.state || '').trim();
+            const country = String(s.country || '').trim();
+
+            const parsed = parseAddressGeoTail(rawAddress);
+
+            // If `address` already includes the geo tail and it matches the selected fields,
+            // strip it once to prevent duplication when we append city/state/country below.
+            const tailMatches =
+              parsed &&
+              (!city || equalsIgnoreCase(parsed.city, city)) &&
+              (!state || equalsIgnoreCase(parsed.state, state)) &&
+              (!country || equalsIgnoreCase(parsed.country, country));
+
+            const actualAddress = tailMatches ? parsed!.actualAddress : rawAddress;
+            const tail = [actualAddress, city, state, country].filter(Boolean).join(', ');
+
+            // Include school name to help disambiguate when multiple cities share similar addresses.
+            return [name, tail].filter(Boolean).join(', ').replace(/^,/, '').trim();
+          };
+
           const regionOnlySchoolList = regionSchoolList;
           const items = regionOnlySchoolList
             .map((s: any) => ({
               id: s.id,
-              // Better geocoding accuracy than address alone.
-              // If address is missing, fall back to school name.
-              address: `${s.name || ''}${s.address ? `, ${String(s.address)}` : ''}`
-                .trim()
-                .replace(/^,/, '')
-                .trim(),
+              // Use hierarchy to improve city-level geocoding accuracy.
+              address: buildGeocodeAddress(s),
+              country: s.country ? String(s.country) : undefined,
             }));
           const geoMap = new Map<number, { lat: number; lng: number }>();
 
