@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { School, SchoolType } from '../types';
-import { schoolsAPI, schoolTypesAPI, locationAPI } from '../services/api';
+import { School, SchoolType, Region } from '../types';
+import { schoolsAPI, schoolTypesAPI, locationAPI, regionsAPI } from '../services/api';
 import SchoolTypeForm from './SchoolTypeForm';
 import RegionForm from './RegionForm';
 import { RefreshCw, Eye, EyeOff, CheckCircle, X } from 'lucide-react';
@@ -61,7 +61,9 @@ const SchoolForm: React.FC<SchoolFormProps> = ({ school, onClose, onSchoolCreate
   const [credentials, setCredentials] = useState<{ username: string; password: string } | null>(null);
   const [showSuccessMessage, setShowSuccessMessage] = useState(false);
   const [schoolTypes, setSchoolTypes] = useState<SchoolType[]>([]);
+  const [regions, setRegions] = useState<Region[]>([]);
   const [selectedSchoolTypeId, setSelectedSchoolTypeId] = useState<number | null>(null);
+  const [selectedRegionId, setSelectedRegionId] = useState<number | null>(null);
   const [showSchoolTypeForm, setShowSchoolTypeForm] = useState(false);
   const [showRegionForm, setShowRegionForm] = useState(false);
 
@@ -125,12 +127,27 @@ const SchoolForm: React.FC<SchoolFormProps> = ({ school, onClose, onSchoolCreate
     loadSchoolTypes();
   }, [refreshTrigger, showSchoolTypeForm]);
 
+  useEffect(() => {
+    loadRegions();
+  }, [refreshTrigger, showRegionForm]);
+
   const loadSchoolTypes = async () => {
     try {
       const response = await schoolTypesAPI.getAll();
       setSchoolTypes(response.schoolTypes || []);
     } catch (err) {
       console.error('Error loading school types:', err);
+    }
+  };
+
+  const loadRegions = async () => {
+    try {
+      const response = await regionsAPI.getAll();
+      const list = Array.isArray(response) ? response : (response?.regions || []);
+      setRegions(list);
+    } catch (err) {
+      console.error('Error loading regions:', err);
+      setRegions([]);
     }
   };
 
@@ -189,6 +206,7 @@ const SchoolForm: React.FC<SchoolFormProps> = ({ school, onClose, onSchoolCreate
         contact_phone: school.contact_phone || ''
       });
       setSelectedSchoolTypeId(school.school_type_id ?? null);
+      setSelectedRegionId(school.regions?.[0]?.id ?? null);
       setUsername((school as { username?: string }).username || '');
       setPassword('');
       
@@ -226,14 +244,19 @@ const SchoolForm: React.FC<SchoolFormProps> = ({ school, onClose, onSchoolCreate
       // Load school regions if editing
       if (school.id) {
         schoolsAPI.getById(school.id).then((full) => {
-          const u = (full as School & { username?: string }).username;
+          const fullSchool = full as School & { username?: string };
+          const u = fullSchool.username;
           if (u) setUsername(u);
+          if (fullSchool.regions?.[0]?.id) {
+            setSelectedRegionId(fullSchool.regions[0].id);
+          }
         }).catch(() => {});
       }
     } else {
       // Reset for new school
       setCountryCode('+1');
       setPhoneNumber('');
+      setSelectedRegionId(null);
 
       setSelectedCountryCode('');
       setSelectedStateCode('');
@@ -313,7 +336,11 @@ const SchoolForm: React.FC<SchoolFormProps> = ({ school, onClose, onSchoolCreate
 
     try {
       if (isEditing && school) {
-        const updateData: any = { ...formData, school_type_id: selectedSchoolTypeId ?? undefined };
+        const updateData: any = {
+          ...formData,
+          school_type_id: selectedSchoolTypeId ?? undefined,
+          regionIds: selectedRegionId ? [selectedRegionId] : []
+        };
         if (username.trim()) updateData.username = username.trim();
         if (password) updateData.password = password;
         const updateResponse = await schoolsAPI.update(school.id, updateData);
@@ -328,6 +355,7 @@ const SchoolForm: React.FC<SchoolFormProps> = ({ school, onClose, onSchoolCreate
         const createData: any = {
           ...formData,
           school_type_id: selectedSchoolTypeId ?? undefined,
+          regionIds: selectedRegionId ? [selectedRegionId] : [],
           username,
           password,
         };
@@ -444,8 +472,8 @@ const SchoolForm: React.FC<SchoolFormProps> = ({ school, onClose, onSchoolCreate
         )}
 
         <form onSubmit={handleSubmit} className="space-y-3">
-          {/* First Row: School Name and School Type */}
-          <div className="grid grid-cols-2 gap-4">
+          {/* First Row: School Name, School Type and Region */}
+          <div className="grid grid-cols-3 gap-4">
             <div>
               <label htmlFor="name" className="block text-sm font-medium text-gray-700 mb-1">
                 School Name *
@@ -489,6 +517,38 @@ const SchoolForm: React.FC<SchoolFormProps> = ({ school, onClose, onSchoolCreate
                 {schoolTypes.map((st) => (
                   <option key={st.id} value={st.id}>
                     {st.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <label htmlFor="region" className="block text-sm font-medium text-gray-700">
+                  Region *
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setShowRegionForm(true)}
+                  className="text-sm text-blue-600 hover:text-blue-800 font-medium"
+                >
+                  + Add Region
+                </button>
+              </div>
+              <select
+                id="region"
+                value={selectedRegionId != null ? String(selectedRegionId) : ''}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  setSelectedRegionId(v ? parseInt(v, 10) : null);
+                }}
+                required
+                className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+              >
+                <option value="">Select region</option>
+                {regions.map((region) => (
+                  <option key={region.id} value={region.id}>
+                    {region.name}
                   </option>
                 ))}
               </select>
@@ -563,7 +623,7 @@ const SchoolForm: React.FC<SchoolFormProps> = ({ school, onClose, onSchoolCreate
           {/* Third Row: Address (full width) */}
           <div>
             <label htmlFor="address" className="block text-sm font-medium text-gray-700 mb-1">
-              Actual Address
+              Address
             </label>
             <textarea
               id="address"
