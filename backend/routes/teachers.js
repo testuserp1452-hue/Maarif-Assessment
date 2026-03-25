@@ -2,6 +2,7 @@ import express from 'express';
 import { authenticateToken, authorizeRole } from '../middleware/auth.js';
 import {
   getTeachersBySchool,
+  getTeacherDetails,
   createTeacher,
   updateTeacher,
   updateTeacherGrades,
@@ -22,6 +23,9 @@ router.post('/', authorizeRole(['admin', 'school']), createTeacher);
 
 // Get teacher's assigned grades (must come before /:teacherId route)
 router.get('/:teacherId/grades', authorizeRole(['admin', 'school', 'teacher']), getTeacherGrades);
+
+// Get teacher details (admin or school can access)
+router.get('/:teacherId/details', authorizeRole(['admin', 'school']), getTeacherDetails);
 
 // Update teacher grade assignments (must come before /:teacherId route)
 router.put('/:teacherId/grades', authorizeRole(['admin', 'school']), updateTeacherGrades);

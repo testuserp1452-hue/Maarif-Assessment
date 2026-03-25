@@ -69,7 +69,7 @@ export const getTeacherDashboard = async (req, res) => {
     `, gradeIds);
 
     // Get statistics for assigned grades
-    const stats = await executeQuery(`
+    const statsQuery = `
       SELECT 
         COUNT(DISTINCT u.id) as total_students,
         COUNT(DISTINCT a.id) as total_assessments,
@@ -83,10 +83,23 @@ export const getTeacherDashboard = async (req, res) => {
         AND a.grade_id IN (${gradeIds.map(() => '?').join(',')}) 
         AND u.role = 'student'
         AND (a.purpose IS NULL OR a.purpose = 'EXAM')
-    `, [user.school_id, ...gradeIds]);
+    `;
+
+    let stats;
+    try {
+      stats = await executeQuery(statsQuery, [user.school_id, ...gradeIds]);
+    } catch (err) {
+      if (err?.code !== 'ER_BAD_FIELD_ERROR' || !String(err?.sqlMessage || '').includes('purpose')) {
+        throw err;
+      }
+      stats = await executeQuery(
+        statsQuery.replace(`AND (a.purpose IS NULL OR a.purpose = 'EXAM')`, ''),
+        [user.school_id, ...gradeIds]
+      );
+    }
 
     // Get grade-wise statistics
-    const gradeStats = await executeQuery(`
+    const gradeStatsQuery = `
       SELECT 
         g.id as grade_id,
         g.display_name as grade_name,
@@ -102,10 +115,23 @@ export const getTeacherDashboard = async (req, res) => {
         AND (a.purpose IS NULL OR a.purpose = 'EXAM')
       GROUP BY g.id, g.display_name
       ORDER BY g.grade_level, g.display_name
-    `, [user.school_id, ...gradeIds]);
+    `;
+
+    let gradeStats;
+    try {
+      gradeStats = await executeQuery(gradeStatsQuery, [user.school_id, ...gradeIds]);
+    } catch (err) {
+      if (err?.code !== 'ER_BAD_FIELD_ERROR' || !String(err?.sqlMessage || '').includes('purpose')) {
+        throw err;
+      }
+      gradeStats = await executeQuery(
+        gradeStatsQuery.replace(`AND (a.purpose IS NULL OR a.purpose = 'EXAM')`, ''),
+        [user.school_id, ...gradeIds]
+      );
+    }
 
     // Get recent assessments for assigned grades
-    const recentAssessments = await executeQuery(`
+    const recentAssessmentsQuery = `
       SELECT 
         a.id,
         u.first_name,
@@ -128,7 +154,20 @@ export const getTeacherDashboard = async (req, res) => {
         AND (a.purpose IS NULL OR a.purpose = 'EXAM')
       ORDER BY a.date_taken DESC
       LIMIT 20
-    `, [user.school_id, ...gradeIds]);
+    `;
+
+    let recentAssessments;
+    try {
+      recentAssessments = await executeQuery(recentAssessmentsQuery, [user.school_id, ...gradeIds]);
+    } catch (err) {
+      if (err?.code !== 'ER_BAD_FIELD_ERROR' || !String(err?.sqlMessage || '').includes('purpose')) {
+        throw err;
+      }
+      recentAssessments = await executeQuery(
+        recentAssessmentsQuery.replace(`AND (a.purpose IS NULL OR a.purpose = 'EXAM')`, ''),
+        [user.school_id, ...gradeIds]
+      );
+    }
 
     res.json({
       teacher_id: teacherId,
@@ -753,7 +792,16 @@ export const getTeacherReportsByGrade = async (req, res) => {
 
     query += ' ORDER BY a.date_taken DESC, u.last_name, u.first_name';
 
-    const assessments = await executeQuery(query, params);
+    let assessments;
+    try {
+      assessments = await executeQuery(query, params);
+    } catch (err) {
+      if (err?.code !== 'ER_BAD_FIELD_ERROR' || !String(err?.sqlMessage || '').includes('purpose')) {
+        throw err;
+      }
+      const legacyQuery = query.replace(`AND (a.purpose IS NULL OR a.purpose = 'EXAM')`, '');
+      assessments = await executeQuery(legacyQuery, params);
+    }
 
     res.json({
       assessments: assessments.map(a => ({
@@ -990,7 +1038,19 @@ export const getTeacherStudentsByGrade = async (req, res) => {
       GROUP BY u.id, u.first_name, u.last_name, u.username, g.id, g.display_name, u.grade_section_id, gs.display_name
       ORDER BY g.grade_level, g.display_name, u.last_name, u.first_name
     `;
-    const students = await executeQuery(studentQuery, studentParams);
+    let students;
+    try {
+      students = await executeQuery(studentQuery, studentParams);
+    } catch (err) {
+      if (err?.code !== 'ER_BAD_FIELD_ERROR' || !String(err?.sqlMessage || '').includes('purpose')) {
+        throw err;
+      }
+      const legacyStudentQuery = studentQuery.replace(
+        `LEFT JOIN assessments a ON u.id = a.student_id AND a.rit_score IS NOT NULL AND (a.purpose IS NULL OR a.purpose = 'EXAM')`,
+        `LEFT JOIN assessments a ON u.id = a.student_id AND a.rit_score IS NOT NULL`
+      );
+      students = await executeQuery(legacyStudentQuery, studentParams);
+    }
 
     res.json({
       students: students.map(s => ({

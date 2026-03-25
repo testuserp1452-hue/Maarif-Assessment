@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import Navigation from '../components/Navigation';
 import { schoolDashboardAPI } from '../services/api';
+import { SchoolSidebar } from '../components/SchoolSidebar';
+import Breadcrumbs from '../components/Breadcrumbs';
 import { X, Eye } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -48,6 +50,7 @@ const SchoolAssignmentStudentsPage: React.FC = () => {
   const { assignmentId } = useParams<{ assignmentId: string }>();
   const navigate = useNavigate();
   const location = useLocation();
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [assignment] = useState<Assignment | null>(
     (location.state as any)?.assignment || null
   );
@@ -216,17 +219,11 @@ const SchoolAssignmentStudentsPage: React.FC = () => {
       <Navigation />
       <div className="h-screen flex flex-col overflow-hidden">
         <div className="flex-1 flex overflow-hidden">
-          {/* Reuse the same sidebar width as SchoolDashboard to keep alignment */}
-          <aside
-            className="hidden md:flex flex-col"
-            style={{
-              width: 220,
-              background: 'var(--accent)',
-              height: '100%'
-            }}
-          >
-            {/* Empty sidebar body so main content keeps same width/margins */}
-          </aside>
+          <SchoolSidebar
+            activeTab="assessmentList"
+            isCollapsed={isSidebarCollapsed}
+            onToggleCollapsed={setIsSidebarCollapsed}
+          />
 
           <main className="flex-1 overflow-y-auto hide-scrollbar px-4 md:px-8 lg:px-10 2xl:px-14 py-12">
             <div
@@ -239,6 +236,13 @@ const SchoolAssignmentStudentsPage: React.FC = () => {
             <div className="flex flex-col gap-4 mb-6">
               <div className="flex items-center justify-between gap-4">
                 <div>
+                  <Breadcrumbs
+                    items={[
+                      { label: 'School Dashboard', onClick: () => navigate('/school?tab=overview') },
+                      { label: 'Assessment', onClick: () => navigate('/school?tab=assessmentList') },
+                      { label: assignment?.name || 'Assessment' }
+                    ]}
+                  />
                   <h1 className="text-2xl font-semibold text-gray-900">{title}</h1>
                   {assignment && (
                     <div className="flex flex-wrap gap-2 mt-2">
@@ -508,7 +512,8 @@ const SchoolAssignmentStudentsPage: React.FC = () => {
                                   state: {
                                     assignment,
                                     student: s,
-                                    assessmentId: s.latestAssessmentId
+                                    assessmentId: s.latestAssessmentId,
+                                    breadcrumbFrom: 'assignment'
                                   }
                                 }
                               );

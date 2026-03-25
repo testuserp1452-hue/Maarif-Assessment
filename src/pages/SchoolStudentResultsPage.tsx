@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import Navigation from '../components/Navigation';
 import { schoolDashboardAPI } from '../services/api';
+import { SchoolSidebar } from '../components/SchoolSidebar';
+import Breadcrumbs from '../components/Breadcrumbs';
 import {
   ArrowLeft,
   Brain,
@@ -68,7 +70,9 @@ function buildStandardsTree(rows: any[]): StandardsLevelNode[] {
 const SchoolStudentResultsPage: React.FC = () => {
   const { studentId, assessmentId } = useParams<{ studentId: string; assessmentId: string }>();
   const navigate = useNavigate();
+  const location = useLocation() as any;
 
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [results, setResults] = useState<any>(null);
@@ -137,6 +141,25 @@ const SchoolStudentResultsPage: React.FC = () => {
     ? `${header?.studentName || ''}`.trim()
     : '';
 
+  const stateStudentName = (location?.state?.breadcrumbStudentName || '').trim();
+  const stateAssessmentName = (location?.state?.breadcrumbAssessmentName || '').trim();
+
+  const breadcrumbStudentLabel =
+    (stateStudentName || studentName || header?.username || '').trim() ||
+    `Student #${studentId || ''}`.trim();
+
+  const breadcrumbReportsLabel = `${breadcrumbStudentLabel} Reports`;
+
+  const breadcrumbAssessmentName =
+    (stateAssessmentName ||
+      header?.assignmentName ||
+      header?.assessmentName ||
+      header?.name ||
+      header?.subjectName ||
+      'Assessment') as string;
+
+  const breadcrumbResultLabel = `Assessment report (${breadcrumbAssessmentName})`;
+
   const accuracy = stats?.accuracy ?? (stats?.totalQuestions ? Math.round((stats.correctAnswers / stats.totalQuestions) * 100) : 0);
   const band = bandFromPct(accuracy);
 
@@ -174,12 +197,24 @@ const SchoolStudentResultsPage: React.FC = () => {
       <Navigation />
       <div className="h-screen flex flex-col overflow-hidden">
         <div className="flex-1 flex overflow-hidden">
-          <aside className="hidden md:flex flex-col" style={{ width: 220, background: 'var(--accent)', height: '100%' }} />
+          <SchoolSidebar
+            activeTab="students"
+            isCollapsed={isSidebarCollapsed}
+            onToggleCollapsed={setIsSidebarCollapsed}
+          />
 
           <main className="flex-1 overflow-y-auto hide-scrollbar px-4 md:px-8 lg:px-10 2xl:px-14 py-12">
             <div className="w-full max-w-[1800px] mx-auto bg-white rounded-2xl p-8" style={{ boxShadow: 'var(--shadow-lg)', marginTop: '2.5rem' }}>
               <div className="flex items-start justify-between gap-4">
                 <div className="space-y-2">
+                  <Breadcrumbs
+                    items={[
+                      { label: 'School Dashboard', onClick: () => navigate('/school?tab=overview') },
+                      { label: 'Students', onClick: () => navigate('/school?tab=students') },
+                      { label: breadcrumbReportsLabel, onClick: () => navigate(`/school/students/${studentId}/reports`) },
+                      { label: breadcrumbResultLabel }
+                    ]}
+                  />
                   <div className="text-xs text-gray-500 uppercase tracking-wide">
                     {header?.subjectName} — {header?.period} {header?.year}
                   </div>

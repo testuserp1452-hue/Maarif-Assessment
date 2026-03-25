@@ -23,6 +23,7 @@ import SchoolStudentAssessmentReportPage from './pages/SchoolStudentAssessmentRe
 import SchoolStudentAssessmentsPage from './pages/SchoolStudentAssessmentsPage';
 import SchoolStudentAssessmentDetailPage from './pages/SchoolStudentAssessmentDetailPage';
 import SchoolStudentResultsPage from './pages/SchoolStudentResultsPage';
+import SchoolTeacherDetailPage from './pages/SchoolTeacherDetailPage';
 import TeacherDashboard from './pages/TeacherDashboard';
 import RegionalAdminDashboard from './pages/RegionalAdminDashboard';
 import RegionalAdminSchools from './pages/RegionalAdminSchools';
@@ -188,6 +189,22 @@ const AppContent: React.FC = () => {
         element={
           <ProtectedRoute requiredRole="school">
             <SchoolDashboard />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/school/assessments/new"
+        element={
+          <ProtectedRoute requiredRole="school">
+            <CreateAssessmentPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/school/teachers/:teacherId"
+        element={
+          <ProtectedRoute requiredRole="school">
+            <SchoolTeacherDetailPage />
           </ProtectedRoute>
         }
       />

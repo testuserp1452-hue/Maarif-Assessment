@@ -1625,7 +1625,6 @@ export const getAssessmentResults = async (req, res) => {
         a.id,
         a.student_id,
         a.subject_id,
-        a.purpose,
         a.assessment_period,
         a.rit_score,
         a.estimated_lexile,
@@ -2751,9 +2750,12 @@ export const getAvailableSubjects = async (req, res) => {
 export const getDashboardData = async (req, res) => {
   try {
     const studentId = req.user.id;
-    const { term, purpose } = req.query; // purpose: EXAM | PRACTICE | ALL (default EXAM)
+    const { term, purpose } = req.query; // purpose: EXAM | PRACTICE | ALL (default EXAM) — may be unsupported on older DBs
 
-    let query = `
+    const params = [studentId];
+    const normalizedPurpose = (purpose || 'EXAM').toString().toUpperCase();
+
+    const baseSelect = `
       SELECT 
         a.id,
         a.assessment_period,
@@ -2763,7 +2765,7 @@ export const getDashboardData = async (req, res) => {
         a.date_taken,
         a.year,
         a.assignment_id,
-        COALESCE(a.purpose, ass.purpose, 'EXAM') as purpose,
+        COALESCE(ass.purpose, 'EXAM') as purpose,
         s.id as subject_id,
         s.name as subject_name,
         ass.name as assignment_name
@@ -2774,17 +2776,36 @@ export const getDashboardData = async (req, res) => {
         AND a.rit_score IS NOT NULL
     `;
 
-    const params = [studentId];
+    const baseSelectLegacy = `
+      SELECT 
+        a.id,
+        a.assessment_period,
+        a.rit_score,
+        a.correct_answers,
+        a.total_questions,
+        a.date_taken,
+        a.year,
+        a.assignment_id,
+        'EXAM' as purpose,
+        s.id as subject_id,
+        s.name as subject_name,
+        ass.name as assignment_name
+      FROM assessments a
+      JOIN subjects s ON a.subject_id = s.id
+      LEFT JOIN assignments ass ON a.assignment_id = ass.id
+      WHERE a.student_id = ? 
+        AND a.rit_score IS NOT NULL
+    `;
 
-    // Purpose filter (default EXAM)
-    const normalizedPurpose = (purpose || 'EXAM').toString().toUpperCase();
+    let query = baseSelect;
+
+    // Purpose filter (default EXAM). If DB doesn't support assignment purpose, fall back to EXAM-only semantics.
     if (normalizedPurpose === 'PRACTICE') {
-      query += ` AND COALESCE(a.purpose, ass.purpose, 'EXAM') = 'PRACTICE'`;
+      query += ` AND COALESCE(ass.purpose, 'EXAM') = 'PRACTICE'`;
     } else if (normalizedPurpose === 'ALL') {
-      query += ` AND COALESCE(a.purpose, ass.purpose, 'EXAM') IN ('EXAM','PRACTICE')`;
+      query += ` AND COALESCE(ass.purpose, 'EXAM') IN ('EXAM','PRACTICE')`;
     } else {
-      // EXAM
-      query += ` AND COALESCE(a.purpose, ass.purpose, 'EXAM') = 'EXAM'`;
+      query += ` AND COALESCE(ass.purpose, 'EXAM') = 'EXAM'`;
     }
 
     // Add term filter if provided (format: "Winter 2016-2017")
@@ -2805,7 +2826,23 @@ export const getDashboardData = async (req, res) => {
         END
     `;
 
-    const results = await executeQuery(query, params);
+    let results;
+    try {
+      results = await executeQuery(query, params);
+    } catch (err) {
+      // Backwards compatibility: older DBs may not have `assignments.purpose`.
+      if (err?.code !== 'ER_BAD_FIELD_ERROR' || !String(err?.sqlMessage || '').includes('purpose')) {
+        throw err;
+      }
+      query = baseSelectLegacy;
+      // Legacy DB can't distinguish EXAM vs PRACTICE at assignment level.
+      // If caller requested PRACTICE only, return empty set.
+      if (normalizedPurpose === 'PRACTICE') {
+        results = [];
+      } else {
+        results = await executeQuery(query, params);
+      }
+    }
 
     // Group by subject
     const groupedResults = results.reduce((acc, result) => {
@@ -3011,9 +3048,16 @@ export const getLexileProgressionEndpoint = async (req, res) => {
 
     const data = await getLexileProgression(assessmentId);
     if (!data) {
-      return res.status(404).json({
-        error: 'Lexile progression not available for this assessment',
-        code: 'LEXILE_NOT_AVAILABLE'
+      // Lexile is an optional analytics feature. When it's not available for a given assessment,
+      // return an empty progression instead of a 404 to avoid noisy "failed to load resource" logs.
+      return res.status(200).json({
+        progression: [],
+        questionCount: 0,
+        estimatedLexile: null,
+        estimatedLexileLow: null,
+        estimatedLexileHigh: null,
+        midpoint: null,
+        scale: null
       });
     }
 
@@ -4106,9 +4150,9 @@ export const getCompetencyFocusRecommendations = async (req, res) => {
     }
 
     if (allCompetencies.length === 0) {
-      return res.status(404).json({
-        error: 'No competency data found',
-        code: 'NO_COMPETENCY_DATA'
+      // UI expects this to be optional; treat as empty recommendations instead of hard-failing.
+      return res.json({
+        suggestedFocus: ''
       });
     }
 

@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import Navigation from '../components/Navigation';
 import { schoolDashboardAPI } from '../services/api';
+import { SchoolSidebar } from '../components/SchoolSidebar';
+import Breadcrumbs from '../components/Breadcrumbs';
 import { ArrowLeft, Eye, Search, X } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -45,6 +47,7 @@ const SchoolStudentAssessmentsPage: React.FC = () => {
   const { studentId } = useParams<{ studentId: string }>();
   const navigate = useNavigate();
 
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [student, setStudent] = useState<Student | null>(null);
   const [assessments, setAssessments] = useState<StudentAssessment[]>([]);
   const [loading, setLoading] = useState(true);
@@ -175,14 +178,20 @@ const SchoolStudentAssessmentsPage: React.FC = () => {
       ? `${student?.firstName || ''} ${student?.lastName || ''}`.trim()
       : student?.username || 'Student';
 
+  const breadcrumbStudentLabel =
+    studentName && studentName !== 'Student' ? studentName : `Student #${studentId || ''}`.trim();
+
+  const breadcrumbReportsLabel = `${breadcrumbStudentLabel} Reports`;
+
   return (
     <div style={{ background: 'var(--bg)', fontFamily: "'DM Sans', sans-serif" }}>
       <Navigation />
       <div className="h-screen flex flex-col overflow-hidden">
         <div className="flex-1 flex overflow-hidden">
-          <aside
-            className="hidden md:flex flex-col"
-            style={{ width: 220, background: 'var(--accent)', height: '100%' }}
+          <SchoolSidebar
+            activeTab="students"
+            isCollapsed={isSidebarCollapsed}
+            onToggleCollapsed={setIsSidebarCollapsed}
           />
 
           <main className="flex-1 overflow-y-auto hide-scrollbar px-4 md:px-8 lg:px-10 2xl:px-14 py-12">
@@ -192,6 +201,13 @@ const SchoolStudentAssessmentsPage: React.FC = () => {
             >
               <div className="flex items-center justify-between gap-4 mb-6">
                 <div>
+                  <Breadcrumbs
+                    items={[
+                      { label: 'School Dashboard', onClick: () => navigate('/school?tab=overview') },
+                      { label: 'Students', onClick: () => navigate('/school?tab=students') },
+                      { label: breadcrumbReportsLabel }
+                    ]}
+                  />
                   <h1 className="text-2xl font-semibold text-gray-900">
                     {studentName} — Reports
                   </h1>
@@ -466,7 +482,14 @@ const SchoolStudentAssessmentsPage: React.FC = () => {
                                   type="button"
                                   onClick={() =>
                                     navigate(
-                                      `/school/students/${student?.id}/assessments/${a.id}/results`
+                                      `/school/students/${student?.id}/assessments/${a.id}/results`,
+                                      {
+                                        state: {
+                                          breadcrumbStudentName: breadcrumbStudentLabel,
+                                          breadcrumbAssessmentName:
+                                            a.assignment?.name || a.subject?.name || 'Assessment'
+                                        }
+                                      }
                                     )
                                   }
                                   className="inline-flex items-center justify-center rounded-full p-1.5 text-gray-500 hover:text-blue-600 hover:bg-blue-50 transition"

@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Grade, Subject, School, Question, Blueprint, BlueprintRequirement, QuestionType, Competency } from '../types';
-import { gradesAPI, subjectsAPI, schoolsAPI, adminAPI, assignmentsAPI, studentsAPI, teacherDashboardAPI } from '../services/api';
+import { gradesAPI, subjectsAPI, schoolsAPI, adminAPI, assignmentsAPI, studentsAPI, teacherDashboardAPI, schoolDashboardAPI } from '../services/api';
 import Navigation from '../components/Navigation';
 import AdminSidebar from '../components/AdminSidebar';
 import TeacherSidebar from '../components/TeacherSidebar';
@@ -359,6 +359,8 @@ const CreateAssessmentPage: React.FC = () => {
   const userStr = localStorage.getItem('user');
   const user = userStr ? JSON.parse(userStr) : null;
   const isTeacherMode = (user?.role || '').toLowerCase() === 'teacher';
+  const isSchoolMode = (user?.role || '').toLowerCase() === 'school';
+  const isScopeLimited = isTeacherMode || isSchoolMode;
 
   const navigate = useNavigate();
   const [mode, setMode] = useState<AssessmentMode | null>(null);
@@ -581,7 +583,11 @@ const CreateAssessmentPage: React.FC = () => {
         gradesAPI.getActive(),
         subjectsAPI.getAll(),
         schoolsAPI.getAll(1, 1000), // Get all schools with large limit
-        isTeacherMode ? teacherDashboardAPI.getStudents(null, null, null) : studentsAPI.getRoster() // Fetch full roster once (small set, no pagination issues)
+        isTeacherMode
+          ? teacherDashboardAPI.getStudents(null, null, null)
+          : isSchoolMode
+            ? schoolDashboardAPI.getStudents()
+            : studentsAPI.getAll(1, 10000) // Get all students with large limit
       ]);
       
       let allowedGrades = gradesData;
@@ -605,22 +611,29 @@ const CreateAssessmentPage: React.FC = () => {
       }
       // Handle paginated response structure
       const schoolsData = Array.isArray(schoolsResponse) ? schoolsResponse : (schoolsResponse.schools || []);
-      const teacherSchoolId = user?.school_id != null ? Number(user.school_id) : null;
-      const scopedSchools = (isTeacherMode && teacherSchoolId != null)
-        ? schoolsData.filter((s: any) => Number(s.id) === teacherSchoolId)
+      const scopeSchoolId = user?.school_id != null ? Number(user.school_id) : null;
+      const scopedSchools = (isScopeLimited && scopeSchoolId != null)
+        ? schoolsData.filter((s: any) => Number(s.id) === scopeSchoolId)
         : schoolsData;
       setSchools(scopedSchools);
 
-      // Lock teacher assignment scope to their own school.
-      if (isTeacherMode && teacherSchoolId != null) {
+      // Lock assignment scope to the logged-in school (teacher/school roles only).
+      if (isScopeLimited && scopeSchoolId != null) {
         setAssignData(prev => ({
           ...prev,
-          selectedSchools: [teacherSchoolId]
+          selectedSchools: [scopeSchoolId]
         }));
       }
       
       // Handle students data (teacher endpoint returns a different shape than admin endpoint)
-      const rawStudentsList = Array.isArray(studentsData) ? studentsData : (studentsData?.students || []);
+      const rawStudentsList = studentsData.students || [];
+
+      const gradeNameMap = new Map<number, string>(
+        allowedGrades.map((g: any) => [Number(g.id), g.display_name ?? g.name ?? ''])
+      );
+      const scopeSchoolName =
+        scopeSchoolId != null ? (schoolsData.find((sch: any) => Number(sch.id) === Number(scopeSchoolId))?.name ?? '') : '';
+
       const studentsList = isTeacherMode
         ? rawStudentsList.map((s: any) => ({
             ...s,
@@ -629,9 +642,25 @@ const CreateAssessmentPage: React.FC = () => {
             grade_id: s.grade_id ?? s.gradeId ?? s.grade?.id ?? null,
             grade_name: s.grade_name ?? s.gradeName ?? s.grade?.name ?? null,
             school_id: s.school_id ?? s.schoolId ?? (user?.school_id != null ? Number(user.school_id) : null),
-            school_name: s.school_name ?? s.schoolName ?? schoolsData.find((sch: any) => Number(sch.id) === Number(user?.school_id))?.name ?? null
+            school_name:
+              s.school_name ??
+              s.schoolName ??
+              schoolsData.find((sch: any) => Number(sch.id) === Number(user?.school_id))?.name ??
+              null
           }))
-        : rawStudentsList;
+        : isSchoolMode
+          ? rawStudentsList.map((s: any) => ({
+              id: s.id,
+              username: s.username,
+              first_name: s.firstName ?? s.first_name ?? '',
+              last_name: s.lastName ?? s.last_name ?? '',
+              school_id: s.schoolId ?? s.school_id ?? scopeSchoolId,
+              school_name: s.schoolName ?? s.school_name ?? scopeSchoolName,
+              grade_id: s.gradeId ?? s.grade_id ?? null,
+              grade_name: s.gradeName ?? s.grade_name ?? gradeNameMap.get(Number(s.gradeId)) ?? null,
+              grade_section_id: s.gradeSectionId ?? s.grade_section_id ?? 0
+            }))
+          : rawStudentsList;
       setStudents(studentsList);
       setFilteredStudents(studentsList);
     } catch (error) {
@@ -838,10 +867,14 @@ const CreateAssessmentPage: React.FC = () => {
       setCreatedAssignmentId(assignmentId);
       
       // Navigate to role-appropriate dashboard area
-      navigate(
-        isTeacherMode ? '/teacher?tab=reports' : '/admin',
-        isTeacherMode ? {} : { state: { activeTab: 'configs' } }
-      );
+      if (isSchoolMode) {
+        navigate('/school?tab=assessmentList');
+      } else {
+        navigate(
+          isTeacherMode ? '/teacher?tab=reports' : '/admin',
+          isTeacherMode ? {} : { state: { activeTab: 'configs' } }
+        );
+      }
       
     } catch (error: any) {
       console.error('Error creating draft assessment:', error);
@@ -1012,10 +1045,14 @@ const CreateAssessmentPage: React.FC = () => {
       
       setShowSuccessPopup(true);
       setTimeout(() => {
-        navigate(
-          isTeacherMode ? '/teacher?tab=reports' : '/admin',
-          isTeacherMode ? {} : { state: { activeTab: 'configs' } }
-        );
+        if (isSchoolMode) {
+          navigate('/school?tab=assessmentList');
+        } else {
+          navigate(
+            isTeacherMode ? '/teacher?tab=reports' : '/admin',
+            isTeacherMode ? {} : { state: { activeTab: 'configs' } }
+          );
+        }
       }, 2000);
     } catch (error: any) {
       console.error('Error creating/activating assessment:', error);
@@ -1513,10 +1550,14 @@ const CreateAssessmentPage: React.FC = () => {
         
         <div className="flex pt-16">
           {/* Fixed Sidebar */}
-          {isTeacherMode ? <TeacherSidebar activeView="reports" onViewChange={() => {}} sidebarOpen={false} setSidebarOpen={() => {}} /> : <AdminSidebar />}
+          {isTeacherMode
+            ? <TeacherSidebar activeView="reports" onViewChange={() => {}} sidebarOpen={false} setSidebarOpen={() => {}} />
+            : isSchoolMode
+              ? null
+              : <AdminSidebar />}
 
           {/* Main Content Area */}
-          <main className="flex-1 ml-64 min-h-[calc(100vh-4rem)] bg-gray-50">
+          <main className={`flex-1 ${isSchoolMode ? '' : 'ml-64'} min-h-[calc(100vh-4rem)] bg-gray-50`}>
             <div className="flex items-center justify-center h-64">
               <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600"></div>
             </div>
@@ -1548,13 +1589,26 @@ const CreateAssessmentPage: React.FC = () => {
       
       <div className="flex pt-16">
         {/* Fixed Sidebar */}
-        {isTeacherMode ? <TeacherSidebar activeView="reports" onViewChange={() => {}} sidebarOpen={false} setSidebarOpen={() => {}} /> : <AdminSidebar />}
+        {isTeacherMode
+          ? <TeacherSidebar activeView="reports" onViewChange={() => {}} sidebarOpen={false} setSidebarOpen={() => {}} />
+          : isSchoolMode
+            ? null
+            : <AdminSidebar />}
 
         {/* Main Content Area */}
-        <main className="flex-1 ml-64 min-h-[calc(100vh-4rem)] bg-gray-50">
+        <main className={`flex-1 ${isSchoolMode ? '' : 'ml-64'} min-h-[calc(100vh-4rem)] bg-gray-50`}>
           <div className="w-full px-6 py-8">
             <button
-              onClick={() => navigate(isTeacherMode ? '/teacher?tab=reports' : '/admin', isTeacherMode ? {} : { state: { activeTab: 'configs' } })}
+              onClick={() => {
+                if (isSchoolMode) {
+                  navigate('/school?tab=assessmentList');
+                  return;
+                }
+                navigate(
+                  isTeacherMode ? '/teacher?tab=reports' : '/admin',
+                  isTeacherMode ? {} : { state: { activeTab: 'configs' } }
+                );
+              }}
               className="flex items-center space-x-2 text-gray-600 hover:text-gray-900 mb-6"
             >
               <ArrowLeft className="h-5 w-5" />
@@ -2047,7 +2101,16 @@ const CreateAssessmentPage: React.FC = () => {
                   <div className="flex items-center justify-end space-x-3 pt-6 border-t">
                     <button
                       type="button"
-                      onClick={() => navigate(isTeacherMode ? '/teacher?tab=reports' : '/admin', isTeacherMode ? {} : { state: { activeTab: 'configs' } })}
+                      onClick={() => {
+                        if (isSchoolMode) {
+                          navigate('/school?tab=assessmentList');
+                          return;
+                        }
+                        navigate(
+                          isTeacherMode ? '/teacher?tab=reports' : '/admin',
+                          isTeacherMode ? {} : { state: { activeTab: 'configs' } }
+                        );
+                      }}
                       className="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50"
                     >
                       Cancel
@@ -3886,7 +3949,7 @@ const CreateAssessmentPage: React.FC = () => {
                   </div>
 
                   {/* Schools Selection */}
-                  {!isTeacherMode ? (
+                  {!isScopeLimited ? (
                     <div>
                       <label className="block text-sm font-medium text-gray-700 mb-2">
                         Select Schools (Optional)
@@ -3916,9 +3979,13 @@ const CreateAssessmentPage: React.FC = () => {
                     </div>
                   ) : (
                     <div className="bg-blue-50 border border-blue-200 rounded-md p-4">
-                      <div className="text-sm font-medium text-blue-800">School scope</div>
+                      <div className="text-sm font-medium text-blue-800">
+                        {isTeacherMode ? 'School scope' : 'Assessment scope'}
+                      </div>
                       <div className="text-sm text-blue-700 mt-1">
-                        Your practice assignments are limited to your school only.
+                        {isTeacherMode
+                          ? 'Your practice assignments are limited to your school only.'
+                          : 'Your assessments are limited to your school only.'}
                       </div>
                     </div>
                   )}

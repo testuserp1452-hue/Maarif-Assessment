@@ -29,7 +29,7 @@ import {
   startAdaptiveAssignment
 } from '../controllers/studentAssignmentsController.js';
 import { authenticateToken, studentOnly } from '../middleware/auth.js';
-import { validateId, validateAssessmentId, validateSubjectId, validateAssessmentStart, validateAnswerSubmission, validateAssessmentConfig } from '../middleware/validation.js';
+import { validateId, validateQuestionId, validateAssessmentId, validateSubjectId, validateAssessmentStart, validateAnswerSubmission, validateAssessmentConfig } from '../middleware/validation.js';
 
 const router = express.Router();
 
@@ -62,7 +62,7 @@ router.get('/assessments/lexile-history/:subjectId', validateSubjectId, getLexil
 router.get('/assessments/competency-growth/:subjectId', validateSubjectId, getCompetencyGrowth);
 
 // Question Description (AI-generated)
-router.get('/questions/:questionId/description', validateId, generateQuestionDescriptionEndpoint);
+router.get('/questions/:questionId/description', validateQuestionId, generateQuestionDescriptionEndpoint);
 
 // Performance Analysis (AI-generated)
 router.get('/assessments/:assessmentId/performance-analysis', validateAssessmentId, generatePerformanceAnalysisEndpoint);
