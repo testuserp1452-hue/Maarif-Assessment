@@ -73,6 +73,15 @@ export const validateId = [
   handleValidationErrors
 ];
 
+// Question ID parameter validation
+export const validateQuestionId = [
+  param('questionId')
+    .isInt({ min: 1 })
+    .withMessage('Question ID must be a positive integer'),
+
+  handleValidationErrors
+];
+
 // Subject ID parameter validation
 export const validateSubjectId = [
   param('subjectId')

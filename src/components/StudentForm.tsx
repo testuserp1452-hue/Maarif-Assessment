@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { studentsAPI, schoolsAPI, gradesAPI } from '../services/api';
+import { studentsAPI, schoolsAPI, gradesAPI, schoolDashboardAPI } from '../services/api';
 import { School, Grade, GradeSection } from '../types';
 import { Eye, EyeOff } from 'lucide-react';
 
@@ -8,15 +8,30 @@ interface StudentFormProps {
   onClose: () => void;
   onStudentCreated: () => void;
   onStudentUpdated: () => void;
+  /**
+   * - `admin`: uses `/admin/students` endpoints.
+   * - `school`: uses `/school/students` endpoints and locks the student to `lockedSchoolId`.
+   */
+  mode?: 'admin' | 'school';
+  lockedSchoolId?: number;
 }
 
-const StudentForm: React.FC<StudentFormProps> = ({ student, onClose, onStudentCreated, onStudentUpdated }) => {
+const StudentForm: React.FC<StudentFormProps> = ({
+  student,
+  onClose,
+  onStudentCreated,
+  onStudentUpdated,
+  mode = 'admin',
+  lockedSchoolId
+}) => {
+  const effectiveLockedSchoolId =
+    mode === 'school' ? Number(lockedSchoolId || 0) : 0;
   const [formData, setFormData] = useState({
     username: '',
     password: '',
     firstName: '',
     lastName: '',
-    schoolId: 0,
+    schoolId: effectiveLockedSchoolId,
     gradeId: 0,
     gradeSectionId: 0
   });
@@ -32,6 +47,14 @@ const StudentForm: React.FC<StudentFormProps> = ({ student, onClose, onStudentCr
   useEffect(() => {
     const fetchData = async () => {
       try {
+        // For school mode we don't need the full list of schools.
+        if (mode === 'school' && effectiveLockedSchoolId) {
+          const gradesData = await gradesAPI.getActive();
+          setSchools([]);
+          setGrades(gradesData);
+          return;
+        }
+
         const [schoolsResponse, gradesData] = await Promise.all([
           schoolsAPI.getAll(1, 1000), // Get all schools with large limit
           gradesAPI.getActive()
@@ -55,7 +78,7 @@ const StudentForm: React.FC<StudentFormProps> = ({ student, onClose, onStudentCr
         password: '',
         firstName: student.first_name || '',
         lastName: student.last_name || '',
-        schoolId: student.school_id || 0,
+        schoolId: mode === 'school' ? effectiveLockedSchoolId : (student.school_id || 0),
         gradeId: student.grade_id || 0,
         gradeSectionId: student.grade_section_id || 0
       });
@@ -66,12 +89,12 @@ const StudentForm: React.FC<StudentFormProps> = ({ student, onClose, onStudentCr
         password: '',
         firstName: '',
         lastName: '',
-        schoolId: 0,
+        schoolId: effectiveLockedSchoolId,
         gradeId: 0,
         gradeSectionId: 0
       });
     }
-  }, [student]);
+  }, [student, effectiveLockedSchoolId]);
 
   // Load sections when grade changes
   useEffect(() => {
@@ -105,7 +128,7 @@ const StudentForm: React.FC<StudentFormProps> = ({ student, onClose, onStudentCr
         const updateData: any = {
           firstName: formData.firstName,
           lastName: formData.lastName,
-          schoolId: formData.schoolId,
+          schoolId: mode === 'school' ? effectiveLockedSchoolId : formData.schoolId,
           gradeId: formData.gradeId,
           gradeSectionId: formData.gradeSectionId || undefined
         };
@@ -113,14 +136,30 @@ const StudentForm: React.FC<StudentFormProps> = ({ student, onClose, onStudentCr
         if (formData.password) {
           updateData.password = formData.password;
         }
-        
-        await studentsAPI.update(student.id, updateData);
+
+        if (mode === 'school') {
+          await schoolDashboardAPI.updateStudent(student.id, updateData);
+        } else {
+          await studentsAPI.update(student.id, updateData);
+        }
         onStudentUpdated();
       } else {
-        await studentsAPI.create({
-          ...formData,
-          gradeSectionId: formData.gradeSectionId || undefined
-        });
+        if (mode === 'school') {
+          await schoolDashboardAPI.createStudent({
+            username: formData.username,
+            password: formData.password,
+            firstName: formData.firstName,
+            lastName: formData.lastName,
+            schoolId: effectiveLockedSchoolId,
+            gradeId: formData.gradeId,
+            gradeSectionId: formData.gradeSectionId || undefined
+          });
+        } else {
+          await studentsAPI.create({
+            ...formData,
+            gradeSectionId: formData.gradeSectionId || undefined
+          });
+        }
         onStudentCreated();
       }
       onClose();
@@ -238,23 +277,35 @@ const StudentForm: React.FC<StudentFormProps> = ({ student, onClose, onStudentCr
 
           <div>
             <label htmlFor="schoolId" className="block text-sm font-medium text-gray-700 mb-1">
-              School *
+              {mode === 'school' ? 'Assigned School' : 'School *'}
             </label>
-            <select
-              id="schoolId"
-              name="schoolId"
-              value={formData.schoolId}
-              onChange={handleChange}
-              required
-              className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-            >
-              <option value={0}>Select a school</option>
-              {schools.map((school) => (
-                <option key={school.id} value={school.id}>
-                  {school.name}
-                </option>
-              ))}
-            </select>
+            {mode === 'school' ? (
+              <select
+                id="schoolId"
+                name="schoolId"
+                value={effectiveLockedSchoolId}
+                disabled
+                className="w-full px-3 py-2 border border-gray-200 rounded-md focus:outline-none focus:ring-0 disabled:bg-gray-100"
+              >
+                <option value={effectiveLockedSchoolId}>Your school</option>
+              </select>
+            ) : (
+              <select
+                id="schoolId"
+                name="schoolId"
+                value={formData.schoolId}
+                onChange={handleChange}
+                required
+                className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+              >
+                <option value={0}>Select a school</option>
+                {schools.map((school) => (
+                  <option key={school.id} value={school.id}>
+                    {school.name}
+                  </option>
+                ))}
+              </select>
+            )}
           </div>
 
           <div>

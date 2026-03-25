@@ -13,7 +13,11 @@ import {
   getSchoolStudentAssessments,
   getSchoolStudentAssessmentResults,
   getSchoolStudentAssessmentCompetencies,
-  getSchoolStudentAssessmentLexileProgression
+  getSchoolStudentAssessmentLexileProgression,
+  createSchoolStudent,
+  importSchoolStudentsFromCSV,
+  updateSchoolStudent,
+  deleteSchoolStudent
 } from '../controllers/schoolDashboardController.js';
 
 const router = express.Router();
@@ -27,6 +31,10 @@ router.get('/reports', getSchoolReportsByGrade);
 router.get('/comparisons', getSchoolStudentComparisons);
 router.get('/growth-snapshot', getSchoolGrowthSnapshot);
 router.get('/students', getSchoolStudentsWithStats);
+router.post('/students', createSchoolStudent);
+router.post('/students/import-csv', importSchoolStudentsFromCSV);
+router.put('/students/:id', updateSchoolStudent);
+router.delete('/students/:id', deleteSchoolStudent);
 router.get('/assignments', getSchoolAssignments);
 router.get('/assignments/:assignmentId/students', getSchoolAssignmentStudents);
 router.get('/assignments/:assignmentId/questions', getSchoolAssignmentQuestions);

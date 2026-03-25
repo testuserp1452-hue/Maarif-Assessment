@@ -6219,7 +6219,8 @@ export const getCompetencyGrowthTracking = async (req, res) => {
         END
     `, params);
 
-    // Competency correlation with overall Growth Metric scores
+    // Competency correlation with overall Growth Metric scores.
+    // Use a SQL-compatible Pearson formula instead of CORR() for MySQL compatibility.
     const competencyCorrelation = await executeQuery(`
       SELECT 
         c.id as competency_id,
@@ -6227,7 +6228,24 @@ export const getCompetencyGrowthTracking = async (req, res) => {
         AVG(scs.final_score) as avg_competency_score,
         AVG(a.rit_score) as avg_rit_score,
         COUNT(DISTINCT scs.student_id) as student_count,
-        CORR(scs.final_score, a.rit_score) as correlation_coefficient
+        CASE
+          WHEN (
+            (COUNT(*) * SUM(scs.final_score * scs.final_score) - POW(SUM(scs.final_score), 2)) <= 0
+            OR
+            (COUNT(*) * SUM(a.rit_score * a.rit_score) - POW(SUM(a.rit_score), 2)) <= 0
+          )
+          THEN 0
+          ELSE
+            (
+              (COUNT(*) * SUM(scs.final_score * a.rit_score) - SUM(scs.final_score) * SUM(a.rit_score))
+              /
+              SQRT(
+                (COUNT(*) * SUM(scs.final_score * scs.final_score) - POW(SUM(scs.final_score), 2))
+                *
+                (COUNT(*) * SUM(a.rit_score * a.rit_score) - POW(SUM(a.rit_score), 2))
+              )
+            )
+        END as correlation_coefficient
       FROM student_competency_scores scs
       JOIN assessments a ON scs.assessment_id = a.id
       JOIN users u ON a.student_id = u.id

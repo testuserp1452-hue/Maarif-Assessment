@@ -376,6 +376,142 @@ export const updateTeacher = async (req, res) => {
   }
 };
 
+// Get one teacher full detail for a school (admin or school can access)
+export const getTeacherDetails = async (req, res) => {
+  try {
+    const { teacherId } = req.params;
+    const user = req.user;
+
+    const teacherRows = await executeQuery(
+      `
+      SELECT id, username, first_name, last_name, role, school_id, created_at
+      FROM users
+      WHERE id = ? AND role = 'teacher'
+      LIMIT 1
+      `,
+      [teacherId]
+    );
+
+    if (!teacherRows.length) {
+      return res.status(404).json({ error: 'Teacher not found', code: 'TEACHER_NOT_FOUND' });
+    }
+
+    const teacher = teacherRows[0];
+
+    // School users can only view teachers from their own school
+    if (user.role === 'school' && Number(user.school_id) !== Number(teacher.school_id)) {
+      return res.status(403).json({ error: 'Access denied', code: 'ACCESS_DENIED' });
+    }
+
+    const grades = await executeQuery(
+      `
+      SELECT g.id, g.display_name as name, g.grade_level
+      FROM teacher_grade_assignments tga
+      JOIN grades g ON tga.grade_id = g.id
+      WHERE tga.teacher_id = ?
+      ORDER BY COALESCE(g.grade_level, 999), g.display_name
+      `,
+      [teacherId]
+    );
+
+    const gradeIds = grades.map((g) => Number(g.id));
+
+    // Grade-wise summary for this teacher's school/assigned grades
+    let gradeStats = [];
+    if (gradeIds.length) {
+      const placeholders = gradeIds.map(() => '?').join(',');
+      gradeStats = await executeQuery(
+        `
+        SELECT
+          g.id as gradeId,
+          g.display_name as gradeName,
+          COUNT(DISTINCT u.id) as studentCount,
+          AVG(CASE WHEN a.rit_score IS NOT NULL THEN a.rit_score END) as avgRit,
+          COUNT(DISTINCT CASE WHEN a.rit_score IS NOT NULL THEN a.id END) as completedAssessments
+        FROM grades g
+        LEFT JOIN users u
+          ON u.grade_id = g.id
+         AND u.role = 'student'
+         AND u.school_id = ?
+        LEFT JOIN assessments a
+          ON a.student_id = u.id
+         AND a.rit_score IS NOT NULL
+        WHERE g.id IN (${placeholders})
+        GROUP BY g.id, g.display_name
+        ORDER BY COALESCE(g.grade_level, 999), g.display_name
+        `,
+        [teacher.school_id, ...gradeIds]
+      );
+    }
+
+    // Assessments created by this teacher (scoped to teacher's school via assignment_students → users.school_id)
+    const createdAssignments = await executeQuery(
+      `
+      SELECT
+        a.id,
+        a.name,
+        a.description,
+        a.assignment_mode as mode,
+        a.is_active as isActive,
+        a.start_date as startDate,
+        a.end_date as endDate,
+        a.created_at as createdAt,
+        s.name as subjectName,
+        g.display_name as gradeName,
+        COUNT(DISTINCT ast.student_id) AS assignedStudents,
+        COUNT(DISTINCT CASE WHEN ass.rit_score IS NOT NULL THEN ass.student_id END) AS submittedStudents
+      FROM assignments a
+      LEFT JOIN assignment_students ast ON ast.assignment_id = a.id
+      LEFT JOIN users u ON ast.student_id = u.id AND u.school_id = ?
+      LEFT JOIN subjects s ON a.subject_id = s.id
+      LEFT JOIN grades g ON a.grade_id = g.id
+      LEFT JOIN assessments ass ON ass.assignment_id = a.id AND ass.student_id = u.id
+      WHERE a.created_by = ?
+      GROUP BY
+        a.id, a.name, a.description, a.assignment_mode, a.is_active, a.start_date, a.end_date, a.created_at,
+        s.name, g.display_name
+      ORDER BY a.created_at DESC
+      `,
+      [teacher.school_id, teacherId]
+    );
+
+    return res.json({
+      teacher: {
+        id: teacher.id,
+        username: teacher.username,
+        firstName: teacher.first_name,
+        lastName: teacher.last_name,
+        schoolId: teacher.school_id,
+        createdAt: teacher.created_at
+      },
+      assignedGrades: grades.map((g) => ({ id: g.id, name: g.name, gradeLevel: g.grade_level })),
+      gradeStats: gradeStats.map((r) => ({
+        gradeId: r.gradeId,
+        gradeName: r.gradeName,
+        studentCount: Number(r.studentCount) || 0,
+        avgRit: r.avgRit != null ? Number(r.avgRit) : null,
+        completedAssessments: Number(r.completedAssessments) || 0
+      })),
+      createdAssignments: createdAssignments.map((a) => ({
+        id: a.id,
+        name: a.name,
+        subjectName: a.subjectName,
+        gradeName: a.gradeName,
+        mode: a.mode,
+        isActive: !!a.isActive,
+        startDate: a.startDate,
+        endDate: a.endDate,
+        createdAt: a.createdAt,
+        assignedStudents: Number(a.assignedStudents) || 0,
+        submittedStudents: Number(a.submittedStudents) || 0
+      }))
+    });
+  } catch (error) {
+    console.error('Error fetching teacher details:', error);
+    return res.status(500).json({ error: 'Failed to fetch teacher details', code: 'FETCH_TEACHER_DETAILS_ERROR' });
+  }
+};
+
 // Update teacher grade assignments
 export const updateTeacherGrades = async (req, res) => {
   try {

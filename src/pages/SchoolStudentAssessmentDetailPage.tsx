@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import Navigation from '../components/Navigation';
 import { schoolDashboardAPI } from '../services/api';
+import { SchoolSidebar } from '../components/SchoolSidebar';
+import Breadcrumbs from '../components/Breadcrumbs';
 import { ArrowLeft } from 'lucide-react';
 import DifficultyProgressionChart from '../components/DifficultyProgressionChart';
 import {
@@ -56,6 +58,7 @@ const SchoolStudentAssessmentDetailPage: React.FC = () => {
   }>();
   const navigate = useNavigate();
 
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [assessment, setAssessment] = useState<AssessmentSummary | null>(null);
   const [responses, setResponses] = useState<AssessmentResponse[]>([]);
   const [loading, setLoading] = useState(false);
@@ -137,12 +140,23 @@ const SchoolStudentAssessmentDetailPage: React.FC = () => {
 
   return (
     <div style={{ background: 'var(--bg)', fontFamily: "'DM Sans', sans-serif" }}>
+      <style>{`
+        .school-question-html img {
+          max-width: 100%;
+          height: auto;
+          max-height: 320px;
+          object-fit: contain;
+          display: block;
+          margin: 10px auto;
+        }
+      `}</style>
       <Navigation />
       <div className="h-screen flex flex-col overflow-hidden">
         <div className="flex-1 flex overflow-hidden">
-          <aside
-            className="hidden md:flex flex-col"
-            style={{ width: 220, background: 'var(--accent)', height: '100%' }}
+          <SchoolSidebar
+            activeTab="students"
+            isCollapsed={isSidebarCollapsed}
+            onToggleCollapsed={setIsSidebarCollapsed}
           />
 
           <main className="flex-1 overflow-y-auto hide-scrollbar px-4 md:px-8 lg:px-10 2xl:px-14 py-12">
@@ -152,6 +166,15 @@ const SchoolStudentAssessmentDetailPage: React.FC = () => {
             >
               <div className="flex items-center justify-between gap-4 mb-6">
                 <div>
+                  <Breadcrumbs
+                    items={[
+                      { label: 'School Dashboard', onClick: () => navigate('/school?tab=overview') },
+                      { label: 'Students', onClick: () => navigate('/school?tab=students') },
+                      { label: studentName, onClick: () => navigate(`/school/students/${studentId}/reports`) },
+                      { label: 'Student Reports' },
+                      { label: title }
+                    ]}
+                  />
                   <h1 className="text-2xl font-semibold text-gray-900">
                     {title}
                   </h1>
@@ -334,6 +357,7 @@ const SchoolStudentAssessmentDetailPage: React.FC = () => {
                             <div className="text-sm text-gray-900">
                               {r.questionText ? (
                                 <div
+                                  className="school-question-html"
                                   dangerouslySetInnerHTML={{
                                     __html: r.questionText
                                   }}

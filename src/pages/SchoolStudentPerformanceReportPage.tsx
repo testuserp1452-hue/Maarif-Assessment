@@ -92,6 +92,34 @@ type FilterOptions = {
   subjects?: Array<{ id: number; name: string }>;
 };
 
+function normalizePrimitiveOption(input: any): { key: string; value: string; label: string } {
+  if (input == null) return { key: '', value: '', label: '' };
+  if (typeof input === 'string' || typeof input === 'number') {
+    const s = String(input);
+    return { key: s, value: s, label: s };
+  }
+  if (typeof input === 'object') {
+    const id = input.id ?? input.value ?? input.code ?? input.key ?? input.name ?? input.label;
+    const name = input.name ?? input.label ?? input.value ?? input.id ?? input.code ?? input.key;
+    const key = String(id ?? name ?? '');
+    return { key, value: key, label: String(name ?? key) };
+  }
+  const s = String(input);
+  return { key: s, value: s, label: s };
+}
+
+function normalizeEntityOption(input: any): { key: string; value: string; label: string } {
+  if (input == null) return { key: '', value: '', label: '' };
+  if (typeof input === 'object') {
+    const id = input.id ?? input.value ?? input.gradeId ?? input.subjectId ?? input.code ?? input.key ?? input.name ?? input.label;
+    const name = input.name ?? input.label ?? input.code ?? input.title ?? id;
+    const key = String(id ?? name ?? '');
+    return { key, value: key, label: String(name ?? key) };
+  }
+  const s = String(input);
+  return { key: s, value: s, label: s };
+}
+
 export default function SchoolStudentPerformanceReportPage() {
   const [opts, setOpts] = useState<FilterOptions | null>(null);
   const [academicYear, setAcademicYear] = useState<string>('all');
@@ -110,6 +138,8 @@ export default function SchoolStudentPerformanceReportPage() {
   const [expanded, setExpanded] = useState<number | null>(null);
   const [modalStudent, setModalStudent] = useState<any>(null);
   const [modalLoading, setModalLoading] = useState(false);
+  const [heatmapPage, setHeatmapPage] = useState(1);
+  const [studentTablePage, setStudentTablePage] = useState(1);
 
   useEffect(() => {
     let alive = true;
@@ -176,6 +206,11 @@ export default function SchoolStudentPerformanceReportPage() {
     });
   }, [rows, q, tagFilter]);
 
+  const studentTablePageSize = 10;
+  const studentTableTotalPages = Math.max(1, Math.ceil(filteredRows.length / studentTablePageSize));
+  const studentTableStart = (studentTablePage - 1) * studentTablePageSize;
+  const paginatedStudentRows = filteredRows.slice(studentTableStart, studentTableStart + studentTablePageSize);
+
   const scatter = useMemo(() => {
     return filteredRows
       .filter((r) => r.rit != null && r.avgScore != null)
@@ -198,12 +233,38 @@ export default function SchoolStudentPerformanceReportPage() {
   const topTrend = (data?.topTrend || []).map((p: any) => ({ ...p, label: fmtMonth(p.month) }));
   const topStudents = data?.topStudents || [];
   const heatmap = data?.heatmap || { students: [], competencies: [], cells: [] };
+  const heatmapStudents = heatmap.students || [];
+  const heatmapPageSize = 10;
+  const heatmapTotalPages = Math.max(1, Math.ceil(heatmapStudents.length / heatmapPageSize));
+  const heatmapStart = (heatmapPage - 1) * heatmapPageSize;
+  const heatmapPaginatedStudents = heatmapStudents.slice(heatmapStart, heatmapStart + heatmapPageSize);
 
   const heatCells = useMemo(() => {
     const m = new Map<string, any>();
     (heatmap.cells || []).forEach((c: any) => m.set(`${c.studentId}::${c.competencyId}`, c.masteryPct));
     return m;
   }, [heatmap]);
+
+  useEffect(() => {
+    setHeatmapPage(1);
+  }, [academicYear, term, gradeId, subjectId, teacherId, compare]);
+
+  useEffect(() => {
+    if (heatmapPage > heatmapTotalPages) {
+      setHeatmapPage(heatmapTotalPages);
+    }
+  }, [heatmapPage, heatmapTotalPages]);
+
+  useEffect(() => {
+    setStudentTablePage(1);
+    setExpanded(null);
+  }, [q, tagFilter, academicYear, term, gradeId, subjectId, teacherId, compare]);
+
+  useEffect(() => {
+    if (studentTablePage > studentTableTotalPages) {
+      setStudentTablePage(studentTableTotalPages);
+    }
+  }, [studentTablePage, studentTableTotalPages]);
 
   const openStudent = async (studentId: number) => {
     try {
@@ -287,8 +348,8 @@ export default function SchoolStudentPerformanceReportPage() {
           <select value={academicYear} onChange={(e) => setAcademicYear(e.target.value)} className="w-full px-3 py-2 text-sm rounded-lg border border-gray-300">
             <option value="all">All Years</option>
             {(opts?.academicYears || []).map((y: any) => (
-              <option key={String(y)} value={String(y)}>
-                {String(y)}
+              <option key={normalizePrimitiveOption(y).key} value={normalizePrimitiveOption(y).value}>
+                {normalizePrimitiveOption(y).label}
               </option>
             ))}
           </select>
@@ -298,8 +359,8 @@ export default function SchoolStudentPerformanceReportPage() {
           <select value={term} onChange={(e) => setTerm(e.target.value)} className="w-full px-3 py-2 text-sm rounded-lg border border-gray-300">
             <option value="all">All</option>
             {(opts?.terms || []).map((t) => (
-              <option key={t} value={t}>
-                {t}
+              <option key={normalizePrimitiveOption(t).key} value={normalizePrimitiveOption(t).value}>
+                {normalizePrimitiveOption(t).label}
               </option>
             ))}
           </select>
@@ -309,8 +370,8 @@ export default function SchoolStudentPerformanceReportPage() {
           <select value={gradeId} onChange={(e) => setGradeId(e.target.value)} className="w-full px-3 py-2 text-sm rounded-lg border border-gray-300">
             <option value="all">All Grades</option>
             {(opts?.grades || []).map((g) => (
-              <option key={g.id} value={String(g.id)}>
-                {g.name}
+              <option key={normalizeEntityOption(g).key} value={normalizeEntityOption(g).value}>
+                {normalizeEntityOption(g).label}
               </option>
             ))}
           </select>
@@ -320,8 +381,8 @@ export default function SchoolStudentPerformanceReportPage() {
           <select value={subjectId} onChange={(e) => setSubjectId(e.target.value)} className="w-full px-3 py-2 text-sm rounded-lg border border-gray-300">
             <option value="all">All Subjects</option>
             {(opts?.subjects || []).map((s) => (
-              <option key={s.id} value={String(s.id)}>
-                {s.name}
+              <option key={normalizeEntityOption(s).key} value={normalizeEntityOption(s).value}>
+                {normalizeEntityOption(s).label}
               </option>
             ))}
           </select>
@@ -584,7 +645,7 @@ export default function SchoolStudentPerformanceReportPage() {
                       </tr>
                     </thead>
                     <tbody>
-                      {(heatmap.students || []).map((s: any) => (
+                      {heatmapPaginatedStudents.map((s: any) => (
                         <tr key={s.studentId} className="hover:bg-gray-50">
                           <td className="px-3 py-2 border-b border-gray-100 whitespace-nowrap">
                             <button
@@ -618,6 +679,33 @@ export default function SchoolStudentPerformanceReportPage() {
                     </tbody>
                   </table>
                 </div>
+                <div className="mt-3 flex items-center justify-between gap-2">
+                  <div className="text-[11px] text-gray-500">
+                    Showing {heatmapStudents.length ? heatmapStart + 1 : 0}-
+                    {Math.min(heatmapStart + heatmapPageSize, heatmapStudents.length)} of {heatmapStudents.length} students
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setHeatmapPage((p) => Math.max(1, p - 1))}
+                      disabled={heatmapPage <= 1}
+                      className="px-2.5 py-1.5 text-xs rounded border border-gray-300 bg-white disabled:opacity-50 disabled:cursor-not-allowed hover:bg-gray-50"
+                    >
+                      Previous
+                    </button>
+                    <div className="text-xs text-gray-700">
+                      Page {heatmapPage} of {heatmapTotalPages}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setHeatmapPage((p) => Math.min(heatmapTotalPages, p + 1))}
+                      disabled={heatmapPage >= heatmapTotalPages}
+                      className="px-2.5 py-1.5 text-xs rounded border border-gray-300 bg-white disabled:opacity-50 disabled:cursor-not-allowed hover:bg-gray-50"
+                    >
+                      Next
+                    </button>
+                  </div>
+                </div>
               </Card>
             </div>
 
@@ -644,7 +732,7 @@ export default function SchoolStudentPerformanceReportPage() {
                       </tr>
                     </thead>
                     <tbody>
-                      {filteredRows.slice(0, 250).map((r) => {
+                      {paginatedStudentRows.map((r) => {
                         const isRisk = r.performanceTag === 'Low';
                         const isHigh = r.performanceTag === 'High';
                         return (
@@ -719,7 +807,33 @@ export default function SchoolStudentPerformanceReportPage() {
                     </tbody>
                   </table>
                 </div>
-                <div className="mt-2 text-[11px] text-gray-500">Showing first 250 rows for performance. Use search/filter to narrow.</div>
+                <div className="mt-3 flex items-center justify-between gap-2">
+                  <div className="text-[11px] text-gray-500">
+                    Showing {filteredRows.length ? studentTableStart + 1 : 0}-
+                    {Math.min(studentTableStart + studentTablePageSize, filteredRows.length)} of {filteredRows.length} students
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setStudentTablePage((p) => Math.max(1, p - 1))}
+                      disabled={studentTablePage <= 1}
+                      className="px-2.5 py-1.5 text-xs rounded border border-gray-300 bg-white disabled:opacity-50 disabled:cursor-not-allowed hover:bg-gray-50"
+                    >
+                      Previous
+                    </button>
+                    <div className="text-xs text-gray-700">
+                      Page {studentTablePage} of {studentTableTotalPages}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setStudentTablePage((p) => Math.min(studentTableTotalPages, p + 1))}
+                      disabled={studentTablePage >= studentTableTotalPages}
+                      className="px-2.5 py-1.5 text-xs rounded border border-gray-300 bg-white disabled:opacity-50 disabled:cursor-not-allowed hover:bg-gray-50"
+                    >
+                      Next
+                    </button>
+                  </div>
+                </div>
               </Card>
             </div>
           </div>

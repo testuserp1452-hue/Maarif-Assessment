@@ -1,5 +1,7 @@
 import { executeQuery } from '../config/database.js';
 import { generateFocusBandRecommendation } from '../utils/geminiService.js';
+import { createStudent as createAdminStudent, updateStudent as updateAdminStudent, deleteStudent as deleteAdminStudent } from './adminController.js';
+import bcrypt from 'bcryptjs';
 import {
   getAssessmentResults as getStudentAssessmentResults,
   getCompetencyScores as getStudentCompetencyScores,
@@ -133,8 +135,12 @@ export const getSchoolStudentsWithStats = async (req, res) => {
     const students = await executeQuery(`
       SELECT 
         u.id,
+        u.username,
         u.first_name,
         u.last_name,
+        u.school_id,
+        u.grade_section_id,
+        g.id as grade_id,
         g.display_name AS grade_name,
         g.grade_level,
         COUNT(DISTINCT a.id) AS assessments_assigned,
@@ -145,15 +151,19 @@ export const getSchoolStudentsWithStats = async (req, res) => {
       LEFT JOIN grades g ON u.grade_id = g.id
       LEFT JOIN assessments a ON u.id = a.student_id
       WHERE u.role = 'student' AND s.id = ?
-      GROUP BY u.id, u.first_name, u.last_name, g.display_name, g.grade_level
+      GROUP BY u.id, u.username, u.first_name, u.last_name, u.school_id, u.grade_section_id, g.id, g.display_name, g.grade_level
       ORDER BY COALESCE(g.grade_level, 999), g.display_name, u.last_name, u.first_name
     `, [schoolId]);
 
     res.json({
       students: students.map(s => ({
         id: s.id,
+        username: s.username,
         firstName: s.first_name,
         lastName: s.last_name,
+        schoolId: s.school_id,
+        gradeId: s.grade_id,
+        gradeSectionId: s.grade_section_id || 0,
         gradeName: s.grade_name,
         assessmentsAssigned: s.assessments_assigned || 0,
         assessmentsAttended: s.assessments_attended || 0,
@@ -165,6 +175,302 @@ export const getSchoolStudentsWithStats = async (req, res) => {
     res.status(500).json({
       error: 'Failed to fetch school students',
       code: 'FETCH_SCHOOL_STUDENTS_ERROR'
+    });
+  }
+};
+
+// Create student for the currently logged-in school
+// (so school principals can add students to their own school only)
+export const createSchoolStudent = async (req, res) => {
+  try {
+    const user = req.user;
+    const schoolId = user?.school_id;
+
+    if (!schoolId) {
+      return res.status(400).json({
+        error: 'School ID not found',
+        code: 'SCHOOL_ID_MISSING'
+      });
+    }
+
+    // Force the student to be created under the current school.
+    // The existing admin controller already handles hashing, validation, and optional grade section.
+    req.body = {
+      ...(req.body || {}),
+      schoolId
+    };
+
+    return await createAdminStudent(req, res);
+  } catch (error) {
+    console.error('Error creating school student:', error);
+    res.status(500).json({
+      error: 'Failed to create student',
+      code: 'CREATE_SCHOOL_STUDENT_ERROR'
+    });
+  }
+};
+
+// Update student for the currently logged-in school
+export const updateSchoolStudent = async (req, res) => {
+  try {
+    const user = req.user;
+    const schoolId = user?.school_id;
+    const { id } = req.params; // admin controller expects req.params.id
+
+    if (!schoolId) {
+      return res.status(400).json({ error: 'School ID not found', code: 'SCHOOL_ID_MISSING' });
+    }
+
+    const studentInfo = await executeQuery(
+      'SELECT id, school_id FROM users WHERE id = ? AND role = "student"',
+      [id]
+    );
+
+    if (studentInfo.length === 0) {
+      return res.status(404).json({ error: 'Student not found', code: 'STUDENT_NOT_FOUND' });
+    }
+
+    if (Number(studentInfo[0].school_id) !== Number(schoolId)) {
+      return res.status(403).json({ error: 'Access denied', code: 'ACCESS_DENIED' });
+    }
+
+    // Force correct school_id for safety (principal can only edit within their own school)
+    req.body = {
+      ...(req.body || {}),
+      schoolId
+    };
+
+    return await updateAdminStudent(req, res);
+  } catch (error) {
+    console.error('Error updating school student:', error);
+    res.status(500).json({ error: 'Failed to update student', code: 'UPDATE_SCHOOL_STUDENT_ERROR' });
+  }
+};
+
+// Delete student for the currently logged-in school
+export const deleteSchoolStudent = async (req, res) => {
+  try {
+    const user = req.user;
+    const schoolId = user?.school_id;
+    const { id } = req.params; // admin controller expects req.params.id
+
+    if (!schoolId) {
+      return res.status(400).json({ error: 'School ID not found', code: 'SCHOOL_ID_MISSING' });
+    }
+
+    const studentInfo = await executeQuery(
+      'SELECT id, school_id FROM users WHERE id = ? AND role = "student"',
+      [id]
+    );
+
+    if (studentInfo.length === 0) {
+      return res.status(404).json({ error: 'Student not found', code: 'STUDENT_NOT_FOUND' });
+    }
+
+    if (Number(studentInfo[0].school_id) !== Number(schoolId)) {
+      return res.status(403).json({ error: 'Access denied', code: 'ACCESS_DENIED' });
+    }
+
+    // Unlike the admin delete endpoint, school admins must be able to delete students
+    // even if they already have assessment history. We try a direct delete first.
+    try {
+      await executeQuery('DELETE FROM users WHERE id = ?', [id]);
+      return res.json({ message: 'Student deleted successfully' });
+    } catch (directErr) {
+      // Fallback: delete assessment-related rows first (in case cascades are not enabled).
+      const assessmentRows = await executeQuery(
+        'SELECT id FROM assessments WHERE student_id = ?',
+        [id]
+      );
+      const assessmentIds = assessmentRows.map((r) => r.id);
+
+      if (assessmentIds.length > 0) {
+        const placeholders = assessmentIds.map(() => '?').join(',');
+
+        await executeQuery(
+          `DELETE FROM competency_interpretations WHERE assessment_id IN (${placeholders})`,
+          assessmentIds
+        ).catch(() => {});
+
+        await executeQuery(
+          `DELETE FROM assessment_responses WHERE assessment_id IN (${placeholders})`,
+          assessmentIds
+        ).catch(() => {});
+
+        await executeQuery(
+          `DELETE FROM assessment_competency_breakdown WHERE assessment_id IN (${placeholders})`,
+          assessmentIds
+        ).catch(() => {});
+
+        await executeQuery(
+          `DELETE FROM student_competency_scores WHERE student_id = ?`,
+          [id]
+        ).catch(() => {});
+
+        await executeQuery(
+          `DELETE FROM assessments WHERE student_id = ?`,
+          [id]
+        ).catch(() => {});
+      } else {
+        // No assessments found; just rethrow original error.
+        throw directErr;
+      }
+
+      await executeQuery('DELETE FROM users WHERE id = ?', [id]);
+      return res.json({ message: 'Student deleted successfully' });
+    }
+  } catch (error) {
+    console.error('Error deleting school student:', error);
+    res.status(500).json({ error: 'Failed to delete student', code: 'DELETE_SCHOOL_STUDENT_ERROR' });
+  }
+};
+
+// Import students from CSV (school role)
+// Creates students that belong ONLY to the currently logged-in school (req.user.school_id).
+export const importSchoolStudentsFromCSV = async (req, res) => {
+  try {
+    const { csvData } = req.body;
+    const user = req.user;
+    const schoolId = user?.school_id;
+
+    if (!schoolId) {
+      return res.status(400).json({
+        error: 'School ID not found',
+        code: 'SCHOOL_ID_MISSING'
+      });
+    }
+
+    if (!csvData || !Array.isArray(csvData) || csvData.length === 0) {
+      return res.status(400).json({
+        error: 'CSV data is required and must be an array',
+        code: 'INVALID_CSV_DATA'
+      });
+    }
+
+    const results = {
+      success: [],
+      errors: [],
+      summary: {
+        total: csvData.length,
+        successful: 0,
+        failed: 0
+      }
+    };
+
+    const schoolRows = await executeQuery('SELECT id, name FROM schools WHERE id = ?', [schoolId]);
+    const schoolName = schoolRows[0]?.name || null;
+
+    // Only need grades for matching (school is forced to req.user.school_id).
+    const grades = await executeQuery('SELECT id, display_name FROM grades');
+    const gradeMap = new Map();
+    grades.forEach((grade) => {
+      gradeMap.set(grade.display_name.toLowerCase().trim(), grade.id);
+      gradeMap.set(grade.display_name.trim(), grade.id);
+    });
+
+    const findGradeId = (gradeNameRaw) => {
+      const gradeName = (gradeNameRaw || '').trim();
+      if (!gradeName) return null;
+
+      const normalizedGradeName = gradeName.toLowerCase();
+      let gradeId = gradeMap.get(normalizedGradeName) || gradeMap.get(gradeName);
+
+      if (!gradeId) {
+        // Try fuzzy matching for common grade patterns
+        const fuzzyMatch = grades.find((g) => {
+          const gradeLower = g.display_name.toLowerCase();
+          return (
+            gradeLower.includes(normalizedGradeName) ||
+            normalizedGradeName.includes(gradeLower) ||
+            gradeLower.replace(/\s+/g, '') === normalizedGradeName.replace(/\s+/g, '')
+          );
+        });
+
+        if (fuzzyMatch) gradeId = fuzzyMatch.id;
+      }
+
+      return gradeId || null;
+    };
+
+    for (let i = 0; i < csvData.length; i++) {
+      const row = csvData[i];
+      const rowNumber = i + 1; // 1-based row number for error reporting
+
+      try {
+        // Validate required fields
+        if (!row.firstName || !row.lastName || !row.username || !row.password) {
+          results.errors.push({
+            row: rowNumber,
+            error: 'Missing required fields: firstName, lastName, username, and password are required',
+            data: row
+          });
+          results.summary.failed++;
+          continue;
+        }
+
+        const firstName = row.firstName.trim();
+        const lastName = row.lastName.trim();
+        const username = row.username.trim();
+        const password = row.password.trim();
+
+        // Force schoolId; grade can be optional in CSV, but best effort match.
+        const gradeId = findGradeId(row.grade || '');
+        const gradeName = gradeId ? grades.find((g) => g.id === gradeId)?.display_name : null;
+
+        // Validate username uniqueness
+        const existingUser = await executeQuery('SELECT id FROM users WHERE username = ?', [username]);
+        if (existingUser.length > 0) {
+          results.errors.push({
+            row: rowNumber,
+            error: `Username '${username}' already exists`,
+            data: row
+          });
+          results.summary.failed++;
+          continue;
+        }
+
+        const hashedPassword = await bcrypt.hash(password, 10);
+
+        const insertResult = await executeQuery(
+          'INSERT INTO users (username, password, first_name, last_name, role, school_id, grade_id) VALUES (?, ?, ?, ?, ?, ?, ?)',
+          [username, hashedPassword, firstName, lastName, 'student', schoolId, gradeId]
+        );
+
+        const newUserId = insertResult.insertId;
+
+        results.success.push({
+          row: rowNumber,
+          userId: newUserId,
+          username,
+          firstName,
+          lastName,
+          schoolId,
+          gradeId,
+          schoolName,
+          gradeName: gradeName || null
+        });
+
+        results.summary.successful++;
+      } catch (error) {
+        console.error(`Error processing row ${rowNumber}:`, error);
+        results.errors.push({
+          row: rowNumber,
+          error: error?.message || 'Unknown error occurred',
+          data: row
+        });
+        results.summary.failed++;
+      }
+    }
+
+    res.json({
+      message: 'CSV import completed',
+      results
+    });
+  } catch (error) {
+    console.error('Error importing school students from CSV:', error);
+    res.status(500).json({
+      error: 'Failed to import students from CSV',
+      code: 'CSV_IMPORT_ERROR'
     });
   }
 };
@@ -241,28 +547,34 @@ export const getSchoolAssignmentStudents = async (req, res) => {
         u.username,
         g.display_name AS grade_name,
         g.grade_level,
-        /* Latest score (RIT) for this assignment, if any */
-        MAX(a.rit_score) AS latest_score,
-        /* Latest completed assessment id for this assignment, if any */
-        MAX(a.id) AS latest_assessment_id,
+        /* Latest completed assessment for this assignment (by highest id where rit_score is not null) */
+        la.id AS latest_assessment_id,
+        /* "Score" shown in UI: percent correct from latest completed assessment */
+        CASE
+          WHEN la.total_questions IS NOT NULL AND la.total_questions > 0
+            THEN ROUND((COALESCE(la.correct_answers, 0) * 100.0) / la.total_questions, 2)
+          ELSE NULL
+        END AS latest_score,
         /* Has at least one completed assessment for this assignment */
-        CASE WHEN MAX(a.id) IS NOT NULL THEN 1 ELSE 0 END AS has_submitted
+        CASE WHEN la.id IS NOT NULL THEN 1 ELSE 0 END AS has_submitted
       FROM assignment_students ast
       JOIN users u ON ast.student_id = u.id
       LEFT JOIN grades g ON u.grade_id = g.id
-      LEFT JOIN assessments a 
-        ON a.assignment_id = ast.assignment_id 
-       AND a.student_id = u.id
+      LEFT JOIN (
+        SELECT a1.*
+        FROM assessments a1
+        JOIN (
+          SELECT student_id, MAX(id) AS max_id
+          FROM assessments
+          WHERE assignment_id = ? AND rit_score IS NOT NULL
+          GROUP BY student_id
+        ) latest ON latest.student_id = a1.student_id AND latest.max_id = a1.id
+      ) la
+        ON la.assignment_id = ast.assignment_id
+       AND la.student_id = u.id
       WHERE ast.assignment_id = ? AND u.school_id = ?
-      GROUP BY 
-        u.id,
-        u.first_name,
-        u.last_name,
-        u.username,
-        g.display_name,
-        g.grade_level
       ORDER BY COALESCE(g.grade_level, 999), g.display_name, u.last_name, u.first_name
-    `, [assignmentId, schoolId]);
+    `, [assignmentId, assignmentId, schoolId]);
 
     res.json({
       students: students.map(s => ({

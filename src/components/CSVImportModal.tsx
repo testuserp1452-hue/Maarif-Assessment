@@ -1,6 +1,6 @@
 import React, { useState, useRef } from 'react';
 import { Upload, FileText, CheckCircle, AlertTriangle, X, Download, Users, Eye, EyeOff } from 'lucide-react';
-import { studentsAPI } from '../services/api';
+import { studentsAPI, schoolDashboardAPI } from '../services/api';
 
 interface CSVRow {
   firstName: string;
@@ -39,9 +39,16 @@ interface CSVImportModalProps {
   isOpen: boolean;
   onClose: () => void;
   onImportComplete: () => void;
+  mode?: 'admin' | 'school';
 }
 
-const CSVImportModal: React.FC<CSVImportModalProps> = ({ isOpen, onClose, onImportComplete }) => {
+const CSVImportModal: React.FC<CSVImportModalProps> = ({
+  isOpen,
+  onClose,
+  onImportComplete,
+  mode = 'admin'
+}) => {
+  const showSchoolColumn = mode !== 'school';
   const [step, setStep] = useState<'upload' | 'preview' | 'importing' | 'results'>('upload');
   const [csvData, setCsvData] = useState<CSVRow[]>([]);
   const [importResults, setImportResults] = useState<ImportResult | null>(null);
@@ -122,7 +129,9 @@ const CSVImportModal: React.FC<CSVImportModalProps> = ({ isOpen, onClose, onImpo
     setError('');
 
     try {
-      const result = await studentsAPI.importFromCSV(csvData);
+      const result = mode === 'school'
+        ? await schoolDashboardAPI.importStudentsFromCSV(csvData)
+        : await studentsAPI.importFromCSV(csvData);
       setImportResults(result.results);
       setStep('results');
       onImportComplete();
@@ -133,7 +142,12 @@ const CSVImportModal: React.FC<CSVImportModalProps> = ({ isOpen, onClose, onImpo
   };
 
   const downloadTemplate = () => {
-    const template = `firstName,lastName,username,password,school,grade
+    const template =
+      mode === 'school'
+        ? `firstName,lastName,username,password,grade
+John,Doe,john_doe,password123,Grade 1
+Jane,Smith,jane_smith,password456,Grade 2`
+        : `firstName,lastName,username,password,school,grade
 John,Doe,john_doe,password123,Springfield Elementary,Grade 1
 Jane,Smith,jane_smith,password456,Springfield Elementary,Grade 2`;
     
@@ -227,7 +241,13 @@ Jane,Smith,jane_smith,password456,Springfield Elementary,Grade 2`;
                 </p>
                 <p className="text-sm text-gray-600 mb-4">
                   Required columns: firstName, lastName, username, password<br />
-                  Optional columns: school, grade
+                  Optional columns: {mode === 'school' ? 'grade' : 'school, grade'}
+                  {mode === 'school' && (
+                    <>
+                      <br />
+                      <span className="text-xs text-gray-500">(School will be assigned automatically to your school.)</span>
+                    </>
+                  )}
                 </p>
                 <input
                   ref={fileInputRef}
@@ -272,7 +292,9 @@ Jane,Smith,jane_smith,password456,Springfield Elementary,Grade 2`;
                       <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Last Name</th>
                       <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Username</th>
                       <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Password</th>
-                      <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">School</th>
+                      {showSchoolColumn && (
+                        <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">School</th>
+                      )}
                       <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Grade</th>
                     </tr>
                   </thead>
@@ -286,7 +308,9 @@ Jane,Smith,jane_smith,password456,Springfield Elementary,Grade 2`;
                         <td className="px-4 py-3 text-sm text-gray-900">
                           {showPasswords ? row.password : '••••••••'}
                         </td>
-                        <td className="px-4 py-3 text-sm text-gray-900">{row.school || '-'}</td>
+                        {showSchoolColumn && (
+                          <td className="px-4 py-3 text-sm text-gray-900">{row.school || '-'}</td>
+                        )}
                         <td className="px-4 py-3 text-sm text-gray-900">{row.grade || '-'}</td>
                       </tr>
                     ))}
@@ -369,7 +393,9 @@ Jane,Smith,jane_smith,password456,Springfield Elementary,Grade 2`;
                           <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Row</th>
                           <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Name</th>
                           <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Username</th>
-                          <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">School</th>
+                          {showSchoolColumn && (
+                            <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">School</th>
+                          )}
                           <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Grade</th>
                         </tr>
                       </thead>
@@ -381,7 +407,9 @@ Jane,Smith,jane_smith,password456,Springfield Elementary,Grade 2`;
                               {item.firstName} {item.lastName}
                             </td>
                             <td className="px-4 py-3 text-sm text-gray-900">{item.username}</td>
-                            <td className="px-4 py-3 text-sm text-gray-900">{item.schoolName || '-'}</td>
+                            {showSchoolColumn && (
+                              <td className="px-4 py-3 text-sm text-gray-900">{item.schoolName || '-'}</td>
+                            )}
                             <td className="px-4 py-3 text-sm text-gray-900">{item.gradeName || '-'}</td>
                           </tr>
                         ))}

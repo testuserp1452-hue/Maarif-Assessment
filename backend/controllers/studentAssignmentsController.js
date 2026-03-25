@@ -45,7 +45,9 @@ export const getStudentAssignments = async (req, res) => {
 
     // Get assignments assigned to this student
     // Check if assignment is published, active, and within date range
-    const assignments = await executeQuery(`
+    let assignments = [];
+    try {
+      assignments = await executeQuery(`
       SELECT DISTINCT
         a.id,
         a.name,
@@ -79,9 +81,50 @@ export const getStudentAssignments = async (req, res) => {
         AND ast.is_completed = 0
       ORDER BY a.created_at DESC
     `, [studentId]);
+    } catch (err) {
+      if (err?.code !== 'ER_BAD_FIELD_ERROR' || !String(err?.sqlMessage || '').includes('purpose')) {
+        throw err;
+      }
+      assignments = await executeQuery(`
+        SELECT DISTINCT
+          a.id,
+          a.name,
+          'EXAM' as purpose,
+          a.description,
+          a.subject_id as subjectId,
+          a.grade_id as gradeId,
+          a.time_limit_minutes as timeLimitMinutes,
+          a.total_questions as totalQuestions,
+          a.question_sequence as questionSequence,
+          a.option_sequence as optionSequence,
+          a.difficulty_level as difficultyLevel,
+          a.start_date as startDate,
+          a.end_date as endDate,
+          s.name as subjectName,
+          g.display_name as gradeName,
+          ast.due_date as dueDate,
+          ast.is_completed as isCompleted,
+          ast.completed_at as completedAt,
+          a.assignment_mode as mode
+        FROM assignments a
+        JOIN assignment_students ast ON a.id = ast.assignment_id
+        JOIN subjects s ON a.subject_id = s.id
+        JOIN grades g ON a.grade_id = g.id
+        WHERE ast.student_id = ?
+          AND a.is_active = 1
+          AND a.is_published = 1
+          AND (a.start_date IS NULL OR a.start_date <= NOW())
+          AND (a.end_date IS NULL OR a.end_date >= NOW())
+          AND (ast.due_date IS NULL OR ast.due_date >= NOW())
+          AND ast.is_completed = 0
+        ORDER BY a.created_at DESC
+      `, [studentId]);
+    }
 
     // Also get assignments by school and grade (if not already assigned individually)
-    const schoolGradeAssignments = await executeQuery(`
+    let schoolGradeAssignments = [];
+    try {
+      schoolGradeAssignments = await executeQuery(`
       SELECT DISTINCT
         a.id,
         a.name,
@@ -123,6 +166,53 @@ export const getStudentAssignments = async (req, res) => {
         )
       ORDER BY a.created_at DESC
     `, [studentGradeId, studentId, studentId]);
+    } catch (err) {
+      if (err?.code !== 'ER_BAD_FIELD_ERROR' || !String(err?.sqlMessage || '').includes('purpose')) {
+        throw err;
+      }
+      // Legacy DB: no `assignments.purpose` / `assessments.purpose`. Treat all as EXAM.
+      schoolGradeAssignments = await executeQuery(`
+        SELECT DISTINCT
+          a.id,
+          a.name,
+          'EXAM' as purpose,
+          a.description,
+          a.subject_id as subjectId,
+          a.grade_id as gradeId,
+          a.time_limit_minutes as timeLimitMinutes,
+          a.total_questions as totalQuestions,
+          a.question_sequence as questionSequence,
+          a.option_sequence as optionSequence,
+          a.difficulty_level as difficultyLevel,
+          a.start_date as startDate,
+          a.end_date as endDate,
+          s.name as subjectName,
+          g.display_name as gradeName,
+          NULL as dueDate,
+          0 as isCompleted,
+          NULL as completedAt,
+          a.assignment_mode as mode
+        FROM assignments a
+        JOIN subjects s ON a.subject_id = s.id
+        JOIN grades g ON a.grade_id = g.id
+        WHERE a.is_active = 1
+          AND a.is_published = 1
+          AND a.grade_id = ?
+          AND (a.start_date IS NULL OR a.start_date <= NOW())
+          AND (a.end_date IS NULL OR a.end_date >= NOW())
+          AND NOT EXISTS (
+            SELECT 1 FROM assignment_students ast 
+            WHERE ast.assignment_id = a.id AND ast.student_id = ?
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM assessments ass 
+            WHERE ass.assignment_id = a.id 
+              AND ass.student_id = ? 
+              AND ass.rit_score IS NOT NULL
+          )
+        ORDER BY a.created_at DESC
+      `, [studentGradeId, studentId, studentId]);
+    }
 
     // Combine and deduplicate
     const allAssignments = [...assignments, ...schoolGradeAssignments];
@@ -161,7 +251,9 @@ export const getCompletedAssignments = async (req, res) => {
     const studentGradeId = studentInfo[0].grade_id;
 
     // Get completed assignments with assessment scores (individually assigned)
-    const completedAssignments = await executeQuery(`
+    let completedAssignments = [];
+    try {
+      completedAssignments = await executeQuery(`
       SELECT DISTINCT
         a.id,
         a.name,
@@ -190,10 +282,46 @@ export const getCompletedAssignments = async (req, res) => {
         AND a.is_active = 1
       ORDER BY ast.completed_at DESC
     `, [studentId, studentId]);
+    } catch (err) {
+      if (err?.code !== 'ER_BAD_FIELD_ERROR' || !String(err?.sqlMessage || '').includes('purpose')) {
+        throw err;
+      }
+      completedAssignments = await executeQuery(`
+        SELECT DISTINCT
+          a.id,
+          a.name,
+          'EXAM' as purpose,
+          a.description,
+          a.subject_id as subjectId,
+          a.grade_id as gradeId,
+          a.time_limit_minutes as timeLimitMinutes,
+          a.total_questions as totalQuestions,
+          s.name as subjectName,
+          g.display_name as gradeName,
+          ast.completed_at as completedAt,
+          ass.id as assessmentId,
+          ass.rit_score as score,
+          ass.correct_answers as correctAnswers,
+          ass.total_questions as assessmentTotalQuestions,
+          ass.duration_minutes as durationMinutes,
+          a.assignment_mode as mode
+        FROM assignments a
+        JOIN assignment_students ast ON a.id = ast.assignment_id
+        JOIN subjects s ON a.subject_id = s.id
+        JOIN grades g ON a.grade_id = g.id
+        LEFT JOIN assessments ass ON ass.assignment_id = a.id AND ass.student_id = ? AND ass.rit_score IS NOT NULL
+        WHERE ast.student_id = ?
+          AND ast.is_completed = 1
+          AND a.is_active = 1
+        ORDER BY ast.completed_at DESC
+      `, [studentId, studentId]);
+    }
 
     // Also get completed assignments by grade (if not individually assigned)
     // These are assignments where student completed an assessment but wasn't individually assigned
-    const completedByGrade = await executeQuery(`
+    let completedByGrade = [];
+    try {
+      completedByGrade = await executeQuery(`
       SELECT DISTINCT
         a.id,
         a.name,
@@ -226,6 +354,43 @@ export const getCompletedAssignments = async (req, res) => {
         )
       ORDER BY ass.date_taken DESC
     `, [studentId, studentGradeId, studentId]);
+    } catch (err) {
+      if (err?.code !== 'ER_BAD_FIELD_ERROR' || !String(err?.sqlMessage || '').includes('purpose')) {
+        throw err;
+      }
+      completedByGrade = await executeQuery(`
+        SELECT DISTINCT
+          a.id,
+          a.name,
+          'EXAM' as purpose,
+          a.description,
+          a.subject_id as subjectId,
+          a.grade_id as gradeId,
+          a.time_limit_minutes as timeLimitMinutes,
+          a.total_questions as totalQuestions,
+          s.name as subjectName,
+          g.display_name as gradeName,
+          ass.date_taken as completedAt,
+          ass.id as assessmentId,
+          ass.rit_score as score,
+          ass.correct_answers as correctAnswers,
+          ass.total_questions as assessmentTotalQuestions,
+          ass.duration_minutes as durationMinutes,
+          a.assignment_mode as mode
+        FROM assignments a
+        JOIN subjects s ON a.subject_id = s.id
+        JOIN grades g ON a.grade_id = g.id
+        JOIN assessments ass ON ass.assignment_id = a.id AND ass.student_id = ?
+        WHERE a.grade_id = ?
+          AND a.is_active = 1
+          AND ass.rit_score IS NOT NULL
+          AND NOT EXISTS (
+            SELECT 1 FROM assignment_students ast 
+            WHERE ast.assignment_id = a.id AND ast.student_id = ?
+          )
+        ORDER BY ass.date_taken DESC
+      `, [studentId, studentGradeId, studentId]);
+    }
 
     // Combine and deduplicate
     const allCompleted = [...completedAssignments, ...completedByGrade];
@@ -263,23 +428,45 @@ export const startStandardAssignment = async (req, res) => {
       });
     }
 
-    // Get assignment details
-    const assignments = await executeQuery(`
-      SELECT 
-        a.id,
-        a.name,
-        a.subject_id as subjectId,
-        a.grade_id as gradeId,
-        a.time_limit_minutes as timeLimitMinutes,
-        a.total_questions as totalQuestions,
-        a.question_sequence as questionSequence,
-        a.option_sequence as optionSequence,
-        a.purpose as purpose,
-        s.name as subjectName
-      FROM assignments a
-      JOIN subjects s ON a.subject_id = s.id
-      WHERE a.id = ? AND a.is_active = 1 AND a.is_published = 1
-    `, [assignmentId]);
+    // Get assignment details (purpose is optional for older DB schemas)
+    let assignments = [];
+    try {
+      assignments = await executeQuery(`
+        SELECT 
+          a.id,
+          a.name,
+          a.subject_id as subjectId,
+          a.grade_id as gradeId,
+          a.time_limit_minutes as timeLimitMinutes,
+          a.total_questions as totalQuestions,
+          a.question_sequence as questionSequence,
+          a.option_sequence as optionSequence,
+          a.purpose as purpose,
+          s.name as subjectName
+        FROM assignments a
+        JOIN subjects s ON a.subject_id = s.id
+        WHERE a.id = ? AND a.is_active = 1 AND a.is_published = 1
+      `, [assignmentId]);
+    } catch (err) {
+      if (err?.code !== 'ER_BAD_FIELD_ERROR' || !String(err?.sqlMessage || '').includes('purpose')) {
+        throw err;
+      }
+      assignments = await executeQuery(`
+        SELECT 
+          a.id,
+          a.name,
+          a.subject_id as subjectId,
+          a.grade_id as gradeId,
+          a.time_limit_minutes as timeLimitMinutes,
+          a.total_questions as totalQuestions,
+          a.question_sequence as questionSequence,
+          a.option_sequence as optionSequence,
+          s.name as subjectName
+        FROM assignments a
+        JOIN subjects s ON a.subject_id = s.id
+        WHERE a.id = ? AND a.is_active = 1 AND a.is_published = 1
+      `, [assignmentId]);
+    }
 
     if (assignments.length === 0) {
       return res.status(404).json({
@@ -352,25 +539,49 @@ export const startStandardAssignment = async (req, res) => {
       });
     }
 
-    // Create assessment record
+    // Create assessment record (purpose optional for older DB schemas)
     const currentYear = new Date().getFullYear();
-    const assessmentResult = await executeQuery(`
-      INSERT INTO assessments 
-      (student_id, subject_id, grade_id, assessment_period, year, 
-       total_questions, time_limit_minutes, assessment_mode, assignment_id, purpose)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `, [
-      studentId,
-      assignment.subjectId,
-      assignment.gradeId,
-      'BOY', // Default period for assignments (Beginning of Year)
-      currentYear,
-      assignment.totalQuestions,
-      assignment.timeLimitMinutes,
-      'Standard',
-      assignmentId,
-      assignment.purpose || 'EXAM'
-    ]);
+    const assignmentPurpose = assignment.purpose || 'EXAM';
+    let assessmentResult;
+    try {
+      assessmentResult = await executeQuery(`
+        INSERT INTO assessments 
+        (student_id, subject_id, grade_id, assessment_period, year, 
+         total_questions, time_limit_minutes, assessment_mode, assignment_id, purpose)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `, [
+        studentId,
+        assignment.subjectId,
+        assignment.gradeId,
+        'BOY', // Default period for assignments (Beginning of Year)
+        currentYear,
+        assignment.totalQuestions,
+        assignment.timeLimitMinutes,
+        'Standard',
+        assignmentId,
+        assignmentPurpose
+      ]);
+    } catch (err) {
+      if (err?.code !== 'ER_BAD_FIELD_ERROR' || !String(err?.sqlMessage || '').includes('purpose')) {
+        throw err;
+      }
+      assessmentResult = await executeQuery(`
+        INSERT INTO assessments
+        (student_id, subject_id, grade_id, assessment_period, year,
+         total_questions, time_limit_minutes, assessment_mode, assignment_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `, [
+        studentId,
+        assignment.subjectId,
+        assignment.gradeId,
+        'BOY',
+        currentYear,
+        assignment.totalQuestions,
+        assignment.timeLimitMinutes,
+        'Standard',
+        assignmentId
+      ]);
+    }
 
     const assessmentId = assessmentResult.insertId;
 
@@ -460,20 +671,39 @@ export const startAdaptiveAssignment = async (req, res) => {
       });
     }
 
-    // Get assignment details
-    const assignments = await executeQuery(`
-      SELECT 
-        a.id,
-        a.name,
-        a.subject_id as subjectId,
-        a.grade_id as gradeId,
-        a.time_limit_minutes as timeLimitMinutes,
-        a.total_questions as totalQuestions,
-        a.difficulty_level as difficultyLevel,
-        a.purpose as purpose
-      FROM assignments a
-      WHERE a.id = ? AND a.is_active = 1 AND a.is_published = 1
-    `, [assignmentId]);
+    // Get assignment details (purpose is optional for older DB schemas)
+    let assignments = [];
+    try {
+      assignments = await executeQuery(`
+        SELECT 
+          a.id,
+          a.name,
+          a.subject_id as subjectId,
+          a.grade_id as gradeId,
+          a.time_limit_minutes as timeLimitMinutes,
+          a.total_questions as totalQuestions,
+          a.difficulty_level as difficultyLevel,
+          a.purpose as purpose
+        FROM assignments a
+        WHERE a.id = ? AND a.is_active = 1 AND a.is_published = 1
+      `, [assignmentId]);
+    } catch (err) {
+      if (err?.code !== 'ER_BAD_FIELD_ERROR' || !String(err?.sqlMessage || '').includes('purpose')) {
+        throw err;
+      }
+      assignments = await executeQuery(`
+        SELECT 
+          a.id,
+          a.name,
+          a.subject_id as subjectId,
+          a.grade_id as gradeId,
+          a.time_limit_minutes as timeLimitMinutes,
+          a.total_questions as totalQuestions,
+          a.difficulty_level as difficultyLevel
+        FROM assignments a
+        WHERE a.id = ? AND a.is_active = 1 AND a.is_published = 1
+      `, [assignmentId]);
+    }
 
     if (assignments.length === 0) {
       return res.status(404).json({
@@ -515,14 +745,28 @@ export const startAdaptiveAssignment = async (req, res) => {
     
     // Get starting difficulty from assignment or previous assessment
     let startingDifficulty = assignment.difficultyLevel || 225;
-    
-    const previousAssessments = await executeQuery(`
-      SELECT rit_score 
-      FROM assessments 
-      WHERE student_id = ? AND subject_id = ? AND year = ?
-        AND (purpose IS NULL OR purpose = 'EXAM')
-      ORDER BY date_taken DESC LIMIT 1
-    `, [studentId, assignment.subjectId, new Date().getFullYear()]);
+
+    let previousAssessments = [];
+    try {
+      previousAssessments = await executeQuery(`
+        SELECT rit_score 
+        FROM assessments 
+        WHERE student_id = ? AND subject_id = ? AND year = ?
+          AND (purpose IS NULL OR purpose = 'EXAM')
+        ORDER BY date_taken DESC LIMIT 1
+      `, [studentId, assignment.subjectId, new Date().getFullYear()]);
+    } catch (err) {
+      if (err?.code !== 'ER_BAD_FIELD_ERROR' || !String(err?.sqlMessage || '').includes('purpose')) {
+        throw err;
+      }
+      // Legacy DB: no purpose column; treat all attempts as EXAM for difficulty seeding.
+      previousAssessments = await executeQuery(`
+        SELECT rit_score 
+        FROM assessments 
+        WHERE student_id = ? AND subject_id = ? AND year = ?
+        ORDER BY date_taken DESC LIMIT 1
+      `, [studentId, assignment.subjectId, new Date().getFullYear()]);
+    }
 
     if (previousAssessments.length > 0) {
       startingDifficulty = previousAssessments[0].rit_score;
@@ -553,23 +797,48 @@ export const startAdaptiveAssignment = async (req, res) => {
 
     // Create assessment record
     const currentYear = new Date().getFullYear();
-    const assessmentResult = await executeQuery(`
-      INSERT INTO assessments 
-      (student_id, subject_id, grade_id, assessment_period, year, 
-       total_questions, time_limit_minutes, assessment_mode, assignment_id, purpose)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `, [
-      studentId,
-      assignment.subjectId,
-      assignment.gradeId,
-      'BOY', // Default period for assignments (Beginning of Year)
-      currentYear,
-      assignment.totalQuestions,
-      assignment.timeLimitMinutes,
-      'Adaptive',
-      assignmentId,
-      assignment.purpose || 'EXAM'
-    ]);
+    // Create assessment record (purpose optional for older DB schemas)
+    const assignmentPurpose = assignment.purpose || 'EXAM';
+    let assessmentResult;
+    try {
+      assessmentResult = await executeQuery(`
+        INSERT INTO assessments 
+        (student_id, subject_id, grade_id, assessment_period, year, 
+         total_questions, time_limit_minutes, assessment_mode, assignment_id, purpose)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `, [
+        studentId,
+        assignment.subjectId,
+        assignment.gradeId,
+        'BOY', // Default period for assignments (Beginning of Year)
+        currentYear,
+        assignment.totalQuestions,
+        assignment.timeLimitMinutes,
+        'Adaptive',
+        assignmentId,
+        assignmentPurpose
+      ]);
+    } catch (err) {
+      if (err?.code !== 'ER_BAD_FIELD_ERROR' || !String(err?.sqlMessage || '').includes('purpose')) {
+        throw err;
+      }
+      assessmentResult = await executeQuery(`
+        INSERT INTO assessments
+        (student_id, subject_id, grade_id, assessment_period, year,
+         total_questions, time_limit_minutes, assessment_mode, assignment_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `, [
+        studentId,
+        assignment.subjectId,
+        assignment.gradeId,
+        'BOY',
+        currentYear,
+        assignment.totalQuestions,
+        assignment.timeLimitMinutes,
+        'Adaptive',
+        assignmentId
+      ]);
+    }
 
     const assessmentId = assessmentResult.insertId;
 

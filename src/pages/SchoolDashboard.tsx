@@ -4,13 +4,18 @@ import { useAuth } from '../contexts/AuthContext';
 import { schoolDashboardAPI, teachersAPI, gradesAPI, subjectsAPI } from '../services/api';
 import { Grade, Subject, Teacher } from '../types';
 import Navigation from '../components/Navigation';
+import { SchoolSidebar } from '../components/SchoolSidebar';
 import SchoolPerformanceOverviewReportPage from './SchoolPerformanceOverviewReportPage';
 import SchoolGradeWiseReportPage from './SchoolGradeWiseReportPage';
 import SchoolStudentPerformanceReportPage from './SchoolStudentPerformanceReportPage';
+import SchoolAdvancedAdminReportPage from './SchoolAdvancedAdminReportPage';
+import SchoolAdvancedAnalyticsReportPage from './SchoolAdvancedAnalyticsReportPage';
 import { 
-  Building2, Users, TrendingUp, BarChart3, 
-  GraduationCap, FileText, Edit, Trash2, UserPlus, Eye, EyeOff, AlertCircle, Loader2, X, Search
+  Users, TrendingUp,
+  GraduationCap, FileText, Edit, Trash2, UserPlus, Eye, EyeOff, AlertCircle, Loader2, Search, Plus, X
 } from 'lucide-react';
+import StudentForm from '../components/StudentForm';
+import CSVImportModal from '../components/CSVImportModal';
 import {
   ResponsiveContainer,
   XAxis,
@@ -67,6 +72,11 @@ const SchoolDashboard: React.FC = () => {
   // Full student list for this school (including those without assessments)
   const [schoolStudents, setSchoolStudents] = useState<any[]>([]);
 
+  // Add student modal
+  const [showStudentForm, setShowStudentForm] = useState(false);
+  const [editingStudent, setEditingStudent] = useState<any | null>(null);
+  const [showBulkStudentCSV, setShowBulkStudentCSV] = useState(false);
+
   // Students tab filters & pagination
   const [studentSearch, setStudentSearch] = useState('');
   const [studentGradeFilter, setStudentGradeFilter] = useState<string>('All');
@@ -92,7 +102,7 @@ const SchoolDashboard: React.FC = () => {
   };
 
   const [activeTab, setActiveTab] = useState<'overview' | 'assessments' | 'assessmentList' | 'teachers' | 'students' | 'reports'>(getInitialTab());
-  const [reportsTab, setReportsTab] = useState<'schoolOverview' | 'gradeWise' | 'studentPerformance'>('schoolOverview');
+  const [reportsTab, setReportsTab] = useState<'schoolOverview' | 'gradeWise' | 'studentPerformance' | 'advancedAdminReport' | 'advancedAnalytics'>('schoolOverview');
   const [growthSnapshot, setGrowthSnapshot] = useState<any>(null);
   const [loadingSnapshot, setLoadingSnapshot] = useState(false);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
@@ -119,6 +129,16 @@ const SchoolDashboard: React.FC = () => {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTab]);
+
+  // When URL (?tab=...) changes (e.g. sidebar navigation), update activeTab.
+  useEffect(() => {
+    const tabFromUrl = searchParams.get('tab');
+    const validTabs = ['overview', 'assessments', 'assessmentList', 'teachers', 'students', 'reports'] as const;
+    if (tabFromUrl && (validTabs as readonly string[]).includes(tabFromUrl) && tabFromUrl !== activeTab) {
+      setActiveTab(tabFromUrl as any);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams]);
 
   // Load fonts - must be before any early returns
   useEffect(() => {
@@ -163,6 +183,32 @@ const SchoolDashboard: React.FC = () => {
     } catch (error) {
       console.error('Error loading school students:', error);
       setSchoolStudents([]);
+    }
+  };
+
+  const openEditStudent = (s: any) => {
+    setEditingStudent({
+      id: s.id,
+      username: s.username,
+      first_name: s.firstName,
+      last_name: s.lastName,
+      school_id: s.schoolId ?? user?.school?.id,
+      grade_id: s.gradeId,
+      grade_section_id: s.gradeSectionId ?? 0
+    });
+    setShowStudentForm(true);
+  };
+
+  const handleDeleteStudent = async (studentId: number) => {
+    const confirmed = window.confirm('Are you sure you want to delete this student?');
+    if (!confirmed) return;
+
+    try {
+      await schoolDashboardAPI.deleteStudent(studentId);
+      setStudentsCurrentPage(1);
+      await loadSchoolStudents();
+    } catch (err: any) {
+      alert(err.response?.data?.error || 'Failed to delete student');
     }
   };
 
@@ -443,6 +489,10 @@ const SchoolDashboard: React.FC = () => {
       console.error('Error deleting teacher:', e);
       alert('Failed to delete teacher.');
     }
+  };
+
+  const handleViewTeacher = (teacher: Teacher) => {
+    navigate(`/school/teachers/${teacher.id}`);
   };
 
   const togglePasswordVisibility = (teacherId: number) => {
@@ -765,7 +815,11 @@ const SchoolDashboard: React.FC = () => {
         name: fullName,
         firstName,
         lastName,
+        username: s.username || '',
+        schoolId: s.schoolId,
         grade: s.gradeName || 'Unknown',
+        gradeId: s.gradeId || 0,
+        gradeSectionId: s.gradeSectionId || 0,
         assignedAssessments: s.assessmentsAssigned ?? 0,
         attendedAssessments: s.assessmentsAttended ?? 0,
         averageRit: s.averageRit ?? 0
@@ -914,126 +968,12 @@ const SchoolDashboard: React.FC = () => {
     <div className="h-screen flex flex-col overflow-hidden" style={{ background: 'var(--bg)', fontFamily: "'DM Sans', sans-serif" }}>
       <Navigation />
       <div className="flex-1 flex overflow-hidden" style={{ marginTop: '0' }}>
-        {/* Sidebar - Dark Blue Design */}
-        <aside
-          className="hidden md:flex flex-col transition-all duration-300"
-          style={{ 
-            width: isSidebarCollapsed ? '80px' : '220px',
-            background: 'var(--accent)',
-            height: '100%'
-          }}
-        >
-          <div className="px-5 pt-6 pb-5 border-b" style={{ borderColor: 'rgba(255,255,255,0.08)' }}>
-            <div className="flex items-center justify-between mb-3">
-              <div className="w-9 h-9 rounded-lg flex items-center justify-center" style={{ background: 'var(--gold)' }}>
-                <Building2 className="h-5 w-5 text-white" />
-              </div>
-              {!isSidebarCollapsed && (
-                <button
-                  type="button"
-                  onClick={() => setIsSidebarCollapsed(true)}
-                  className="text-white/60 hover:text-white"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              )}
-            </div>
-            {!isSidebarCollapsed && (
-              <>
-                <div className="font-serif text-white text-[15px] leading-tight mb-1">
-              {user?.school?.name || 'Your School'}
-          </div>
-                <div className="text-[11px] text-white/45 uppercase tracking-wider mt-1">Academic Portal</div>
-              </>
-            )}
-            {isSidebarCollapsed && (
-            <button
-                type="button"
-                onClick={() => setIsSidebarCollapsed(false)}
-                className="text-white/60 hover:text-white mt-2"
-              >
-                <BarChart3 className="h-5 w-5" />
-              </button>
-            )}
-          </div>
-          <nav className="flex-1 overflow-y-auto hide-scrollbar px-3 py-4">
-            <div className="mb-2">
-              {/* Requested order: Dashboard, Teacher, Student, Assessment, Reports */}
-              <button
-                className={`w-full flex items-center ${isSidebarCollapsed ? 'justify-center' : 'justify-start gap-2.5'} px-2.5 py-2 rounded-lg text-[13.5px] transition-all mb-0.5 ${
-                  activeTab === 'overview'
-                    ? 'bg-white/12 text-white'
-                    : 'text-white/60 hover:bg-white/7 hover:text-white/90'
-                }`}
-                onClick={() => setActiveTab('overview')}
-              >
-                <BarChart3 className="h-4 w-4 flex-shrink-0" style={{ opacity: activeTab === 'overview' ? 1 : 0.8 }} />
-                {!isSidebarCollapsed && <span>Dashboard</span>}
-              </button>
-
-              <button
-                className={`w-full flex items-center ${isSidebarCollapsed ? 'justify-center' : 'justify-start gap-2.5'} px-2.5 py-2 rounded-lg text-[13.5px] transition-all mb-0.5 ${
-                  activeTab === 'teachers'
-                    ? 'bg-white/12 text-white'
-                    : 'text-white/60 hover:bg-white/7 hover:text-white/90'
-                }`}
-                onClick={() => setActiveTab('teachers')}
-              >
-                <Users className="h-4 w-4 flex-shrink-0" style={{ opacity: activeTab === 'teachers' ? 1 : 0.8 }} />
-                {!isSidebarCollapsed && <span>Teachers</span>}
-              </button>
-
-              <button
-                className={`w-full flex items-center ${isSidebarCollapsed ? 'justify-center' : 'justify-start gap-2.5'} px-2.5 py-2 rounded-lg text-[13.5px] transition-all mb-0.5 ${
-                  activeTab === 'students'
-                    ? 'bg-white/12 text-white'
-                    : 'text-white/60 hover:bg-white/7 hover:text-white/90'
-                }`}
-                onClick={() => setActiveTab('students')}
-              >
-                <Users className="h-4 w-4 flex-shrink-0" style={{ opacity: activeTab === 'students' ? 1 : 0.8 }} />
-                {!isSidebarCollapsed && <span>Students</span>}
-              </button>
-
-              <button
-                className={`w-full flex items-center ${isSidebarCollapsed ? 'justify-center' : 'justify-start gap-2.5'} px-2.5 py-2 rounded-lg text-[13.5px] transition-all mb-0.5 ${
-                  activeTab === 'assessmentList'
-                    ? 'bg-white/12 text-white'
-                    : 'text-white/60 hover:bg-white/7 hover:text-white/90'
-                }`}
-                onClick={() => setActiveTab('assessmentList')}
-              >
-                <FileText className="h-4 w-4 flex-shrink-0" style={{ opacity: activeTab === 'assessmentList' ? 1 : 0.8 }} />
-                {!isSidebarCollapsed && <span>Assessment</span>}
-              </button>
-
-              <button
-                className={`w-full flex items-center ${isSidebarCollapsed ? 'justify-center' : 'justify-start gap-2.5'} px-2.5 py-2 rounded-lg text-[13.5px] transition-all mb-0.5 ${
-                  activeTab === 'reports'
-                    ? 'bg-white/12 text-white'
-                    : 'text-white/60 hover:bg-white/7 hover:text-white/90'
-                }`}
-                onClick={() => setActiveTab('reports')}
-              >
-                <TrendingUp className="h-4 w-4 flex-shrink-0" style={{ opacity: activeTab === 'reports' ? 1 : 0.8 }} />
-                {!isSidebarCollapsed && <span>Reports</span>}
-              </button>
-            </div>
-          </nav>
-          <div className="px-3 py-4 border-t" style={{ borderColor: 'rgba(255,255,255,0.08)' }}>
-            <div className="flex items-center gap-2.5 px-2.5 py-2 rounded-lg">
-              <div className="w-8 h-8 rounded-full flex items-center justify-center text-[13px] font-semibold text-white" style={{ background: 'var(--gold)' }}>
-                {user?.username?.[0]?.toUpperCase() || 'A'}
-              </div>
-              {!isSidebarCollapsed && (
-                <div>
-                  <div className="text-[13px] font-medium text-white">Admin</div>
-                  <div className="text-[11px] text-white/40">School Principal</div>
-                </div>
-              )}
-            </div>
-          </div>
-        </aside>
+        <SchoolSidebar
+          activeTab={activeTab === 'overview' ? 'overview' : activeTab === 'teachers' ? 'teachers' : activeTab === 'students' ? 'students' : activeTab === 'assessmentList' ? 'assessmentList' : 'reports'}
+          isCollapsed={isSidebarCollapsed}
+          onToggleCollapsed={setIsSidebarCollapsed}
+          hideOnMobile={false}
+        />
 
         {/* Main content - Full Height with Scroll */}
         <main className="flex-1 h-full overflow-y-auto hide-scrollbar">
@@ -1836,18 +1776,29 @@ const SchoolDashboard: React.FC = () => {
                       All assessments (assignments) that have been assigned to students in this school.
                     </p>
                   </div>
-                  <div className="w-full md:w-64 relative">
-                    <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-gray-400" />
-                    <input
-                      type="text"
-                      value={assignmentSearch}
-                      onChange={(e) => {
-                        setAssignmentSearch(e.target.value);
-                        setAssignmentsCurrentPage(1);
-                      }}
-                      placeholder="Search by name, subject, grade..."
-                      className="w-full pl-9 pr-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                    />
+                  <div className="flex items-center gap-3 w-full md:w-auto">
+                    <button
+                      type="button"
+                      onClick={() => navigate('/school/assessments/new')}
+                      className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium bg-blue-600 text-white rounded-md hover:bg-blue-700 whitespace-nowrap"
+                    >
+                      <Plus className="h-4 w-4" />
+                      Add Assessment
+                    </button>
+
+                    <div className="w-full md:w-64 relative">
+                      <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-gray-400" />
+                      <input
+                        type="text"
+                        value={assignmentSearch}
+                        onChange={(e) => {
+                          setAssignmentSearch(e.target.value);
+                          setAssignmentsCurrentPage(1);
+                        }}
+                        placeholder="Search by name, subject, grade..."
+                        className="w-full pl-9 pr-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      />
+                    </div>
                   </div>
                 </div>
 
@@ -2117,6 +2068,13 @@ const SchoolDashboard: React.FC = () => {
                           </td>
                           <td className="py-3 px-4 text-right">
                               <button
+                                onClick={() => handleViewTeacher(teacher)}
+                                className="text-gray-600 hover:text-gray-900 mr-3 text-xs font-medium"
+                              >
+                              <Eye className="h-4 w-4 inline mr-1" />
+                              View
+                            </button>
+                              <button
                                 onClick={() => handleEditTeacher(teacher)}
                                 className="text-blue-600 hover:text-blue-800 mr-3 text-xs font-medium"
                               >
@@ -2323,9 +2281,41 @@ const SchoolDashboard: React.FC = () => {
             </div>
           )}
 
+
           {/* Students Tab */}
           {activeTab === 'students' && (
             <div className="bg-white rounded-[14px] p-5 border" style={{ borderColor: 'var(--border)', boxShadow: 'var(--shadow-sm)' }}>
+              {showStudentForm && (
+                <StudentForm
+                  student={editingStudent}
+                  mode="school"
+                  lockedSchoolId={user?.school?.id || 0}
+                  onClose={() => {
+                    setShowStudentForm(false);
+                    setEditingStudent(null);
+                  }}
+                  onStudentCreated={() => {
+                    setStudentsCurrentPage(1);
+                    loadSchoolStudents();
+                    setEditingStudent(null);
+                  }}
+                  onStudentUpdated={() => {
+                    setStudentsCurrentPage(1);
+                    loadSchoolStudents();
+                    setEditingStudent(null);
+                  }}
+                />
+              )}
+
+              <CSVImportModal
+                isOpen={showBulkStudentCSV}
+                mode="school"
+                onClose={() => setShowBulkStudentCSV(false)}
+                onImportComplete={() => {
+                  setStudentsCurrentPage(1);
+                  loadSchoolStudents();
+                }}
+              />
               <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 mb-4">
                 <div>
                   <h2 className="text-lg font-semibold text-gray-900">My Students (summary from recent reports)</h2>
@@ -2333,7 +2323,7 @@ const SchoolDashboard: React.FC = () => {
                     View recent assessment performance for each student in your school.
                   </p>
                 </div>
-                <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center">
+                <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center sm:justify-end">
                   <div>
                     <label className="block text-xs font-medium text-gray-600 mb-1">Filter by Grade</label>
                     <select
@@ -2368,6 +2358,27 @@ const SchoolDashboard: React.FC = () => {
                       />
                     </div>
                   </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingStudent(null);
+                      setShowStudentForm(true);
+                    }}
+                    className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-blue-600 text-white hover:bg-blue-700 transition disabled:opacity-60 font-medium text-sm"
+                  >
+                    <UserPlus className="h-3.5 w-3.5" />
+                    <span>Add Student</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setShowBulkStudentCSV(true)}
+                    className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-green-600 text-white hover:bg-green-700 transition disabled:opacity-60 border border-green-600 font-medium text-sm"
+                  >
+                    <FileText className="h-3.5 w-3.5" />
+                    <span>Add Bulk Student (CSV)</span>
+                  </button>
                 </div>
               </div>
 
@@ -2387,7 +2398,7 @@ const SchoolDashboard: React.FC = () => {
                           <th className="text-center py-3 px-4 font-semibold text-gray-700">Assessments Assigned</th>
                           <th className="text-center py-3 px-4 font-semibold text-gray-700">Assessments Attended</th>
                           <th className="text-center py-3 px-4 font-semibold text-gray-700">Average RIT</th>
-                          <th className="text-center py-3 px-4 font-semibold text-gray-700">View Reports</th>
+                          <th className="text-center py-3 px-4 font-semibold text-gray-700">Action</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -2402,16 +2413,34 @@ const SchoolDashboard: React.FC = () => {
                               {Math.round(s.averageRit)}
                             </td>
                             <td className="py-3 px-4 text-center">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  navigate(`/school/students/${s.id}/reports`);
-                                }}
-                                className="inline-flex items-center justify-center rounded-full p-2 text-gray-500 hover:text-blue-600 hover:bg-blue-50 transition"
-                                title="View reports"
-                              >
-                                <Eye className="h-4 w-4" />
-                              </button>
+                              <div className="flex items-center justify-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => navigate(`/school/students/${s.id}/reports`)}
+                                  className="inline-flex items-center justify-center rounded-full p-2 text-gray-500 hover:text-blue-600 hover:bg-blue-50 transition"
+                                  title="View Reports"
+                                >
+                                  <Eye className="h-4 w-4" />
+                                </button>
+
+                                <button
+                                  type="button"
+                                  onClick={() => openEditStudent(s)}
+                                  className="inline-flex items-center justify-center rounded-full p-2 text-gray-500 hover:text-amber-700 hover:bg-amber-50 transition"
+                                  title="Edit"
+                                >
+                                  <Edit className="h-4 w-4" />
+                                </button>
+
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteStudent(s.id)}
+                                  className="inline-flex items-center justify-center rounded-full p-2 text-gray-500 hover:text-rose-700 hover:bg-rose-50 transition"
+                                  title="Delete"
+                                >
+                                  <Trash2 className="h-4 w-4" />
+                                </button>
+                              </div>
                             </td>
                           </tr>
                         ))}
@@ -2509,6 +2538,28 @@ const SchoolDashboard: React.FC = () => {
                   >
                     Student Performance
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => setReportsTab('advancedAdminReport')}
+                    className={`px-3 py-2 text-sm rounded-lg border transition-colors ${
+                      reportsTab === 'advancedAdminReport'
+                        ? 'bg-blue-600 text-white border-blue-600'
+                        : 'bg-white border-gray-300 text-gray-700 hover:bg-gray-50'
+                    }`}
+                  >
+                    Advanced Admin Report
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setReportsTab('advancedAnalytics')}
+                    className={`px-3 py-2 text-sm rounded-lg border transition-colors ${
+                      reportsTab === 'advancedAnalytics'
+                        ? 'bg-blue-600 text-white border-blue-600'
+                        : 'bg-white border-gray-300 text-gray-700 hover:bg-gray-50'
+                    }`}
+                  >
+                    Advanced Analytics
+                  </button>
                 </div>
               </div>
 
@@ -2516,6 +2567,10 @@ const SchoolDashboard: React.FC = () => {
                 <SchoolPerformanceOverviewReportPage />
               ) : reportsTab === 'gradeWise' ? (
                 <SchoolGradeWiseReportPage />
+              ) : reportsTab === 'advancedAnalytics' ? (
+                <SchoolAdvancedAnalyticsReportPage />
+              ) : reportsTab === 'advancedAdminReport' ? (
+                <SchoolAdvancedAdminReportPage />
               ) : (
                 <SchoolStudentPerformanceReportPage />
               )}

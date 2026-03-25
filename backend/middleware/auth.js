@@ -75,7 +75,9 @@ export const authorizeRole = (roles) => {
 };
 
 // Admin only middleware
-export const adminOnly = authorizeRole(['admin']);
+// Note: `school` users can create assessments/assignments using the same UI flow as admin.
+// Assignment scoping to the logged-in school is enforced in controllers (e.g. assignmentsController).
+export const adminOnly = authorizeRole(['admin', 'school']);
 
 // Reviewer only middleware (can also include admin)
 export const reviewerOnly = authorizeRole(['reviewer', 'admin']);

@@ -30,9 +30,18 @@ export const createAssignment = async (req, res) => {
     }
 
     // Validate assign data - at least one selection method must be provided
-    const hasSchools = assign.selectedSchools && assign.selectedSchools.length > 0;
+    let hasSchools = assign.selectedSchools && assign.selectedSchools.length > 0;
     const hasGrades = assign.selectedGrades && assign.selectedGrades.length > 0;
     const hasStudents = assign.selectedStudents && assign.selectedStudents.length > 0;
+
+    // If a school user is creating an assignment, force assignment scope to their own school.
+    // This prevents schools from assigning students from other schools by manipulating request payloads.
+    const isSchoolUser = req.user?.role === 'school';
+    const schoolId = isSchoolUser && req.user?.school_id != null ? Number(req.user.school_id) : null;
+    if (schoolId != null && (hasSchools || hasGrades || hasStudents)) {
+      assign.selectedSchools = [schoolId];
+      hasSchools = true;
+    }
 
     // Automatically set times: start at 00:00, end at 23:59
     const startTime = assign.startTime || '00:00';
@@ -92,12 +101,21 @@ export const createAssignment = async (req, res) => {
       // End date: if provided, set to 23:59:59; if not provided, set to NULL (unlimited)
       const endDateTime = assign.endDate ? `${assign.endDate} ${endTime}:00` : null;
       
-      const [assignmentResult] = await connection.execute(`
+      const insertWithPurposeSql = `
         INSERT INTO assignments 
         (name, description, subject_id, grade_id, created_by, time_limit_minutes, 
          total_questions, is_active, is_published, question_sequence, option_sequence, difficulty_level, start_date, end_date, computed_duration_sec, target_duration_sec, buffer_percent, assignment_mode, purpose, assessment_period, year)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `, [
+      `;
+
+      const insertWithoutPurposeSql = `
+        INSERT INTO assignments 
+        (name, description, subject_id, grade_id, created_by, time_limit_minutes, 
+         total_questions, is_active, is_published, question_sequence, option_sequence, difficulty_level, start_date, end_date, computed_duration_sec, target_duration_sec, buffer_percent, assignment_mode, assessment_period, year)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `;
+
+      const insertBaseParams = [
         general.title,
         general.description || null,
         general.subjectId,
@@ -115,11 +133,39 @@ export const createAssignment = async (req, res) => {
         computedDurationSec,
         targetDurationSec,
         bufferPercent,
-        mode || 'Adaptive',
-        (general?.purpose === 'PRACTICE' ? 'PRACTICE' : 'EXAM'),
-        (mode === 'Standard' && general?.purpose !== 'PRACTICE') ? (general.assessmentPeriod || 'Practice') : 'Practice',
-        (mode === 'Standard' && general?.purpose !== 'PRACTICE') ? (general.year || new Date().getFullYear()) : new Date().getFullYear()
-      ]);
+        mode || 'Adaptive'
+      ];
+
+      const assessmentPeriod =
+        (mode === 'Standard' && general?.purpose !== 'PRACTICE')
+          ? (general.assessmentPeriod || 'Practice')
+          : 'Practice';
+      const year =
+        (mode === 'Standard' && general?.purpose !== 'PRACTICE')
+          ? (general.year || new Date().getFullYear())
+          : new Date().getFullYear();
+
+      let assignmentResult;
+      try {
+        const [res] = await connection.execute(insertWithPurposeSql, [
+          ...insertBaseParams,
+          (general?.purpose === 'PRACTICE' ? 'PRACTICE' : 'EXAM'),
+          assessmentPeriod,
+          year
+        ]);
+        assignmentResult = res;
+      } catch (err) {
+        // Backwards compatibility: some DBs don't have `assignments.purpose` yet.
+        if (err?.code !== 'ER_BAD_FIELD_ERROR' || !String(err?.sqlMessage || '').includes('purpose')) {
+          throw err;
+        }
+        const [res] = await connection.execute(insertWithoutPurposeSql, [
+          ...insertBaseParams,
+          assessmentPeriod,
+          year
+        ]);
+        assignmentResult = res;
+      }
 
       const assignmentId = assignmentResult.insertId;
 
@@ -142,11 +188,19 @@ export const createAssignment = async (req, res) => {
 
       // If specific students are selected, use them
       if (hasStudents) {
+        const params = [...assign.selectedStudents];
+        const schoolClause =
+          schoolId != null
+            ? ' AND school_id = ?'
+            : '';
+        if (schoolClause) params.push(schoolId);
+
         const [students] = await connection.execute(`
           SELECT id FROM users 
           WHERE id IN (${assign.selectedStudents.map(() => '?').join(',')})
           AND role = 'student'
-        `, assign.selectedStudents);
+          ${schoolClause}
+        `, params);
         studentsToAssign = students;
       } 
       // Otherwise, get students from selected schools and grades
@@ -537,6 +591,16 @@ export const updateAssignment = async (req, res) => {
 
       // Update student assignments if assign data is provided
       if (assign) {
+        // If a school user is updating/activating an assignment, force scope to their own school.
+        const isSchoolUser = req.user?.role === 'school';
+        const schoolId = isSchoolUser && req.user?.school_id != null ? Number(req.user.school_id) : null;
+        const requestedHasSchools = assign.selectedSchools && assign.selectedSchools.length > 0;
+        const requestedHasGrades = assign.selectedGrades && assign.selectedGrades.length > 0;
+        const requestedHasStudents = assign.selectedStudents && assign.selectedStudents.length > 0;
+        if (schoolId != null && (requestedHasSchools || requestedHasGrades || requestedHasStudents)) {
+          assign.selectedSchools = [schoolId];
+        }
+
         const hasSchools = assign.selectedSchools && assign.selectedSchools.length > 0;
         const hasGrades = assign.selectedGrades && assign.selectedGrades.length > 0;
         const hasStudents = assign.selectedStudents && assign.selectedStudents.length > 0;
@@ -553,11 +617,19 @@ export const updateAssignment = async (req, res) => {
 
           // If specific students are selected, use them
           if (hasStudents) {
+            const params = [...assign.selectedStudents];
+            const schoolClause =
+              schoolId != null
+                ? ' AND school_id = ?'
+                : '';
+            if (schoolClause) params.push(schoolId);
+
             const [students] = await connection.execute(`
               SELECT id FROM users 
               WHERE id IN (${assign.selectedStudents.map(() => '?').join(',')})
               AND role = 'student'
-            `, assign.selectedStudents);
+              ${schoolClause}
+            `, params);
             studentsToAssign = students;
           } 
           // Otherwise, get students from selected schools and grades
