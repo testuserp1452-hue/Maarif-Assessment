@@ -19,6 +19,7 @@ import {
 } from 'recharts';
 import GrowthOverTimeChart from '../components/GrowthOverTimeChart';
 import MultiSelectDropdown from '../components/MultiSelectDropdown';
+import OfflineAssessmentsPage from './OfflineAssessmentsPage';
 
 interface Student {
   id: number;
@@ -76,8 +77,20 @@ const TeacherDashboard: React.FC = () => {
   const [compareStudentAId, setCompareStudentAId] = useState<number | null>(null);
   const [compareStudentBId, setCompareStudentBId] = useState<number | null>(null);
   const [compareStudentReports, setCompareStudentReports] = useState<Record<number, any | null>>({});
-  const initialTab = (searchParams.get('tab') as 'overview' | 'reports' | 'students' | 'competencies' | 'dok' | 'lexile' | 'growth' | null) || 'overview';
-  const [activeView, setActiveView] = useState<'overview' | 'reports' | 'students' | 'competencies' | 'dok' | 'lexile' | 'growth'>(initialTab);
+  const initialTab =
+    (searchParams.get('tab') as
+      | 'overview'
+      | 'reports'
+      | 'students'
+      | 'competencies'
+      | 'dok'
+      | 'lexile'
+      | 'growth'
+      | 'offline'
+      | null) || 'overview';
+  const [activeView, setActiveView] = useState<
+    'overview' | 'reports' | 'students' | 'competencies' | 'dok' | 'lexile' | 'growth' | 'offline'
+  >(initialTab);
   const [searchTerm, setSearchTerm] = useState('');
   const [sidebarOpen, setSidebarOpen] = useState(true);
 
@@ -197,13 +210,22 @@ const TeacherDashboard: React.FC = () => {
 
   // Keep activeView in sync with ?tab= URL parameter
   useEffect(() => {
-    const tab = searchParams.get('tab') as 'overview' | 'reports' | 'students' | 'competencies' | 'dok' | 'lexile' | 'growth' | null;
+    const tab = searchParams.get('tab') as
+      | 'overview'
+      | 'reports'
+      | 'students'
+      | 'competencies'
+      | 'dok'
+      | 'lexile'
+      | 'growth'
+      | 'offline'
+      | null;
     if (tab && tab !== activeView) {
       setActiveView(tab);
     }
   }, [searchParams]);
 
-  const handleViewChange = (view: 'overview' | 'reports' | 'students' | 'competencies' | 'dok' | 'lexile' | 'growth') => {
+  const handleViewChange = (view: 'overview' | 'reports' | 'students' | 'competencies' | 'dok' | 'lexile' | 'growth' | 'offline') => {
     setActiveView(view);
     const next = new URLSearchParams(searchParams);
     next.set('tab', view);
@@ -6660,6 +6682,9 @@ const TeacherDashboard: React.FC = () => {
                 </div>
               </div>
             )}
+
+            {/* Offline Assessments View */}
+            {activeView === 'offline' && <OfflineAssessmentsPage />}
 
             {/* Reports View */}
             {activeView === 'reports' && (

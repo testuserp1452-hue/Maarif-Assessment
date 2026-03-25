@@ -1,5 +1,6 @@
 import express from 'express';
 import { authenticateToken, authorizeRole } from '../middleware/auth.js';
+import { uploadSingle } from '../middleware/upload.js';
 import {
   getTeacherDashboard,
   getTeacherReportsByGrade,
@@ -22,7 +23,8 @@ import {
   getTeacherAssignmentById,
   updateTeacherAssignment,
   deleteTeacherAssignment,
-  getTeacherQuestions
+  getTeacherQuestions,
+  parseTeacherOfflineAssessmentPdf
 } from '../controllers/teacherDashboardController.js';
 
 const router = express.Router();
@@ -55,5 +57,12 @@ router.get('/assignments/:id', getTeacherAssignmentById);
 router.put('/assignments/:id', updateTeacherAssignment);
 router.delete('/assignments/:id', deleteTeacherAssignment);
 router.get('/questions/:subjectId', getTeacherQuestions);
+
+// Teacher: parse an uploaded offline paper assessment PDF (first version: identity + questions)
+router.post(
+  '/offline-assessments/parse',
+  uploadSingle('file'),
+  parseTeacherOfflineAssessmentPdf
+);
 
 export default router;

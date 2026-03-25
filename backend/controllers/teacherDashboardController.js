@@ -1,6 +1,11 @@
 import { createAssignment, getAssignmentById, updateAssignment, deleteAssignment } from './assignmentsController.js';
 import { getQuestionsBySubject } from './adminController.js';
 import { executeQuery } from '../config/database.js';
+import fs from 'fs';
+import { PDFParse } from 'pdf-parse';
+import { PNG } from 'pngjs';
+import jsQR from 'jsqr';
+import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
 import {
   getDokReport,
   getLexileDistributionReport,
@@ -10,6 +15,9 @@ import {
   getCompetencyMasteryReport,
   getGrowthData as getAdminGrowthData
 } from './adminController.js';
+
+import { gradeAnswerWithAI, analyzeScannedPdfPage } from '../utils/geminiService.js';
+import { ollamaVisionChat } from '../utils/ollamaService.js';
 
 // Get teacher dashboard overview
 export const getTeacherDashboard = async (req, res) => {
@@ -1985,6 +1993,1577 @@ export const getTeacherQuestions = async (req, res) => {
   } catch (error) {
     console.error('Error fetching questions for teacher:', error);
     res.status(500).json({ error: 'Failed to fetch questions' });
+  }
+};
+
+// Teacher: parse uploaded offline paper PDF (first version: extract identity + questions list)
+export const parseTeacherOfflineAssessmentPdf = async (req, res) => {
+  try {
+    if (!req.file) {
+      return res.status(400).json({ error: 'PDF file is required', code: 'OFFLINE_PDF_REQUIRED' });
+    }
+
+    if (!req.file.path) {
+      return res.status(400).json({ error: 'Uploaded file path missing', code: 'OFFLINE_PDF_NO_PATH' });
+    }
+
+    const fileBuffer = await fs.promises.readFile(req.file.path);
+    const pdfParser = new PDFParse({ data: fileBuffer });
+    const parsed = await pdfParser.getText();
+    const rawText = parsed?.text || '';
+
+    const tryDecodeQrFromPng = (png, crop) => {
+      const w = png.width;
+      const h = png.height;
+      const x0 = Math.max(0, Math.min(w - 1, crop?.x0 ?? 0));
+      const y0 = Math.max(0, Math.min(h - 1, crop?.y0 ?? 0));
+      const x1 = Math.max(0, Math.min(w, crop?.x1 ?? w));
+      const y1 = Math.max(0, Math.min(h, crop?.y1 ?? h));
+      const cw = Math.max(1, x1 - x0);
+      const ch = Math.max(1, y1 - y0);
+
+      const cropped = new Uint8ClampedArray(cw * ch * 4);
+      for (let yy = 0; yy < ch; yy++) {
+        const srcStart = ((y0 + yy) * w + x0) * 4;
+        const srcEnd = srcStart + cw * 4;
+        const dstStart = yy * cw * 4;
+        cropped.set(png.data.subarray(srcStart, srcEnd), dstStart);
+      }
+
+      const tryDecode = (imgData, ww, hh) => {
+        const qr = jsQR(imgData, ww, hh);
+        if (!qr?.data) return null;
+        try {
+          const raw = String(qr.data || '').trim();
+          // QR payload is produced as JSON.stringify({ ... }).
+          // On scanned PDFs jsQR may return extra chars around the JSON -> extract the {...} portion.
+          const attemptParse = (s) => {
+            try {
+              return JSON.parse(s);
+            } catch {
+              return null;
+            }
+          };
+
+          const direct = attemptParse(raw);
+          if (direct) return { payload: direct, location: qr.location };
+
+          const start = raw.indexOf('{');
+          const end = raw.lastIndexOf('}');
+          if (start >= 0 && end > start) {
+            const maybeJson = raw.slice(start, end + 1);
+            const extracted = attemptParse(maybeJson);
+            if (extracted) return { payload: extracted, location: qr.location };
+          }
+
+          return null;
+        } catch {
+          return null;
+        }
+      };
+
+      // Try original polarity first.
+      const tryVariants = [];
+
+      const inverted = new Uint8ClampedArray(cropped.length);
+      for (let i = 0; i < cropped.length; i += 4) {
+        inverted[i] = 255 - cropped[i];
+        inverted[i + 1] = 255 - cropped[i + 1];
+        inverted[i + 2] = 255 - cropped[i + 2];
+        inverted[i + 3] = cropped[i + 3];
+      }
+
+      const rotateCCW = (data, ww, hh) => {
+        const newW = hh;
+        const newH = ww;
+        const out = new Uint8ClampedArray(data.length);
+        for (let yy = 0; yy < hh; yy++) {
+          for (let xx = 0; xx < ww; xx++) {
+            const oldIdx = (yy * ww + xx) * 4;
+            const newX = yy;
+            const newY = ww - 1 - xx;
+            const newIdx = (newY * newW + newX) * 4;
+            out[newIdx] = data[oldIdx];
+            out[newIdx + 1] = data[oldIdx + 1];
+            out[newIdx + 2] = data[oldIdx + 2];
+            out[newIdx + 3] = data[oldIdx + 3];
+          }
+        }
+        return { data: out, w: newW, h: newH };
+      };
+
+      const rotateCW = (data, ww, hh) => {
+        const newW = hh;
+        const newH = ww;
+        const out = new Uint8ClampedArray(data.length);
+        for (let yy = 0; yy < hh; yy++) {
+          for (let xx = 0; xx < ww; xx++) {
+            const oldIdx = (yy * ww + xx) * 4;
+            const newX = hh - 1 - yy;
+            const newY = xx;
+            const newIdx = (newY * newW + newX) * 4;
+            out[newIdx] = data[oldIdx];
+            out[newIdx + 1] = data[oldIdx + 1];
+            out[newIdx + 2] = data[oldIdx + 2];
+            out[newIdx + 3] = data[oldIdx + 3];
+          }
+        }
+        return { data: out, w: newW, h: newH };
+      };
+
+      tryVariants.push({ data: cropped, w: cw, h: ch });
+      tryVariants.push({ data: inverted, w: cw, h: ch });
+
+      const rotCCW = rotateCCW(cropped, cw, ch);
+      const rotCCWInv = rotateCCW(inverted, cw, ch);
+      tryVariants.push({ data: rotCCW.data, w: rotCCW.w, h: rotCCW.h });
+      tryVariants.push({ data: rotCCWInv.data, w: rotCCWInv.w, h: rotCCWInv.h });
+
+      const rotCW = rotateCW(cropped, cw, ch);
+      const rotCWInv = rotateCW(inverted, cw, ch);
+      tryVariants.push({ data: rotCW.data, w: rotCW.w, h: rotCW.h });
+      tryVariants.push({ data: rotCWInv.data, w: rotCWInv.w, h: rotCWInv.h });
+
+      for (const v of tryVariants) {
+        const decoded = tryDecode(v.data, v.w, v.h);
+        if (decoded) return decoded;
+      }
+
+      return null;
+    };
+
+    // Decode attempt QR from page 1 (best effort). This lets us map question ids and correct answers.
+    let qrPayload = null;
+    let qrAttemptScale = null;
+    let qrAttemptLocation = null;
+    try {
+      const scales = [7, 6, 5, 4, 3, 2];
+      for (const scale of scales) {
+        if (qrPayload) break;
+        const screenshot = await pdfParser.getScreenshot({
+          first: 1,
+          last: 1,
+          scale,
+          imageBuffer: true
+        });
+        const page = screenshot?.pages?.[0];
+        const pngBuffer = page?.data ? Buffer.from(page.data) : null;
+        if (!pngBuffer) continue;
+        const png = PNG.sync.read(pngBuffer);
+
+        // QR is in top-right header: try tight crops first, then wider.
+        const crops = [
+          { x0: Math.floor(png.width * 0.80), y0: 0, x1: png.width, y1: Math.floor(png.height * 0.30) },
+          { x0: Math.floor(png.width * 0.78), y0: 0, x1: png.width, y1: Math.floor(png.height * 0.42) },
+          { x0: Math.floor(png.width * 0.70), y0: 0, x1: png.width, y1: Math.floor(png.height * 0.48) },
+          { x0: Math.floor(png.width * 0.65), y0: 0, x1: png.width, y1: Math.floor(png.height * 0.58) },
+          { x0: Math.floor(png.width * 0.58), y0: 0, x1: png.width, y1: Math.floor(png.height * 0.70) },
+          { x0: Math.floor(png.width * 0.45), y0: 0, x1: png.width, y1: Math.floor(png.height * 0.85) },
+          null // full page
+        ];
+
+        for (const crop of crops) {
+          const decoded = tryDecodeQrFromPng(png, crop);
+          qrPayload = decoded?.payload || null;
+          qrAttemptLocation = decoded?.location || null;
+          if (qrPayload?.attemptCode && Array.isArray(qrPayload?.questionIds)) break;
+          qrPayload = null;
+          qrAttemptLocation = null;
+        }
+        if (qrPayload?.attemptCode && Array.isArray(qrPayload?.questionIds)) {
+          qrAttemptScale = scale;
+          break;
+        }
+      }
+    } catch (e) {
+      console.warn('QR decode failed:', e);
+    }
+
+    const lines = rawText
+      .split(/\r?\n/)
+      .map(l => l.trim())
+      .filter(l => l.length > 0);
+
+    const findLineAfterPrefix = (prefixRegex) => {
+      const match = rawText.match(prefixRegex);
+      if (match && match[1]) return String(match[1]).trim();
+      return null;
+    };
+
+    let studentName =
+      findLineAfterPrefix(/Student:\s*(.+)/i) ||
+      findLineAfterPrefix(/Student Name:\s*(.+)/i) ||
+      null;
+
+    // Used for AI grading (ShortAnswer/Essay/LongAnswer).
+    let studentGradeName = null;
+    let studentGradeId = null;
+
+    const attemptId =
+      findLineAfterPrefix(/Assessment Attempt ID:\s*([A-Za-z0-9_-]+)/i) ||
+      findLineAfterPrefix(/Assessment ID:\s*([A-Za-z0-9_-]+)/i) ||
+      null;
+
+    // Best-effort: title is usually the first non-empty line that isn't a known label.
+    const title = (() => {
+      const labelPrefixes = ['Subject:', 'Grade:', 'Time:', 'Student:', 'Assessment Attempt ID:', 'Instructions:', 'Page'];
+      const firstMeaningful = lines.find(l => !labelPrefixes.some(p => l.startsWith(p)) && !l.startsWith('OCR_ZONE'));
+      return firstMeaningful || (lines[0] || 'Unknown Assessment');
+    })();
+
+    // Attempt answer detection (objective only) via pixel sampling on rendered screenshots.
+    // We locate "O" markers using PDF text coordinates and then check if the circle is filled.
+    let detectedAnswers = [];
+    let objectiveDetectionDebug = { roi: null, blob: null };
+    try {
+      const scale = 3;
+      const loadingTask = pdfjs.getDocument({ data: new Uint8Array(fileBuffer) });
+      const doc = await loadingTask.promise;
+
+      const maxPages = Math.min(doc.numPages, 8);
+      for (let pageNum = 1; pageNum <= maxPages; pageNum++) {
+        const page = await doc.getPage(pageNum);
+        const viewport = page.getViewport({ scale });
+        const textContent = await page.getTextContent({ includeMarkedContent: false, disableNormalization: false });
+
+        // Render screenshot for this page so we can sample pixels.
+        const ss = await pdfParser.getScreenshot({ partial: [pageNum], scale, imageBuffer: true });
+        const ssPage = ss?.pages?.find(p => p.pageNumber === pageNum);
+        if (!ssPage?.data) continue;
+        const png = PNG.sync.read(Buffer.from(ssPage.data));
+
+        // Helpers: convert PDF viewport coords to pixel coords.
+        const toPx = (x, y) => ({
+          x: Math.max(0, Math.min(png.width - 1, Math.round(x))),
+          y: Math.max(0, Math.min(png.height - 1, Math.round(y)))
+        });
+
+        const getDarkRatio = (cx, cy, r) => {
+          const x0 = Math.max(0, cx - r);
+          const x1 = Math.min(png.width - 1, cx + r);
+          const y0 = Math.max(0, cy - r);
+          const y1 = Math.min(png.height - 1, cy + r);
+          let total = 0;
+          let dark = 0;
+          for (let yy = y0; yy <= y1; yy++) {
+            for (let xx = x0; xx <= x1; xx++) {
+              const dx = xx - cx;
+              const dy = yy - cy;
+              if (dx * dx + dy * dy > r * r) continue;
+              const idx = (yy * png.width + xx) * 4;
+              const rC = png.data[idx];
+              const gC = png.data[idx + 1];
+              const bC = png.data[idx + 2];
+              const lum = 0.2126 * rC + 0.7152 * gC + 0.0722 * bC;
+              total++;
+              if (lum < 145) dark++;
+            }
+          }
+          return total ? dark / total : 0;
+        };
+
+        // Precompute positioned text items in viewport coordinates.
+        const positioned = [];
+        for (const it of textContent.items) {
+          if (!('str' in it)) continue;
+          const s = String(it.str || '').trim();
+          if (!s) continue;
+          const tm = it.transform;
+          if (!tm || tm.length < 6) continue;
+          const [vx, vy] = viewport.convertToViewportPoint(tm[4], tm[5]);
+          positioned.push({
+            str: s,
+            x: vx,
+            y: vy
+          });
+        }
+
+        // Walk positioned items and find question blocks and option bubbles.
+        let currentQ = null;
+        for (let i = 0; i < positioned.length; i++) {
+          const item = positioned[i];
+
+          const qm = item.str.match(/^Q(\d{1,4})$/i);
+          if (qm) {
+            currentQ = parseInt(qm[1], 10);
+            continue;
+          }
+
+          if (item.str === 'O' && currentQ != null) {
+            // Find nearest A/B/C/D token to the right on the same line.
+            const yTol = 6; // pixels in viewport coords (scaled)
+            const candidates = positioned
+              .filter(p => Math.abs(p.y - item.y) <= yTol && p.x > item.x && p.x < item.x + 80)
+              .map(p => {
+                const m = p.str.match(/^([A-D])\.?$/i) || p.str.match(/^([A-D])\b/i);
+                return m ? { letter: m[1].toUpperCase(), dx: p.x - item.x } : null;
+              })
+              .filter(Boolean)
+              .sort((a, b) => a.dx - b.dx);
+            const letter = candidates.length ? candidates[0].letter : '?';
+
+            const pt = toPx(item.x, item.y);
+            const ratio = getDarkRatio(pt.x, pt.y, 10);
+            // Calibrated threshold: allows slightly smaller/partial fills to be detected.
+            const isFilled = ratio > 0.14;
+
+            if (isFilled) {
+              detectedAnswers.push({
+                questionNumber: currentQ,
+                option: letter,
+                pageNumber: pageNum,
+                fillScore: ratio
+              });
+            }
+          }
+        }
+
+        page.cleanup();
+      }
+
+      await doc.destroy();
+    } catch (e) {
+      console.warn('Attempt answer detection failed:', e);
+    }
+
+    // Group detected answers by question number (text-based approach; scanned PDFs will often fail here).
+    let attemptedObjective = Object.values(
+      detectedAnswers.reduce((acc, row) => {
+        const qn = row.questionNumber;
+        if (!acc[qn]) acc[qn] = { questionNumber: qn, selectedOptions: [] };
+        if (row.option && !acc[qn].selectedOptions.includes(row.option)) acc[qn].selectedOptions.push(row.option);
+        return acc;
+      }, {})
+    ).sort((a, b) => a.questionNumber - b.questionNumber);
+
+    // Prefer QR-derived question ids for accurate mapping.
+    let questionIds = Array.isArray(qrPayload?.questionIds) ? qrPayload.questionIds : null;
+    let questions = [];
+
+    // If the PDF is scanned and has no text, use QR -> studentId -> DB to resolve student name.
+    if (!studentName && qrPayload?.studentId != null) {
+      try {
+        const sid = Number(qrPayload.studentId);
+        if (!Number.isNaN(sid)) {
+          const rows = await executeQuery(
+            `
+              SELECT first_name, last_name, username
+                   , u.grade_id,
+                   g.display_name as grade_display_name
+              FROM users
+              u
+              JOIN grades g ON u.grade_id = g.id
+              WHERE u.id = ?
+              LIMIT 1
+            `,
+            [sid]
+          );
+          if (rows && rows.length > 0) {
+            const r = rows[0];
+            const full = `${r.first_name || ''} ${r.last_name || ''}`.trim();
+            studentName = full || r.username || null;
+            studentGradeId = r.grade_id ?? null;
+            studentGradeName = r.grade_display_name ?? null;
+          }
+        }
+      } catch (e) {
+        console.warn('Failed to resolve student name from QR studentId:', e);
+      }
+    }
+
+    if (questionIds && questionIds.length > 0) {
+      const idsPlaceholders = questionIds.map(() => '?').join(',');
+      const questionRows = await executeQuery(
+        `
+          SELECT
+            id,
+            question_type,
+            question_text,
+            dok_level,
+            options,
+            correct_option_index,
+            correct_answer,
+            question_metadata
+          FROM questions
+          WHERE id IN (${idsPlaceholders})
+        `,
+        questionIds
+      );
+
+      const byId = new Map();
+      questionRows.forEach((r) => byId.set(Number(r.id), r));
+
+      questions = questionIds.map((qid, idx) => {
+        const row = byId.get(Number(qid));
+        if (!row) return { questionNumber: idx + 1, questionId: Number(qid), questionType: 'MCQ', questionText: '', options: [] };
+
+        let optionsParsed = row.options;
+        if (typeof optionsParsed === 'string') {
+          try {
+            optionsParsed = JSON.parse(optionsParsed);
+          } catch {
+            optionsParsed = [];
+          }
+        }
+        let metadataParsed = row.question_metadata;
+        if (typeof metadataParsed === 'string') {
+          try {
+            metadataParsed = JSON.parse(metadataParsed);
+          } catch {
+            metadataParsed = null;
+          }
+        }
+
+        return {
+          questionNumber: idx + 1,
+          questionId: Number(qid),
+          questionType: row.question_type || 'MCQ',
+          questionText: String(row.question_text || '').trim(),
+          options: Array.isArray(optionsParsed) ? optionsParsed : [],
+          questionMetadata: metadataParsed,
+          dokLevel: row.dok_level ?? null,
+          correctOptionIndex: row.correct_option_index ?? null,
+          correctAnswer: row.correct_answer ?? null
+        };
+      });
+    } else {
+      // Fallback: Extract questions based on lines that begin with "Q<number>".
+      const qIndices = [];
+      for (let i = 0; i < lines.length; i++) {
+        const m = lines[i].match(/^\s*Q(\d{1,4})\b/i);
+        if (m) {
+          const n = parseInt(m[1], 10);
+          if (!Number.isNaN(n)) qIndices.push({ idx: i, n });
+        }
+      }
+
+      questions = qIndices.map((q, i) => {
+        const nextIdx = i + 1 < qIndices.length ? qIndices[i + 1].idx : lines.length;
+        const blockLines = lines.slice(q.idx, nextIdx);
+        const text = blockLines.join(' ').replace(/\s+/g, ' ').trim();
+        return { questionNumber: q.n, questionText: text };
+      });
+    }
+
+    // Fallback for scanned/image-only PDFs:
+    // If we couldn't detect any objective selections, detect filled bubbles from screenshot pixels instead.
+    if (!attemptedObjective.length) {
+      try {
+        // ROI-based template-aligned bubble fill detection.
+        // Uses the big attempt QR (page scaling) + the small per-question marker QR (block position)
+        // to sample the deterministic "O" glyph locations for option bubbles.
+        try {
+          if (qrAttemptLocation && qrAttemptScale) {
+          const objectiveQuestions = questions
+            .filter((q) => q && ['MCQ', 'TrueFalse', 'MultipleSelect'].includes(String(q.questionType || '')))
+            .map((q) => ({
+              questionId: q.questionId,
+              questionNumber: q.questionNumber,
+              questionType: String(q.questionType || ''),
+              expectedCount: String(q.questionType || '') === 'TrueFalse' ? 2 : 4
+            }));
+
+          if (objectiveQuestions.length) {
+            const markerByQuestionId = {};
+            const targetQuestionIds = new Set(objectiveQuestions.map((q) => Number(q.questionId)).filter((n) => !Number.isNaN(n)));
+
+            // Template constants from `offlineAssessmentExport.ts` (jsPDF 'a4', mm units).
+            const pageWidthMm = 210;
+            const marginMm = 12;
+            const contentWidthMm = pageWidthMm - marginMm * 2;
+            const templateAttemptXmm = pageWidthMm - marginMm - 28;
+            const templateAttemptYmm = 7;
+            const templateAttemptSizeMm = 28;
+            const templateQuestionMarkerXmm = marginMm + contentWidthMm - 10; // see renderQuestionBlock()
+            const templateQuestionMarkerMinYmm = 56 + 2; // first block starts at y=56, marker at y+2
+            const templateBubbleXmm = marginMm + 4; // see renderQuestionBlock(): pdf.text('O', margin + 4, ...)
+            const templateBubbleOffsetYFromMarkerMm = 4.5 - 2; // y+4.5 minus (y+2)
+            const templateOptionStepYmm = 7; // y += 7 in renderQuestionBlock()
+            const templateMarkerSizeMm = 8;
+
+            const tl = qrAttemptLocation.topLeftCorner;
+            const tr = qrAttemptLocation.topRightCorner;
+            const bl = qrAttemptLocation.bottomLeftCorner;
+
+            if (tl && tr && bl) {
+              const attemptWidthPx = Math.hypot(tr.x - tl.x, tr.y - tl.y);
+              const attemptHeightPx = Math.hypot(bl.x - tl.x, bl.y - tl.y);
+              const scaleX = attemptWidthPx / templateAttemptSizeMm;
+              const scaleY = attemptHeightPx / templateAttemptSizeMm;
+              const avgScale = (scaleX + scaleY) / 2;
+
+              const markerSizePx = templateMarkerSizeMm * avgScale;
+              const predictedMarkerXpx = tl.x + (templateQuestionMarkerXmm - templateAttemptXmm) * scaleX;
+              const startYpx = tl.y + (templateQuestionMarkerMinYmm - templateAttemptYmm) * scaleY;
+
+              // Render-to-raster quality can affect how dark/filled the pen marks look.
+              // Use a small scale ladder + a confidence check so we don't end up with all empty selections.
+              const roiScaleCandidates = Array.from(
+                new Set([
+                  qrAttemptScale,
+                  Math.min(7, (qrAttemptScale || 3) + 1),
+                  Math.min(7, (qrAttemptScale || 3) + 2)
+                ])
+              ).filter((n) => Number.isFinite(n) && n >= 2);
+
+              let finalAttemptedObjective = [];
+              let accepted = false;
+
+              for (const roiScale of roiScaleCandidates) {
+                // Rescale template->pixel mapping to match the current PDF rasterization scale.
+                // `qrAttemptLocation` was decoded at `qrAttemptScale`, so we must scale its pixel coordinates too.
+                const scaleFactor = roiScale / qrAttemptScale;
+                const baseScaleX = scaleX;
+                const baseScaleY = scaleY;
+
+                const scaleXScaled = baseScaleX * scaleFactor;
+                const scaleYScaled = baseScaleY * scaleFactor;
+                const avgScaleScaled = (scaleXScaled + scaleYScaled) / 2;
+
+                const markerSizePx = templateMarkerSizeMm * avgScaleScaled;
+
+                const predictedMarkerXpx =
+                  tl.x * scaleFactor + (templateQuestionMarkerXmm - templateAttemptXmm) * scaleXScaled;
+                const startYpx =
+                  tl.y * scaleFactor + (templateQuestionMarkerMinYmm - templateAttemptYmm) * scaleYScaled;
+
+                // Clear markers decoded in a previous (lower) scale attempt.
+                for (const k of Object.keys(markerByQuestionId)) delete markerByQuestionId[k];
+
+                const loadingTask = pdfjs.getDocument({ data: new Uint8Array(fileBuffer) });
+              const doc = await loadingTask.promise;
+              const maxPages = Math.min(doc.numPages, 10);
+
+              // Keep the fill sampling region small; scanned pen fills can be light/small.
+              const bubbleInnerRadiusPx = Math.max(3, Math.round(1.0 * avgScaleScaled));
+              // Treat slightly gray ink as "dark" so lighter fills still count.
+          const lumDarkThr = 205;
+                // Absolute minimum fill score to consider something as "marked".
+          const absMinSelectedFill = 0.02;
+
+                const getFillScoreAt = (png, cx, cy) => {
+                const x0 = Math.max(0, Math.round(cx - bubbleInnerRadiusPx));
+                const x1 = Math.min(png.width - 1, Math.round(cx + bubbleInnerRadiusPx));
+                const y0 = Math.max(0, Math.round(cy - bubbleInnerRadiusPx));
+                const y1 = Math.min(png.height - 1, Math.round(cy + bubbleInnerRadiusPx));
+
+                const r2 = bubbleInnerRadiusPx * bubbleInnerRadiusPx;
+                let total = 0;
+                let dark = 0;
+                for (let yy = y0; yy <= y1; yy++) {
+                  for (let xx = x0; xx <= x1; xx++) {
+                    const dx = xx - cx;
+                    const dy = yy - cy;
+                    if (dx * dx + dy * dy > r2) continue;
+                    const idx = (yy * png.width + xx) * 4;
+                    const rC = png.data[idx];
+                    const gC = png.data[idx + 1];
+                    const bC = png.data[idx + 2];
+                    const lum = 0.2126 * rC + 0.7152 * gC + 0.0722 * bC;
+                    total++;
+                    if (lum < lumDarkThr) dark++;
+                  }
+                }
+                return total ? dark / total : 0;
+              };
+
+                // Neighborhood search: template math can be off by a few pixels after PDF rasterization.
+                // We compute the *best* fill score around the predicted bubble center.
+                const getBestFillScoreAt = (png, cx, cy) => {
+                  const d = Math.max(1, Math.round(bubbleInnerRadiusPx * 0.25));
+                  const offsets = [-d, 0, d];
+                  let best = 0;
+                  for (const dx of offsets) {
+                    for (const dy of offsets) {
+                      const v = getFillScoreAt(png, cx + dx, cy + dy);
+                      if (v > best) best = v;
+                    }
+                  }
+                  return best;
+                };
+
+              const pagePngMap = {};
+              for (let pageNum = 1; pageNum <= maxPages; pageNum++) {
+                const ss = await pdfParser.getScreenshot({ partial: [pageNum], scale: roiScale, imageBuffer: true });
+                const ssPage = ss?.pages?.find((p) => p.pageNumber === pageNum);
+                if (!ssPage?.data) continue;
+                pagePngMap[pageNum] = PNG.sync.read(Buffer.from(ssPage.data));
+              }
+
+              // Decode per-question marker QRs by scanning the expected vertical stripe.
+              const stepYpx = Math.max(6, Math.round(markerSizePx * 0.35));
+              const cropPadX = Math.round(markerSizePx * 0.25);
+              const cropPadY = Math.round(markerSizePx * 0.25);
+              for (let pageNum = 1; pageNum <= maxPages; pageNum++) {
+                const png = pagePngMap[pageNum];
+                if (!png) continue;
+
+                for (let y = Math.max(0, Math.round(startYpx)); y < png.height - markerSizePx; y += stepYpx) {
+                  const decoded = tryDecodeQrFromPng(png, {
+                    x0: Math.max(0, Math.round(predictedMarkerXpx - cropPadX)),
+                    y0: Math.max(0, Math.round(y - cropPadY)),
+                    x1: Math.min(png.width, Math.round(predictedMarkerXpx + markerSizePx + cropPadX)),
+                    y1: Math.min(png.height, Math.round(y + markerSizePx + cropPadY))
+                  });
+
+                  if (decoded?.payload?.kind === 'question-marker') {
+                    const qid = Number(decoded.payload.questionId);
+                    if (targetQuestionIds.has(qid) && decoded.location?.topLeftCorner) {
+                      if (!markerByQuestionId[qid]) {
+                        markerByQuestionId[qid] = {
+                          pageNumber: pageNum,
+                          markerTopLeft: decoded.location.topLeftCorner
+                        };
+                      }
+                    }
+                  }
+
+                  if (Object.keys(markerByQuestionId).length >= Math.min(objectiveQuestions.length, targetQuestionIds.size)) break;
+                }
+              }
+
+              const foundCount = Object.keys(markerByQuestionId).length;
+                // Scanned papers may not decode every small per-question marker QR.
+                // Lower the acceptance threshold so we still attempt option detection.
+                const minFoundToAccept = Math.min(2, objectiveQuestions.length);
+
+                if (foundCount >= minFoundToAccept) {
+                  const attemptedMap = {};
+                  const bubbleOffsetXmm = templateBubbleXmm - templateQuestionMarkerXmm; // constant
+
+                  for (const q of objectiveQuestions) {
+                    const qid = Number(q.questionId);
+                    const markerInfo = markerByQuestionId[qid];
+                    const letters = q.expectedCount === 2 ? ['A', 'B'] : ['A', 'B', 'C', 'D'];
+                    const scores = new Array(letters.length).fill(0);
+
+                    if (markerInfo && pagePngMap[markerInfo.pageNumber]) {
+                      const png = pagePngMap[markerInfo.pageNumber];
+                      const markerXpx = markerInfo.markerTopLeft.x;
+                      const markerYpx = markerInfo.markerTopLeft.y;
+                      const bubbleXpx = markerXpx + bubbleOffsetXmm * scaleXScaled;
+
+                      for (let i = 0; i < letters.length; i++) {
+                        const bubbleYpx =
+                          markerYpx + (templateBubbleOffsetYFromMarkerMm + i * templateOptionStepYmm) * scaleYScaled;
+                        scores[i] = getBestFillScoreAt(png, bubbleXpx, bubbleYpx);
+                      }
+                    }
+
+                    // Adaptive threshold per question based on score distribution.
+                    const sortedScores = [...scores].sort((a, b) => a - b);
+                    const baseline = sortedScores[Math.floor(sortedScores.length / 2)] ?? 0;
+                    const maxScore = Math.max(...scores);
+                    const maxIdx = scores.indexOf(maxScore);
+                    const diff = maxScore - baseline;
+
+                    let selected = [];
+                    const isSingleAnswer = q.questionType === 'MCQ' || q.questionType === 'TrueFalse';
+                    if (isSingleAnswer) {
+                      // Single-answer objective: select the bubble that is *clearly* better than the second-best.
+                      const sortedDesc = [...scores].sort((a, b) => b - a);
+                      const top1 = sortedDesc[0] ?? 0;
+                      const top2 = sortedDesc[1] ?? 0;
+                      const gap = top1 - top2;
+
+                      // Gap is more robust than a median-based threshold for noisy scans.
+                      const minGap = 0.012;
+                      if (top1 >= absMinSelectedFill && gap >= minGap) {
+                        selected = [letters[maxIdx] ?? null].filter(Boolean);
+                      }
+                    } else {
+                      // MultipleSelect: select all above adaptive threshold, but ensure at least one if something is marked.
+                      const threshold = baseline + diff * 0.22;
+                      selected = [];
+                      for (let i = 0; i < letters.length; i++) {
+                        if (scores[i] >= threshold && scores[i] >= absMinSelectedFill) selected.push(letters[i]);
+                      }
+                      if (!selected.length && maxScore >= absMinSelectedFill && (diff > 0.01)) {
+                        selected = [letters[maxIdx]].filter(Boolean);
+                      }
+                    }
+
+                    attemptedMap[q.questionNumber] = {
+                      questionNumber: q.questionNumber,
+                      selectedOptions: selected
+                    };
+                  }
+
+                  const attemptedAtThisScale = Object.values(attemptedMap).sort((a, b) => a.questionNumber - b.questionNumber);
+
+                  // Confidence: how many questions got at least one selection?
+                  const nonEmpty = attemptedAtThisScale.filter((a) => (a.selectedOptions || []).length > 0).length;
+                  const nonEmptyRatio = objectiveQuestions.length ? nonEmpty / objectiveQuestions.length : 0;
+
+                  // If too many questions are empty, the rasterization quality/thresholding didn't work for this scale.
+                  if (nonEmptyRatio >= 0.25) {
+                    finalAttemptedObjective = attemptedAtThisScale;
+                    accepted = true;
+                    break;
+                  }
+
+                  // Otherwise keep trying higher scales.
+                  if (!finalAttemptedObjective.length) finalAttemptedObjective = attemptedAtThisScale;
+                }
+              }
+
+              if (accepted) {
+                attemptedObjective = finalAttemptedObjective;
+              } else if (finalAttemptedObjective.length) {
+                attemptedObjective = finalAttemptedObjective;
+              }
+
+                objectiveDetectionDebug.roi = {
+                  accepted,
+                  attemptedObjectiveLen: attemptedObjective.length,
+                  roiScaleCandidates: roiScaleCandidates.slice()
+                };
+            }
+          }
+        }
+        } catch (e) {
+          console.warn('ROI objective detection failed:', e);
+          objectiveDetectionDebug.roi = { error: e?.message || String(e) };
+        }
+
+        // If ROI decoding failed (or produced no detections), keep the older blob-based fallback (best-effort).
+        if (!attemptedObjective.length) {
+        const detectBubbleCandidates = (png) => {
+          const { width, height, data } = png;
+          const mask = new Uint8Array(width * height);
+
+          // Binary mask of "dark" pixels (captures outlines + filled ink).
+          for (let y = 0; y < height; y++) {
+            for (let x = 0; x < width; x++) {
+              const idx = (y * width + x) * 4;
+              const rC = data[idx];
+              const gC = data[idx + 1];
+              const bC = data[idx + 2];
+              const lum = 0.2126 * rC + 0.7152 * gC + 0.0722 * bC;
+              // Higher threshold to better catch pen/ink in scanned (often gray) images.
+              mask[y * width + x] = lum < 205 ? 1 : 0;
+            }
+          }
+
+          const visited = new Uint8Array(width * height);
+          const candidates = [];
+
+          const dirs = [
+            [1, 0],
+            [-1, 0],
+            [0, 1],
+            [0, -1]
+          ];
+
+          const inBounds = (x, y) => x >= 0 && x < width && y >= 0 && y < height;
+
+          for (let y = 0; y < height; y++) {
+            for (let x = 0; x < width; x++) {
+              const pos = y * width + x;
+              if (!mask[pos] || visited[pos]) continue;
+
+              // BFS connected component
+              const q = [[x, y]];
+              visited[pos] = 1;
+              let minX = x, maxX = x, minY = y, maxY = y;
+              let area = 0;
+              let sumX = 0, sumY = 0;
+
+              while (q.length) {
+                const [cx, cy] = q.pop();
+                const cpos = cy * width + cx;
+                if (!mask[cpos] || visited[cpos]) continue;
+                visited[cpos] = 1;
+                area++;
+                sumX += cx;
+                sumY += cy;
+                minX = Math.min(minX, cx);
+                maxX = Math.max(maxX, cx);
+                minY = Math.min(minY, cy);
+                maxY = Math.max(maxY, cy);
+
+                for (const [dx, dy] of dirs) {
+                  const nx = cx + dx;
+                  const ny = cy + dy;
+                  if (!inBounds(nx, ny)) continue;
+                  const npos = ny * width + nx;
+                  if (mask[npos] && !visited[npos]) q.push([nx, ny]);
+                }
+              }
+
+              const w = maxX - minX + 1;
+              const h = maxY - minY + 1;
+              const aspect = w / h;
+
+              // Filter blobs to likely bubble rings/dots (tuned for our template at scale=3).
+              // Scans vary in blur and contrast, so keep these ranges slightly wider.
+              if (area < 6 || area > 1400) continue;
+              if (w < 2 || h < 2 || w > 40 || h > 40) continue;
+              if (aspect < 0.25 || aspect > 2.7) continue;
+
+              const cx = sumX / area;
+              const cy = sumY / area;
+
+              // Compute fill ratio at centroid (inner sampling radius).
+              const r = 6;
+              let total = 0;
+              let dark = 0;
+              for (let yy = Math.max(0, Math.floor(cy - r)); yy <= Math.min(height - 1, Math.ceil(cy + r)); yy++) {
+                for (let xx = Math.max(0, Math.floor(cx - r)); xx <= Math.min(width - 1, Math.ceil(cx + r)); xx++) {
+                  const dx = xx - cx;
+                  const dy = yy - cy;
+                  if (dx * dx + dy * dy > r * r) continue;
+                  const idx = (yy * width + xx) * 4;
+                  const rC = data[idx];
+                  const gC = data[idx + 1];
+                  const bC = data[idx + 2];
+                  const lum = 0.2126 * rC + 0.7152 * gC + 0.0722 * bC;
+                  total++;
+                  if (lum < 190) dark++;
+                }
+              }
+
+              const fillRatio = total ? dark / total : 0;
+              candidates.push({ x: cx, y: cy, fillRatio, area });
+            }
+          }
+
+          return candidates;
+        };
+
+        const scale = 3;
+        const loadingTask = pdfjs.getDocument({ data: new Uint8Array(fileBuffer) });
+        const doc = await loadingTask.promise;
+        const maxPages = Math.min(doc.numPages, 10);
+
+        const objectiveQuestions = questions
+          .filter((q) => q && ['MCQ', 'TrueFalse', 'MultipleSelect'].includes(String(q.questionType || '')))
+          .map((q) => ({
+            questionNumber: q.questionNumber,
+            questionType: String(q.questionType || ''),
+            expectedCount: String(q.questionType || '') === 'TrueFalse' ? 2 : 4
+          }));
+
+        // If we can't find objective questions, skip fallback.
+        if (objectiveQuestions.length > 0) {
+          const clusters = [];
+          let blobCandidatesTotal = 0;
+          let blobPagesWithCandidates = 0;
+
+          for (let pageNum = 1; pageNum <= maxPages; pageNum++) {
+            const ss = await pdfParser.getScreenshot({ partial: [pageNum], scale, imageBuffer: true });
+            const ssPage = ss?.pages?.[0];
+            if (!ssPage?.data) continue;
+            const png = PNG.sync.read(Buffer.from(ssPage.data));
+
+            const candidates = detectBubbleCandidates(png);
+
+            if (!candidates.length) continue;
+            blobCandidatesTotal += candidates.length;
+            blobPagesWithCandidates += 1;
+
+            // Cluster candidates by Y into "option rows"
+            candidates.sort((a, b) => a.y - b.y);
+            // Allow more vertical slack across scanned pages.
+            // (OCR/scans may slightly shift option rows due to scaling/rotation/compression.)
+            const yTol = 30;
+            let current = null;
+
+            const flush = () => {
+              if (!current) return;
+              const group = current.items.slice();
+              if (group.length >= 1) {
+                const yAvg = group.reduce((s, c) => s + c.y, 0) / group.length;
+                group.sort((a, b) => a.x - b.x);
+                clusters.push({
+                  pageNumber: pageNum,
+                  yAvg,
+                  candidates: group
+                });
+              }
+            };
+
+            for (const c of candidates) {
+              if (!current) {
+                current = { items: [c], yAvg: c.y };
+                continue;
+              }
+              if (Math.abs(c.y - current.yAvg) <= yTol) {
+                current.items.push(c);
+                current.yAvg = current.items.reduce((s, it) => s + it.y, 0) / current.items.length;
+              } else {
+                flush();
+                current = { items: [c], yAvg: c.y };
+              }
+            }
+            flush();
+          }
+
+          clusters.sort((a, b) => a.pageNumber - b.pageNumber || a.yAvg - b.yAvg);
+          objectiveDetectionDebug.blob = {
+            clustersCount: clusters.length,
+            candidatesTotal: blobCandidatesTotal,
+            pagesWithCandidates: blobPagesWithCandidates
+          };
+
+          // Scanned fills are often light/gray, so keep this threshold low.
+          const fillThr = 0.03;
+          const attemptedMap = {};
+          let clusterIdx = 0;
+
+          for (const q of objectiveQuestions) {
+            // Move clusterIdx forward until we find a cluster with enough candidates.
+            // Scanned pages can sometimes miss one bubble in a row.
+            // Allow proceeding when we have at least (expected-1) candidates.
+            while (
+              clusterIdx < clusters.length &&
+              clusters[clusterIdx].candidates.length < Math.max(1, q.expectedCount - 2)
+            ) {
+              clusterIdx++;
+            }
+            if (clusterIdx >= clusters.length) break;
+
+            const cluster = clusters[clusterIdx];
+            clusterIdx++;
+
+            const expected = q.expectedCount;
+            const allSorted = cluster.candidates.slice().sort((a, b) => a.x - b.x);
+            const letters = expected === 2 ? ['A', 'B'] : ['A', 'B', 'C', 'D'];
+
+            // If we detect extra blobs in a row, pick the consecutive window whose X-spacing is most consistent.
+            // This makes the A/B/C/D mapping much less brittle on noisy scans.
+            let window = allSorted;
+            if (allSorted.length > expected) {
+              let bestScore = -Infinity;
+              let bestWindowStart = 0;
+              for (let start = 0; start <= allSorted.length - expected; start++) {
+                const w = allSorted.slice(start, start + expected);
+                const xs = w.map((c) => c.x);
+                const diffs = xs.slice(1).map((v, i) => v - xs[i]);
+                const mean = diffs.reduce((s, d) => s + d, 0) / Math.max(1, diffs.length);
+                const variance = diffs.reduce((s, d) => s + Math.pow(d - mean, 2), 0) / Math.max(1, diffs.length);
+                const fillSum = w.reduce((s, c) => s + c.fillRatio, 0);
+                const score = fillSum - variance * 0.02; // variance penalty tuned empirically
+                if (score > bestScore) {
+                  bestScore = score;
+                  bestWindowStart = start;
+                }
+              }
+              window = allSorted.slice(bestWindowStart, bestWindowStart + expected);
+            }
+
+            // Relative scoring (robust to scan noise and uneven fills).
+            const selected = [];
+            const scoreWindow = window.slice(0, expected).map((c) => Number(c.fillRatio || 0));
+            const maxScore = scoreWindow.length ? Math.max(...scoreWindow) : 0;
+            const sortedDesc = scoreWindow
+              .map((s, i) => ({ s, i }))
+              .sort((a, b) => b.s - a.s);
+            const top1 = sortedDesc[0]?.s ?? 0;
+            const top2 = sortedDesc[1]?.s ?? 0;
+            const gap = top1 - top2;
+
+            const minScore = 0.02;
+            if (expected === 2) {
+              // Single answer: pick the best bubble if it clearly beats the second best.
+              const minGap = 0.01;
+              if (top1 >= minScore && gap >= minGap) {
+                const bestIdx = sortedDesc[0]?.i ?? 0;
+                selected.push(letters[bestIdx]);
+              }
+            } else {
+              // Multiple select: select bubbles above a fraction of maxScore.
+              const threshold = Math.max(minScore, maxScore * 0.65);
+              for (let i = 0; i < Math.min(window.length, expected); i++) {
+                if ((window[i]?.fillRatio ?? 0) >= threshold) selected.push(letters[i]);
+              }
+              if (!selected.length && top1 >= minScore) {
+                selected.push(letters[sortedDesc[0]?.i ?? 0]);
+              }
+            }
+
+            attemptedMap[q.questionNumber] = {
+              questionNumber: q.questionNumber,
+              selectedOptions: selected
+            };
+          }
+
+          attemptedObjective = Object.values(attemptedMap).sort((a, b) => a.questionNumber - b.questionNumber);
+        }
+      }
+      } catch (e) {
+        console.warn('Bubble fallback detection failed:', e);
+      }
+    }
+
+    // ============================================================
+    // GEMINI VISION FALLBACK – send page screenshots to Gemini AI
+    // This is the most reliable method for scanned PDFs where
+    // pixel-level bubble detection consistently fails.
+    // ============================================================
+    if (!attemptedObjective.length || attemptedObjective.every(a => !(a.selectedOptions?.length))) {
+      try {
+        console.log('[Gemini Vision] Pixel-based detection found no answers. Trying Gemini Vision...');
+        const visionScale = 3;
+        const loadingTaskVision = pdfjs.getDocument({ data: new Uint8Array(fileBuffer) });
+        const docVision = await loadingTaskVision.promise;
+        const maxPagesVision = Math.min(docVision.numPages, 10);
+
+        // Collect all answers across pages
+        const allVisionAnswers = {};
+
+        // Determine which questions are on which pages (approximate: distribute evenly or send all)
+        // For best results, we send ALL questions context to each page and let Gemini pick the visible ones.
+        const objectiveAndFillQuestions = questions.filter(q => q && [
+          'MCQ', 'TrueFalse', 'MultipleSelect', 'FillInBlank',
+          'ShortAnswer', 'Essay', 'LongAnswer', 'Matching'
+        ].includes(String(q.questionType || '')));
+
+        for (let pageNum = 1; pageNum <= maxPagesVision; pageNum++) {
+          try {
+            const ss = await pdfParser.getScreenshot({ partial: [pageNum], scale: visionScale, imageBuffer: true });
+            const ssPage = ss?.pages?.find(p => p.pageNumber === pageNum);
+            if (!ssPage?.data) continue;
+
+            const pageImageBuffer = Buffer.from(ssPage.data);
+
+            const visionResult = await analyzeScannedPdfPage({
+              imageBuffer: pageImageBuffer,
+              questions: objectiveAndFillQuestions
+            });
+
+            if (visionResult?.answers) {
+              for (const [qNumStr, answerData] of Object.entries(visionResult.answers)) {
+                const qNum = parseInt(qNumStr, 10);
+                if (Number.isNaN(qNum)) continue;
+                // Only take the answer if we haven't already captured it from a previous page
+                if (!allVisionAnswers[qNum]) {
+                  allVisionAnswers[qNum] = answerData;
+                }
+              }
+            }
+          } catch (pageErr) {
+            console.warn(`[Gemini Vision] Failed to analyze page ${pageNum}:`, pageErr.message);
+          }
+        }
+
+        await docVision.destroy();
+
+        // Merge Gemini Vision results into attemptedObjective
+        const objectiveTypeSetVision = new Set(['MCQ', 'TrueFalse', 'MultipleSelect']);
+        const visionObjective = [];
+
+        for (const q of questions) {
+          if (!q) continue;
+          const qNum = q.questionNumber;
+          const visionAnswer = allVisionAnswers[qNum];
+          if (!visionAnswer) continue;
+
+          if (objectiveTypeSetVision.has(String(q.questionType || ''))) {
+            const selected = Array.isArray(visionAnswer.selectedOptions)
+              ? visionAnswer.selectedOptions.map(s => String(s).toUpperCase()).filter(s => /^[A-D]$/.test(s))
+              : [];
+            if (selected.length > 0) {
+              visionObjective.push({ questionNumber: qNum, selectedOptions: selected });
+            }
+          } else if (q.questionType === 'FillInBlank') {
+            // FillInBlank: might have selectedOptions (bubble) or answerText
+            if (Array.isArray(visionAnswer.selectedOptions) && visionAnswer.selectedOptions.length > 0) {
+              const letters = visionAnswer.selectedOptions.map(s => String(s).toUpperCase()).filter(s => /^[A-D]$/.test(s));
+              if (letters.length > 0) {
+                const indices = letters.map(l => l.charCodeAt(0) - 65);
+                q.studentAnswer = { letters, selectedIndices: indices };
+                // Grade
+                const correctIndices = (() => {
+                  if (q.correctAnswer != null) {
+                    try {
+                      const p = typeof q.correctAnswer === 'string' ? JSON.parse(q.correctAnswer) : q.correctAnswer;
+                      if (Array.isArray(p)) return p.map(x => Number(x)).filter(n => !Number.isNaN(n));
+                    } catch {}
+                  }
+                  return q.correctOptionIndex != null ? [Number(q.correctOptionIndex)] : [];
+                })();
+                q.isCorrect = indices.length === correctIndices.length && indices.every((v, i) => v === correctIndices[i]);
+              }
+            } else if (visionAnswer.answerText) {
+              q.studentAnswer = visionAnswer.answerText;
+            }
+          } else if (['ShortAnswer', 'Essay', 'LongAnswer'].includes(String(q.questionType || ''))) {
+            if (visionAnswer.answerText) {
+              q.studentAnswer = visionAnswer.answerText;
+            }
+          } else if (q.questionType === 'Matching') {
+            if (Array.isArray(visionAnswer.matchingAnswers)) {
+              const rightIndices = visionAnswer.matchingAnswers.map(l => {
+                if (typeof l === 'string' && l.trim().length) return l.trim().toUpperCase().charCodeAt(0) - 65;
+                return null;
+              });
+              q.studentAnswer = { selectedRightIndices: rightIndices };
+              // Grade matching
+              let correctPairs = [];
+              try {
+                const parsed = q.correctAnswer != null
+                  ? (typeof q.correctAnswer === 'string' ? JSON.parse(q.correctAnswer) : q.correctAnswer)
+                  : null;
+                if (Array.isArray(parsed)) correctPairs = parsed;
+              } catch {}
+              const correctRightByLeft = {};
+              for (const p of correctPairs) {
+                if (p && p.left != null && p.right != null) correctRightByLeft[Number(p.left)] = Number(p.right);
+              }
+              const leftCount = q.questionMetadata?.leftItems?.length || 0;
+              q.isCorrect = rightIndices.length === leftCount &&
+                rightIndices.every((v, i) => v != null && correctRightByLeft[i] != null && v === correctRightByLeft[i]);
+            }
+          }
+        }
+
+        if (visionObjective.length > 0) {
+          attemptedObjective = visionObjective;
+          objectiveDetectionDebug.geminiVision = { detected: true, answersCount: visionObjective.length };
+          console.log(`[Gemini Vision] Successfully detected ${visionObjective.length} objective answers.`);
+        } else {
+          objectiveDetectionDebug.geminiVision = { detected: false, allAnswersKeys: Object.keys(allVisionAnswers) };
+          console.log('[Gemini Vision] No objective answers detected from vision analysis.');
+        }
+      } catch (visionErr) {
+        console.warn('[Gemini Vision] Fallback failed:', visionErr.message);
+        objectiveDetectionDebug.geminiVision = { error: visionErr.message };
+      }
+    }
+
+    // Objective grading: compare detected selected options vs DB correct answers.
+    // This is required for "grading-compare" (objective portion).
+    const objectiveTypeSet = new Set(['MCQ', 'TrueFalse', 'MultipleSelect']);
+    const attemptedObjectiveMap = new Map((attemptedObjective || []).map((a) => [a.questionNumber, a]));
+
+    const parseIndicesFromRaw = (raw) => {
+      if (raw == null) return null;
+      const asString = typeof raw === 'string' ? raw.trim() : raw;
+      try {
+        const parsed = typeof asString === 'string' ? JSON.parse(asString) : asString;
+        if (Array.isArray(parsed)) return parsed.map((x) => Number(x)).filter((n) => !Number.isNaN(n));
+        if (parsed == null) return null;
+        const n = Number(parsed);
+        return Number.isNaN(n) ? null : [n];
+      } catch {
+        const n = Number(asString);
+        return Number.isNaN(n) ? null : [n];
+      }
+    };
+
+    for (const q of questions) {
+      if (!q || !objectiveTypeSet.has(String(q.questionType || ''))) continue;
+      const detected = attemptedObjectiveMap.get(q.questionNumber);
+      const selectedLetters = detected?.selectedOptions || [];
+      const selectedIndices = selectedLetters
+        .map((l) => (typeof l === 'string' && l.length ? l.charCodeAt(0) - 65 : NaN))
+        .filter((n) => !Number.isNaN(n));
+
+      let isCorrect = null;
+
+      if (q.questionType === 'MCQ' || q.questionType === 'TrueFalse') {
+        const correctIdx = q.correctOptionIndex != null ? Number(q.correctOptionIndex) : null;
+        isCorrect = correctIdx != null && selectedIndices.length === 1 && selectedIndices[0] === correctIdx;
+      } else if (q.questionType === 'MultipleSelect') {
+        const correctFromAnswer = parseIndicesFromRaw(q.correctAnswer);
+        const correctFallback = q.correctOptionIndex != null ? [Number(q.correctOptionIndex)] : null;
+        const correctIndices = (correctFromAnswer && correctFromAnswer.length ? correctFromAnswer : correctFallback) || [];
+
+        const selSorted = [...selectedIndices].sort((a, b) => a - b);
+        const corrSorted = [...correctIndices].sort((a, b) => a - b);
+        isCorrect = selSorted.length === corrSorted.length && selSorted.every((v, idx) => v === corrSorted[idx]);
+      }
+
+      q.studentSelectedOptions = selectedLetters;
+      q.isCorrect = isCorrect;
+    }
+
+    if (Array.isArray(attemptedObjective)) {
+      attemptedObjective = attemptedObjective.map((a) => {
+        const q = questions.find((qq) => qq && qq.questionNumber === a.questionNumber);
+        return { ...a, isCorrect: q?.isCorrect ?? null };
+      });
+    }
+
+    // OCR + grading for scanned templates:
+    // - FillInBlank + Matching graded algorithmically using DB correct answers.
+    // - ShortAnswer/Essay/LongAnswer graded via Gemini AI (existing grading service).
+    const ocrTypeSet = new Set(['FillInBlank', 'Matching', 'ShortAnswer', 'LongAnswer', 'Essay']);
+    const ocrQuestions = (questions || []).filter((q) => q && ocrTypeSet.has(String(q.questionType || '')));
+
+    if (qrAttemptLocation && qrAttemptScale && ocrQuestions.length) {
+      // If student grade wasn't resolved from the PDF text, try resolving it via the QR studentId.
+      if ((!studentGradeName || studentGradeId == null) && qrPayload?.studentId != null) {
+        try {
+          const sid = Number(qrPayload.studentId);
+          if (!Number.isNaN(sid)) {
+            const rows = await executeQuery(
+              `
+                SELECT u.grade_id, g.display_name as grade_display_name
+                FROM users u
+                JOIN grades g ON u.grade_id = g.id
+                WHERE u.id = ?
+                LIMIT 1
+              `,
+              [sid]
+            );
+            if (rows && rows[0]) {
+              studentGradeId = rows[0].grade_id ?? null;
+              studentGradeName = rows[0].grade_display_name ?? null;
+            }
+          }
+        } catch (e) {
+          console.warn('Failed to resolve student grade for AI grading:', e);
+        }
+      }
+
+      // Template constants (offlineAssessmentExport.ts).
+      const pageWidthMm = 210;
+      const marginMm = 12;
+      const contentWidthMm = pageWidthMm - marginMm * 2; // 186
+      const templateAttemptXmm = pageWidthMm - marginMm - 28;
+      const templateAttemptYmm = 7;
+      const templateAttemptSizeMm = 28;
+      const templateQuestionMarkerXmm = marginMm + contentWidthMm - 10; // see renderQuestionBlock()
+      const templateQuestionMarkerMinYmm = 56 + 2;
+      const templateMarkerSizeMm = 8;
+      const roiScale = qrAttemptScale;
+
+      const tl = qrAttemptLocation.topLeftCorner;
+      const tr = qrAttemptLocation.topRightCorner;
+      const bl = qrAttemptLocation.bottomLeftCorner;
+
+      if (tl && tr && bl) {
+        const attemptWidthPx = Math.hypot(tr.x - tl.x, tr.y - tl.y);
+        const attemptHeightPx = Math.hypot(bl.x - tl.x, bl.y - tl.y);
+        const scaleX = attemptWidthPx / templateAttemptSizeMm;
+        const scaleY = attemptHeightPx / templateAttemptSizeMm;
+        const avgScale = (scaleX + scaleY) / 2;
+
+        const markerSizePx = templateMarkerSizeMm * avgScale;
+        const predictedMarkerXpx = tl.x + (templateQuestionMarkerXmm - templateAttemptXmm) * scaleX;
+        const startYpx = tl.y + (templateQuestionMarkerMinYmm - templateAttemptYmm) * scaleY;
+
+        const targetQuestionIds = new Set(
+          ocrQuestions.map((q) => Number(q.questionId)).filter((n) => !Number.isNaN(n))
+        );
+
+        // Render pages once (needed for cropping).
+        const loadingTask = pdfjs.getDocument({ data: new Uint8Array(fileBuffer) });
+        const doc = await loadingTask.promise;
+        const maxPages = Math.min(doc.numPages, 10);
+
+        const pagePngMap = {};
+        for (let pageNum = 1; pageNum <= maxPages; pageNum++) {
+          const ss = await pdfParser.getScreenshot({ partial: [pageNum], scale: roiScale, imageBuffer: true });
+          const ssPage = ss?.pages?.find((p) => p.pageNumber === pageNum);
+          if (!ssPage?.data) continue;
+          pagePngMap[pageNum] = PNG.sync.read(Buffer.from(ssPage.data));
+        }
+
+        // Decode question markers to map block position => questionId.
+        const markerByQuestionId = {};
+        const stepYpx = Math.max(6, Math.round(markerSizePx * 0.35));
+        const cropPadX = Math.round(markerSizePx * 0.25);
+        const cropPadY = Math.round(markerSizePx * 0.25);
+
+        for (let pageNum = 1; pageNum <= maxPages; pageNum++) {
+          const png = pagePngMap[pageNum];
+          if (!png) continue;
+
+          for (
+            let y = Math.max(0, Math.round(startYpx));
+            y < png.height - markerSizePx;
+            y += stepYpx
+          ) {
+            const decoded = tryDecodeQrFromPng(png, {
+              x0: Math.max(0, Math.round(predictedMarkerXpx - cropPadX)),
+              y0: Math.max(0, Math.round(y - cropPadY)),
+              x1: Math.min(png.width, Math.round(predictedMarkerXpx + markerSizePx + cropPadX)),
+              y1: Math.min(png.height, Math.round(y + markerSizePx + cropPadY))
+            });
+
+            if (decoded?.payload?.kind === 'question-marker') {
+              const qid = Number(decoded.payload.questionId);
+              if (targetQuestionIds.has(qid) && decoded.location?.topLeftCorner) {
+                if (!markerByQuestionId[qid]) {
+                  markerByQuestionId[qid] = {
+                    pageNumber: pageNum,
+                    markerTopLeft: decoded.location.topLeftCorner
+                  };
+                }
+              }
+            }
+
+            if (Object.keys(markerByQuestionId).length >= targetQuestionIds.size) break;
+          }
+
+          if (Object.keys(markerByQuestionId).length >= targetQuestionIds.size) break;
+        }
+
+        const parseIndicesFromRaw = (raw) => {
+          if (raw == null) return null;
+          try {
+            if (typeof raw === 'string') {
+              const t = raw.trim();
+              if (!t) return null;
+              const parsed = JSON.parse(t);
+              if (Array.isArray(parsed)) return parsed.map((x) => Number(x)).filter((n) => !Number.isNaN(n));
+              const n = Number(parsed);
+              return Number.isNaN(n) ? null : [n];
+            }
+            if (Array.isArray(raw)) return raw.map((x) => Number(x)).filter((n) => !Number.isNaN(n));
+            const n = Number(raw);
+            return Number.isNaN(n) ? null : [n];
+          } catch {
+            const n = Number(raw);
+            return Number.isNaN(n) ? null : [n];
+          }
+        };
+
+        const cropPngBuffer = (png, x0, y0, w, h) => {
+          const xStart = Math.max(0, Math.round(x0));
+          const yStart = Math.max(0, Math.round(y0));
+          const wClamped = Math.max(1, Math.round(w));
+          const hClamped = Math.max(1, Math.round(h));
+          const outW = Math.min(wClamped, png.width - xStart);
+          const outH = Math.min(hClamped, png.height - yStart);
+          const crop = new PNG({ width: outW, height: outH });
+
+          for (let yy = 0; yy < outH; yy++) {
+            for (let xx = 0; xx < outW; xx++) {
+              const srcIdx = ((yStart + yy) * png.width + (xStart + xx)) * 4;
+              const dstIdx = (yy * outW + xx) * 4;
+              crop.data[dstIdx] = png.data[srcIdx];
+              crop.data[dstIdx + 1] = png.data[srcIdx + 1];
+              crop.data[dstIdx + 2] = png.data[srcIdx + 2];
+              crop.data[dstIdx + 3] = png.data[srcIdx + 3];
+            }
+          }
+
+          return PNG.sync.write(crop);
+        };
+
+        const normalizeText = (s) =>
+          String(s || '')
+            .toLowerCase()
+            .replace(/[^a-z0-9\s]/g, ' ')
+            .replace(/\s+/g, ' ')
+            .trim();
+
+        // OCR each question and grade.
+        for (const q of ocrQuestions) {
+          const qid = Number(q.questionId);
+          const markerInfo = markerByQuestionId[qid];
+          if (!markerInfo) continue;
+
+          const png = pagePngMap[markerInfo.pageNumber];
+          if (!png) continue;
+
+          const markerXpx = markerInfo.markerTopLeft.x;
+          const markerYpx = markerInfo.markerTopLeft.y;
+
+          // Common letters mapping.
+          const letterToIndex = (letter) =>
+            typeof letter === 'string' && letter.trim().length
+              ? letter.trim().toUpperCase().charCodeAt(0) - 65
+              : NaN;
+
+          if (q.questionType === 'FillInBlank') {
+            const blanks = Array.isArray(q.questionMetadata?.blanks) ? q.questionMetadata.blanks : [];
+            const blankCount = blanks.length ? blanks.length : 1;
+            const extractedLetters = [];
+
+            for (let bi = 0; bi < blankCount; bi++) {
+              const blank = blanks[bi] || { options: [] };
+              const options = Array.isArray(blank.options) ? blank.options : [];
+
+              const blankBoxXpx = markerXpx + ((marginMm + 10) - templateQuestionMarkerXmm) * scaleX; // xMm=margin+10
+              const blankBoxTopYpx = markerYpx + (-1 + bi * 10) * scaleY; // box y = y+1, marker = y+2 => -1
+              const blankBoxWpx = 46 * scaleX;
+              const blankBoxHpx = 7 * scaleY;
+
+              const pad = Math.max(2, Math.round(1 * avgScale / 2));
+              const buf = cropPngBuffer(png, blankBoxXpx + pad, blankBoxTopYpx + pad, blankBoxWpx - pad * 2, blankBoxHpx - pad * 2);
+
+              const optionLines = options
+                .map((opt, i) => `${String.fromCharCode(65 + i)}: ${String(opt)}`)
+                .join('\n');
+
+              const prompt = `Read the handwritten answer inside the box.
+Return ONLY JSON: {"letter":"A"} where the letter corresponds to the correct option from the list below.
+If handwriting is unreadable, return {"letter":null}.
+
+Options:
+${optionLines || '(no options provided)'}
+`;
+
+              try {
+                const ocr = await ollamaVisionChat({ prompt, imageBuffer: buf });
+                const letter = ocr?.json?.letter ?? null;
+                extractedLetters.push(letter);
+              } catch {
+                extractedLetters.push(null);
+              }
+            }
+
+            const selectedIndices = extractedLetters.map((ltr) => {
+              const idx = letterToIndex(ltr);
+              return Number.isFinite(idx) && idx >= 0 ? idx : null;
+            });
+
+            const correctIndices = parseIndicesFromRaw(q.correctAnswer) || (q.correctOptionIndex != null ? [Number(q.correctOptionIndex)] : []);
+            const allAnswered = selectedIndices.every((x) => x != null);
+            const isCorrect = allAnswered && selectedIndices.length === correctIndices.length && selectedIndices.every((v, i) => v === correctIndices[i]);
+
+            q.studentAnswer = { letters: extractedLetters, selectedIndices };
+            q.isCorrect = isCorrect;
+          } else if (q.questionType === 'Matching') {
+            const leftItems = Array.isArray(q.questionMetadata?.leftItems) ? q.questionMetadata.leftItems : [];
+            const rightItems = Array.isArray(q.questionMetadata?.rightItems) ? q.questionMetadata.rightItems : [];
+            const leftCount = leftItems.length || 0;
+            const rightCount = rightItems.length || 0;
+            const maxRightLabel = Math.max(0, rightCount - 1);
+
+            const selectedRightIndices = [];
+            for (let li = 0; li < leftCount; li++) {
+              const boxXpx = markerXpx + ((marginMm + 76) - templateQuestionMarkerXmm) * scaleX; // xMm=margin+76
+              const boxTopYpx = markerYpx + (5 + li * 9) * scaleY; // derived from template
+              const boxWpx = 10 * scaleX;
+              const boxHpx = 7 * scaleY;
+
+              const pad = Math.max(2, Math.round(1 * avgScale / 2));
+              const buf = cropPngBuffer(png, boxXpx + pad, boxTopYpx + pad, boxWpx - pad * 2, boxHpx - pad * 2);
+
+              const prompt = `Identify the single uppercase letter written in this matching box.
+Return ONLY JSON: {"letter":"A"}.
+The letter must be one of: ${Array.from({ length: maxRightLabel + 1 }, (_, i) => String.fromCharCode(65 + i)).join(', ')}.
+If unreadable, return {"letter":null}.`;
+
+              try {
+                const ocr = await ollamaVisionChat({ prompt, imageBuffer: buf });
+                const letter = ocr?.json?.letter ?? null;
+                selectedRightIndices.push(Number.isFinite(letterToIndex(letter)) ? letterToIndex(letter) : null);
+              } catch {
+                selectedRightIndices.push(null);
+              }
+            }
+
+            // Grade with correct pairs from DB.
+            let correctPairs = [];
+            const parsed = (() => {
+              if (q.correctAnswer == null) return null;
+              try {
+                return typeof q.correctAnswer === 'string' ? JSON.parse(q.correctAnswer) : q.correctAnswer;
+              } catch {
+                return null;
+              }
+            })();
+            if (Array.isArray(parsed)) correctPairs = parsed;
+
+            const correctRightByLeft = {};
+            for (const p of correctPairs) {
+              if (p && p.left != null && p.right != null) correctRightByLeft[Number(p.left)] = Number(p.right);
+            }
+
+            const isCorrect =
+              selectedRightIndices.length === leftCount &&
+              selectedRightIndices.every((v, i) => v != null && correctRightByLeft[i] != null && v === correctRightByLeft[i]);
+
+            q.studentAnswer = { selectedRightIndices };
+            q.isCorrect = isCorrect;
+          } else if (['ShortAnswer', 'LongAnswer', 'Essay'].includes(String(q.questionType || ''))) {
+            const boxHeightMm = q.questionType === 'ShortAnswer' ? 28 : 60;
+            const boxXpx = markerXpx + ((marginMm + 3) - templateQuestionMarkerXmm) * scaleX; // xMm=margin+3
+            const boxYpx = markerYpx; // y+2 == marker top
+            const boxWpx = (contentWidthMm - 6) * scaleX;
+            const boxHpx = boxHeightMm * scaleY;
+
+            const pad = Math.max(2, Math.round(1 * avgScale / 2));
+            const buf = cropPngBuffer(png, boxXpx + pad, boxYpx + pad, boxWpx - pad * 2, boxHpx - pad * 2);
+
+            const prompt = `Transcribe the handwritten answer inside this box.
+Return plain text only. Keep line breaks if present. Do not include any extra commentary.`;
+
+            let extractedText = '';
+            try {
+              const ocr = await ollamaVisionChat({ prompt, imageBuffer: buf });
+              extractedText = String(ocr?.rawText || '').trim();
+              // If model returned a JSON wrapper, prefer json if available.
+              if (ocr?.json && typeof ocr.json === 'string') extractedText = ocr.json.trim();
+              // Remove any JSON-like braces if present.
+              extractedText = extractedText.replace(/^\{[\s\S]*\}$/, '').trim() || extractedText;
+            } catch {
+              extractedText = '';
+            }
+
+            q.studentAnswer = extractedText;
+
+            let isCorrect = null;
+            let reason = null;
+            try {
+              const dokLevel = q.dokLevel != null ? Number(q.dokLevel) : null;
+              const description =
+                (typeof q.questionMetadata === 'object' && q.questionMetadata)
+                  ? String(q.questionMetadata?.description || '')
+                  : '';
+
+              if (dokLevel && dokLevel >= 1 && dokLevel <= 4) {
+                const gradeLevel = studentGradeName || 'Unknown';
+                const gradeId = studentGradeId != null ? Number(studentGradeId) : null;
+                const ai = await gradeAnswerWithAI({
+                  questionText: q.questionText || '',
+                  dokLevel,
+                  description,
+                  studentResponse: extractedText,
+                  gradeLevel,
+                  gradeId
+                });
+
+                isCorrect = ai?.correct === 1 ? true : false;
+                reason = ai?.reason || null;
+              }
+            } catch (e) {
+              reason = `AI grading failed: ${e?.message || String(e)}`;
+              isCorrect = null;
+            }
+
+            q.isCorrect = isCorrect;
+            q.aiReason = reason;
+          }
+        }
+      }
+    }
+
+    return res.json({
+      assessmentTitle: qrPayload?.assessmentTitle || title,
+      studentName: qrPayload?.studentId ? `${studentName || 'Unknown'}` : (studentName || null),
+      attemptId: qrPayload?.attemptCode || attemptId || null,
+      questionIds: questionIds || [],
+      questions,
+      attemptedObjective,
+      debug: {
+        qrDecoded: Boolean(qrPayload && qrPayload.attemptCode),
+        usedQuestionIds: Boolean(questionIds && questionIds.length),
+        questionIdsCount: questionIds ? questionIds.length : 0,
+        questionsCount: questions.length,
+        attemptedObjectiveCount: attemptedObjective.length,
+        objectiveDetection: objectiveDetectionDebug
+      }
+    });
+  } catch (error) {
+    console.error('Error parsing offline assessment PDF:', error);
+    return res.status(500).json({ error: 'Failed to parse offline assessment PDF', code: 'OFFLINE_PDF_PARSE_ERROR' });
+  } finally {
+    // multer diskStorage file cleanup happens here if we can locate req.file.path
+    try {
+      if (req.file?.path) {
+        await fs.promises.unlink(req.file.path);
+      }
+    } catch {
+      // Ignore cleanup errors.
+    }
   }
 };
 
