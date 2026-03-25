@@ -4098,6 +4098,7 @@ export const getStudentsRoster = async (req, res) => {
   try {
     const schoolIdsParam = req.query.schoolIds;
     const gradeIdsParam = req.query.gradeIds;
+    const qParam = req.query.q;
     const schoolIds = [];
     if (schoolIdsParam) {
       const arr = Array.isArray(schoolIdsParam) ? schoolIdsParam : String(schoolIdsParam).split(',');
@@ -4141,6 +4142,18 @@ export const getStudentsRoster = async (req, res) => {
     if (gradeIds.length > 0) {
       sql += ` AND u.grade_id IN (${gradeIds.map(() => '?').join(',')})`;
       params.push(...gradeIds);
+    }
+
+    if (qParam && String(qParam).trim()) {
+      const rawQ = String(qParam).trim().replace(/^@/, '');
+      const likeQ = `%${rawQ}%`;
+      sql += ` AND (
+        u.username LIKE ?
+        OR u.first_name LIKE ?
+        OR u.last_name LIKE ?
+        OR s.name LIKE ?
+      )`;
+      params.push(likeQ, likeQ, likeQ, likeQ);
     }
     sql += ` ORDER BY u.first_name, u.last_name, u.username`;
 
