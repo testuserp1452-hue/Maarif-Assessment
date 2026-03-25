@@ -239,7 +239,24 @@ const buildQuestionMarkerPayload = (
   assignmentId: metadata.assignmentId || null,
   studentId: student.id,
   questionId: question.id,
-  questionNumber
+  questionNumber,
+  questionType: question.questionType || null,
+  expectedObjectiveCount:
+    question.questionType === 'TrueFalse'
+      ? 2
+      : (question.questionType === 'MCQ' || question.questionType === 'MultipleSelect')
+        ? 4
+        : null,
+  templateHints: {
+    // offlineAssessmentExport uses jsPDF 'a4' with mm units:
+    // - attempt QR at (pageWidth - margin - 28, 7)
+    // - question marker QR at (margin + contentWidth - 10, y + 2)
+    // - objective option bubble baseline ('O') at (margin + 4, y + 4.5)
+    bubbleOffsetXmmFromMarker: -172, // (margin + 4) - (margin + contentWidth - 10) for a4, margin=12
+    bubbleOffsetYmmFromMarker: 2.5, // (y + 4.5) - (y + 2)
+    optionStepYmm: 7, // y += 7 in renderQuestionBlock()
+    markerSizeMm: 8
+  }
 });
 
 const renderQuestionBlock = async (

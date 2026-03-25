@@ -1618,6 +1618,15 @@ export const teacherDashboardAPI = {
     }
     const response = await api.get(`/teacher/questions/${subjectId}?${params}`);
     return response.data;
+  },
+
+  parseOfflineAssessmentPdf: async (file: File) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    const response = await api.post('/teacher/offline-assessments/parse', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' }
+    });
+    return response.data;
   }
 };
 
@@ -1965,10 +1974,11 @@ export const studentsAPI = {
   },
 
   /** Single request for student roster; optional schoolIds/gradeIds arrays (empty = all). */
-  getRoster: async (filters?: { schoolIds?: number[]; gradeIds?: number[] }) => {
+  getRoster: async (filters?: { schoolIds?: number[]; gradeIds?: number[]; q?: string }) => {
     const params = new URLSearchParams();
     if (filters?.schoolIds?.length) params.set('schoolIds', filters.schoolIds.join(','));
     if (filters?.gradeIds?.length) params.set('gradeIds', filters.gradeIds.join(','));
+    if (filters?.q?.trim()) params.set('q', filters.q.trim());
     const q = params.toString();
     const response = await api.get(`/admin/students/roster${q ? `?${q}` : ''}`);
     return response.data;

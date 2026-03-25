@@ -369,6 +369,7 @@ const CreateAssessmentPage: React.FC = () => {
   const [subjects, setSubjects] = useState<Subject[]>([]);
   const [schools, setSchools] = useState<School[]>([]);
   const [loading, setLoading] = useState(true);
+  const [studentsLoading, setStudentsLoading] = useState(false);
   
   // Form data
   const [generalData, setGeneralData] = useState<GeneralFormData>({
@@ -515,6 +516,8 @@ const CreateAssessmentPage: React.FC = () => {
 
   // Filter students based on search query and selected schools/grades
   useEffect(() => {
+    // When admin in Assign step, we fetch server-scoped roster (optionally with q), so don't override it here.
+    if (!isTeacherMode && currentStep === 'assign') return;
     let filtered = students;
 
     // Always filter by the grade selected in General Settings
@@ -540,6 +543,38 @@ const CreateAssessmentPage: React.FC = () => {
 
     setFilteredStudents(filtered);
   }, [studentSearchQuery, assignData.selectedSchools, assignData.selectedGrades, students, generalData.gradeId]);
+
+  // Server-scoped roster fetch (fixes "limit stuck" + makes search actually work within the selected school/grade).
+  useEffect(() => {
+    const fetchRoster = async () => {
+      // Only apply server-scoped fetching for admin Assign step.
+      if (isTeacherMode) return;
+      if (currentStep !== 'assign') return;
+      if (!generalData.gradeId) return;
+
+      const schoolIds = assignData.selectedSchools.length ? assignData.selectedSchools : undefined;
+      const gradeIds = assignData.selectedGrades.length ? assignData.selectedGrades : [generalData.gradeId];
+      const q = studentSearchQuery.trim() ? studentSearchQuery.trim().replace(/^@/, '') : undefined;
+
+      setStudentsLoading(true);
+      try {
+        const roster = await studentsAPI.getRoster({ schoolIds, gradeIds, q });
+        const rosterList = Array.isArray(roster) ? roster : (roster?.students || []);
+        setStudents(rosterList);
+        setFilteredStudents(rosterList);
+      } catch (e) {
+        console.error('Error fetching roster:', e);
+        setStudents([]);
+        setFilteredStudents([]);
+      } finally {
+        setStudentsLoading(false);
+      }
+    };
+
+    // Debounce search so we don't call the API on every keystroke.
+    const timer = window.setTimeout(fetchRoster, 250);
+    return () => window.clearTimeout(timer);
+  }, [currentStep, isTeacherMode, assignData.selectedSchools, assignData.selectedGrades, generalData.gradeId, studentSearchQuery]);
 
   const loadData = async () => {
     try {
@@ -4020,7 +4055,9 @@ const CreateAssessmentPage: React.FC = () => {
 
                       {/* Student List */}
                       <div className="max-h-64 overflow-y-auto space-y-2">
-                        {filteredStudents.length === 0 ? (
+                        {studentsLoading ? (
+                          <p className="text-sm text-gray-500 text-center py-4">Loading students...</p>
+                        ) : filteredStudents.length === 0 ? (
                           <p className="text-sm text-gray-500 text-center py-4">
                             {studentSearchQuery ? 'No students found matching your search' : 'No students available'}
                           </p>

@@ -3711,3 +3711,142 @@ RULES:
     return '';
   }
 }
+
+/**
+ * Analyze a scanned PDF page image using Gemini Vision to extract student answers.
+ * Detects filled bubbles (MCQ/TrueFalse/MultipleSelect/FillInBlank) and reads handwritten text.
+ * @param {Object} params
+ * @param {Buffer} params.imageBuffer - PNG image buffer of the rendered PDF page
+ * @param {Array} params.questions - Array of question objects with questionNumber, questionType, options, questionMetadata
+ * @returns {Promise<{answers: Object}>} - Map of questionNumber -> extracted answer data
+ */
+export async function analyzeScannedPdfPage({ imageBuffer, questions }) {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey || !apiKey.trim()) {
+    throw new Error('GEMINI_API_KEY is not configured');
+  }
+
+  const genAI = new GoogleGenerativeAI(apiKey);
+
+  // Build question context for the prompt
+  const questionDescriptions = questions.map(q => {
+    const qNum = q.questionNumber;
+    const qType = q.questionType || 'MCQ';
+    let desc = `Q${qNum} (${qType})`;
+    if (['MCQ', 'TrueFalse', 'MultipleSelect'].includes(qType)) {
+      const opts = Array.isArray(q.options) && q.options.length > 0
+        ? q.options
+        : (qType === 'TrueFalse' ? ['True', 'False'] : ['A', 'B', 'C', 'D']);
+      desc += `: Options are ${opts.map((o, i) => `${String.fromCharCode(65 + i)}. ${o}`).join(', ')}`;
+      if (qType === 'MultipleSelect') desc += ' (multiple selections allowed)';
+    } else if (qType === 'FillInBlank') {
+      const blanks = q.questionMetadata?.blanks;
+      if (Array.isArray(blanks) && blanks.length > 0) {
+        const blankOpts = blanks.map((b, bi) => {
+          const opts = Array.isArray(b.options) ? b.options : [];
+          return `Blank ${bi + 1}: ${opts.map((o, i) => `${String.fromCharCode(65 + i)}. ${o}`).join(', ')}`;
+        }).join('; ');
+        desc += `: ${blankOpts}`;
+      }
+    } else if (qType === 'Matching') {
+      desc += ': Look for letters written in matching boxes';
+    } else if (['ShortAnswer', 'Essay', 'LongAnswer'].includes(qType)) {
+      desc += ': Read the handwritten text in the answer box';
+    }
+    return desc;
+  }).join('\n');
+
+  const prompt = `You are analyzing a scanned exam sheet image. Extract the student's answers for each question visible on this page.
+
+QUESTIONS ON THIS PAGE:
+${questionDescriptions}
+
+INSTRUCTIONS:
+1. For multiple choice questions (MCQ, TrueFalse): Look at the circular bubbles next to each option. A FILLED (dark/inked) circle means selected. An EMPTY circle (just outline) means not selected. Return the LETTER (A, B, C, or D) of each selected option.
+2. For MultipleSelect questions: Multiple bubbles may be filled. Return ALL selected option letters.
+3. For TrueFalse questions: Options are A=True, B=False. Return whichever is filled.
+4. For FillInBlank questions: Look at option bubbles OR handwritten text. If bubbles exist, return the selected letter. If text box, return the written text.
+5. For ShortAnswer/Essay/LongAnswer: Read the handwritten text inside the answer box and transcribe it exactly as written.
+6. For Matching questions: Read the letters written in the matching boxes for each left item.
+
+CRITICAL RULES:
+- Only mark a bubble as selected if it is clearly FILLED/DARK (has ink inside), not just outlined.
+- Compare all bubbles in the same question before deciding which are filled.
+- If you cannot determine an answer, use an empty array for selectedOptions or empty string for answerText.
+- Be conservative: only mark selections you are confident about.
+
+RESPOND WITH ONLY valid JSON in this exact format (no markdown, no explanation):
+{
+  "answers": {
+    "1": { "selectedOptions": ["B", "D"] },
+    "2": { "selectedOptions": ["A"] },
+    "6": { "answerText": "small" },
+    "8": { "answerText": "handwritten text here" },
+    "12": { "matchingAnswers": ["A", "B", "C"] }
+  }
+}
+
+For each question number:
+- MCQ/TrueFalse/MultipleSelect/FillInBlank with bubbles: use "selectedOptions" with array of letters
+- FillInBlank with text/ShortAnswer/Essay/LongAnswer: use "answerText" with transcribed text
+- Matching: use "matchingAnswers" with array of letters for each left item in order
+
+Only include questions that are VISIBLE on this page. If a question is not visible, do not include it.`;
+
+  const imageBase64 = imageBuffer.toString('base64');
+
+  const imagePart = {
+    inlineData: {
+      data: imageBase64,
+      mimeType: 'image/png'
+    }
+  };
+
+  const textPart = { text: prompt };
+
+  // Try models with vision support
+  const modelsToTry = ['gemini-2.5-flash-lite', 'gemini-1.5-pro', 'gemini-1.5-flash', 'gemini-2.0-flash'];
+  let text = null;
+
+  for (const modelName of modelsToTry) {
+    try {
+      const model = genAI.getGenerativeModel({ model: modelName });
+      const result = await model.generateContent([textPart, imagePart]);
+      const response = await result.response;
+      text = response.text();
+      if (text) break;
+    } catch (e) {
+      console.warn(`Gemini Vision model ${modelName} failed:`, e.message);
+      if (!e.message?.includes('not found') && !e.message?.includes('404') && !e.message?.includes('not supported')) {
+        // Non-model-availability error, might be rate limit etc - still try next model
+        continue;
+      }
+    }
+  }
+
+  if (!text) {
+    throw new Error('All Gemini Vision models failed. Check API key and model access.');
+  }
+
+  // Parse the JSON response
+  let jsonText = (text || '').trim();
+  jsonText = jsonText.replace(/```json\n?/g, '').replace(/```\n?/g, '');
+  const objMatch = jsonText.match(/\{[\s\S]*\}/);
+  if (objMatch) jsonText = objMatch[0];
+
+  try {
+    const parsed = JSON.parse(jsonText);
+    return parsed;
+  } catch (e) {
+    console.error('Gemini Vision response parse error:', e);
+    console.error('Raw response (first 500 chars):', (text || '').substring(0, 500));
+    // Try to extract partial results
+    const extracted = extractFirstJsonObject(jsonText);
+    if (extracted && extracted !== jsonText) {
+      try {
+        return JSON.parse(extracted);
+      } catch { /* fall through */ }
+    }
+    return { answers: {} };
+  }
+}
