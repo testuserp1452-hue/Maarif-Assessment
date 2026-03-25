@@ -1847,10 +1847,11 @@ export const studentsAPI = {
   },
 
   /** Single request for student roster; optional schoolIds/gradeIds arrays (empty = all). */
-  getRoster: async (filters?: { schoolIds?: number[]; gradeIds?: number[] }) => {
+  getRoster: async (filters?: { schoolIds?: number[]; gradeIds?: number[]; q?: string }) => {
     const params = new URLSearchParams();
     if (filters?.schoolIds?.length) params.set('schoolIds', filters.schoolIds.join(','));
     if (filters?.gradeIds?.length) params.set('gradeIds', filters.gradeIds.join(','));
+    if (filters?.q?.trim()) params.set('q', filters.q.trim());
     const q = params.toString();
     const response = await api.get(`/admin/students/roster${q ? `?${q}` : ''}`);
     return response.data;
