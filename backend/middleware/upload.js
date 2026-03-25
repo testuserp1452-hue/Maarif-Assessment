@@ -48,7 +48,8 @@ const fileFilter = (req, file, cb) => {
   const allowedMimes = {
     image: ['image/jpeg', 'image/jpg', 'image/png', 'image/gif', 'image/webp', 'image/svg+xml'],
     video: ['video/mp4', 'video/webm', 'video/ogg', 'video/quicktime'],
-    audio: ['audio/mpeg', 'audio/mp3', 'audio/wav', 'audio/ogg', 'audio/webm']
+    audio: ['audio/mpeg', 'audio/mp3', 'audio/wav', 'audio/ogg', 'audio/webm'],
+    application: ['application/pdf']
   };
   
   const fileType = file.mimetype.split('/')[0];

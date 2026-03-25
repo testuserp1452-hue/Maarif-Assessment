@@ -1500,6 +1500,15 @@ export const teacherDashboardAPI = {
     }
     const response = await api.get(`/teacher/questions/${subjectId}?${params}`);
     return response.data;
+  },
+
+  parseOfflineAssessmentPdf: async (file: File) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    const response = await api.post('/teacher/offline-assessments/parse', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' }
+    });
+    return response.data;
   }
 };
 
