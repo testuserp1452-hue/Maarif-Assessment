@@ -14,6 +14,9 @@ type ParsedOfflineAssessment = {
     questionText?: string;
     options?: string[];
     questionMetadata?: any;
+    studentAnswer?: any;
+    isCorrect?: boolean | null;
+    aiReason?: string | null;
   }>;
   debug?: {
     qrDecoded: boolean;
@@ -21,30 +24,8 @@ type ParsedOfflineAssessment = {
     questionIdsCount: number;
     questionsCount: number;
     attemptedObjectiveCount?: number;
-    bubbleCandidatesSample?: Array<{
-      q: number;
-      x: number;
-      y: number;
-      fillScore: number;
-      isFilled: boolean;
-      bubblesCountHint: any;
-    }>;
   };
-  attemptedObjective?: Array<{
-    questionNumber: number;
-    selectedOptions: string[];
-    bubbleCount?: number;
-    debugBubbles?: Array<{
-      idx: number;
-      mappedLetter: string | null;
-      tokenLetter: string | null;
-      x: number;
-      y: number;
-      fillScore: number;
-      isFilled: boolean;
-      selected: boolean;
-    }>;
-  }>;
+  attemptedObjective?: Array<{ questionNumber: number; selectedOptions: string[]; isCorrect?: boolean | null }>;
 };
 
 const OfflineAssessmentsPage: React.FC = () => {
@@ -52,6 +33,7 @@ const OfflineAssessmentsPage: React.FC = () => {
   const [parsing, setParsing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<ParsedOfflineAssessment | null>(null);
+  const [showDebug, setShowDebug] = useState(false);
 
   const fileName = useMemo(() => file?.name || '', [file]);
 
@@ -174,7 +156,7 @@ const OfflineAssessmentsPage: React.FC = () => {
 
         {error && <div className="mt-4 text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg p-3">{error}</div>}
 
-        {result && (
+            {result && (
           <div className="mt-6">
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <div className="p-3 border border-gray-200 rounded-lg">
@@ -196,11 +178,18 @@ const OfflineAssessmentsPage: React.FC = () => {
                 QR: {result.debug.qrDecoded ? 'decoded' : 'not decoded'} • QIDs: {result.debug.questionIdsCount} • Questions: {result.debug.questionsCount} • Attempted(obj): {result.debug.attemptedObjectiveCount ?? 0}
               </div>
             )}
-            {result.debug?.bubbleCandidatesSample?.length ? (
-              <div className="mt-1 text-[11px] text-gray-500">
-                bubble sample: {result.debug.bubbleCandidatesSample.map((b) => `Q${b.q}:${b.isFilled ? '1' : '0'}(${b.fillScore.toFixed(3)})`).join(' ')}
-              </div>
-            ) : null}
+
+                <div className="mt-2 flex items-center gap-2">
+                  <input
+                    id="debug"
+                    type="checkbox"
+                    checked={showDebug}
+                    onChange={(e) => setShowDebug(e.target.checked)}
+                  />
+                  <label htmlFor="debug" className="text-sm text-gray-600 select-none">
+                    Show debug details
+                  </label>
+                </div>
 
             <div className="mt-5">
               <h3 className="font-semibold text-gray-900 mb-3">Questions</h3>
@@ -213,32 +202,41 @@ const OfflineAssessmentsPage: React.FC = () => {
                       <div className="flex items-center justify-between gap-3 mb-2">
                         <div className="text-sm font-semibold text-gray-900">Q{q.questionNumber}</div>
                         {(() => {
-                          const ao = result.attemptedObjective?.find(a => a.questionNumber === q.questionNumber);
-                          const selected = ao?.selectedOptions || [];
-                          const bubbles = ao?.bubbleCount ?? 0;
-                          if (selected.length) {
+                          const attempted = result.attemptedObjective?.find(a => a.questionNumber === q.questionNumber);
+                          const selected = attempted?.selectedOptions || [];
+                          const isObj = q.questionType ? ['MCQ', 'TrueFalse', 'MultipleSelect'].includes(q.questionType) : false;
+                          if (!isObj) return null;
+
+                          if (selected.length > 0) {
+                            const status =
+                              attempted?.isCorrect === true
+                                ? 'Correct'
+                                : attempted?.isCorrect === false
+                                  ? 'Incorrect'
+                                  : null;
+
+                            const statusClass =
+                              status === 'Correct'
+                                ? 'bg-green-50 text-green-700 border-green-200'
+                                : status === 'Incorrect'
+                                  ? 'bg-red-50 text-red-700 border-red-200'
+                                  : 'bg-blue-50 text-blue-700 border-blue-200';
+
                             return (
-                              <div className="text-xs px-2 py-1 rounded-full bg-blue-50 text-blue-700 border border-blue-200">
-                                Selected: {selected.join(', ')} • bubbles: {bubbles}
+                              <div className={`text-xs px-2 py-1 rounded-full border ${statusClass}`}>
+                                Selected: {selected.join(', ')}
+                                {status ? ` • ${status}` : ''}
                               </div>
                             );
                           }
-                          return <div className="text-xs text-gray-400">Selected: — • bubbles: {bubbles}</div>;
+
+                          if (attempted?.isCorrect === false) {
+                            return <div className="text-xs px-2 py-1 rounded-full border bg-red-50 text-red-700 border-red-200">Incorrect</div>;
+                          }
+
+                          return <div className="text-xs text-gray-400">Selected: —</div>;
                         })()}
                       </div>
-                      {(() => {
-                        const ao = result.attemptedObjective?.find(a => a.questionNumber === q.questionNumber);
-                        const dbg = ao?.debugBubbles;
-                        if (!dbg || dbg.length === 0) return null;
-                        return (
-                          <div className="text-[11px] text-gray-500 mt-1">
-                            Detection: {dbg.map((b) => {
-                              const letter = b.tokenLetter || b.mappedLetter || '?';
-                              return `${letter}:${b.fillScore.toFixed(3)}:${b.isFilled ? 'filled' : 'empty'}${b.selected ? ':selected' : ''}`;
-                            }).join(' ')}
-                          </div>
-                        );
-                      })()}
                       <div className="text-sm text-gray-700">
                         {renderRichText(q.questionText || '')}
                       </div>
@@ -253,6 +251,34 @@ const OfflineAssessmentsPage: React.FC = () => {
                               </div>
                             ))}
                           </div>
+                        </div>
+                      )}
+
+                      {showDebug && q.studentAnswer != null && (
+                        <div className="mt-3">
+                          <div className="text-xs text-gray-500 mb-1">OCR / Extracted</div>
+                          <div className="text-sm text-gray-800 font-mono whitespace-pre-wrap break-words">
+                            {typeof q.studentAnswer === 'string'
+                              ? q.studentAnswer
+                              : JSON.stringify(q.studentAnswer, null, 2)}
+                          </div>
+                        </div>
+                      )}
+
+                      {q.isCorrect != null && showDebug && (
+                        <div className="mt-2">
+                          <div
+                            className={
+                              q.isCorrect
+                                ? 'text-xs px-2 py-1 rounded-full border bg-green-50 text-green-700 border-green-200 inline-block'
+                                : 'text-xs px-2 py-1 rounded-full border bg-red-50 text-red-700 border-red-200 inline-block'
+                            }
+                          >
+                            {q.isCorrect ? 'Graded: Correct' : 'Graded: Incorrect'}
+                          </div>
+                          {q.aiReason && (
+                            <div className="mt-1 text-xs text-gray-600 whitespace-pre-wrap">{q.aiReason}</div>
+                          )}
                         </div>
                       )}
                     </div>
