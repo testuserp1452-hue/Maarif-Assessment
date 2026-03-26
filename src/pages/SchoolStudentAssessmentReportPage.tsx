@@ -106,6 +106,11 @@ const SchoolStudentAssessmentReportPage: React.FC = () => {
         }`.trim()
       : assessment?.student?.username;
 
+  const computedScore =
+    assessment && Number(assessment.totalQuestions) > 0
+      ? Math.round((Number(assessment.correctAnswers || 0) / Number(assessment.totalQuestions)) * 100)
+      : null;
+
   const breadcrumbStudentLabel = (studentName || '').trim() || `Student #${studentId || ''}`.trim();
 
   const breadcrumbItems = (() => {
@@ -260,7 +265,7 @@ const SchoolStudentAssessmentReportPage: React.FC = () => {
                         Score
                       </p>
                       <p className="text-2xl font-semibold text-gray-900">
-                        {assessment.growthMetricScore ?? '—'}
+                        {computedScore ?? assessment.growthMetricScore ?? '—'}
                       </p>
                       <p className="text-xs text-gray-500 mt-1">
                         Correct {assessment.correctAnswers} of{' '}

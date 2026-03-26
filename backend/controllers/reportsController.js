@@ -353,7 +353,9 @@ export async function getParticipation(req, res) {
     // Assigned per grade: assignment_students count for that grade (within subject filter)
     const assignedByGrade = await executeQuery(
       `
-      SELECT u.grade_id AS gradeId, COUNT(*) AS assigned
+      SELECT
+        u.grade_id AS gradeId,
+        COUNT(DISTINCT CONCAT(ast.assignment_id, '-', ast.student_id)) AS assigned
       FROM assignment_students ast
       JOIN users u ON u.id = ast.student_id
       JOIN assignments asg ON asg.id = ast.assignment_id
@@ -702,7 +704,9 @@ export async function getGradeWiseSummary(req, res) {
     // Assigned vs completed (assignment-backed) per grade (used for completion/participation as "completed / assigned")
     const assignedByGrade = await executeQuery(
       `
-      SELECT u.grade_id AS gradeId, COUNT(*) AS assigned
+      SELECT
+        u.grade_id AS gradeId,
+        COUNT(DISTINCT CONCAT(ast.assignment_id, '-', ast.student_id)) AS assigned
       FROM assignment_students ast
       JOIN users u ON u.id = ast.student_id
       JOIN assignments asg ON asg.id = ast.assignment_id
@@ -731,7 +735,9 @@ export async function getGradeWiseSummary(req, res) {
 
     const completedAssignedByGrade = await executeQuery(
       `
-      SELECT u.grade_id AS gradeId, COUNT(*) AS completed
+      SELECT
+        u.grade_id AS gradeId,
+        COUNT(DISTINCT CONCAT(a.assignment_id, '-', a.student_id)) AS completed
       FROM assessments a
       JOIN users u ON u.id = a.student_id
       WHERE u.role='student' AND u.school_id = ?

@@ -59,24 +59,68 @@ const COLORS = {
   slate: '#64748b'
 };
 
-function clamp(n: number, lo: number, hi: number) {
-  return Math.max(lo, Math.min(hi, n));
+function gradeOrderFromName(name?: string | null): number {
+  const s = String(name || '');
+  const m = s.match(/grade\s*(\d+)/i);
+  if (!m) return Number.POSITIVE_INFINITY;
+  const n = Number(m[1]);
+  return Number.isFinite(n) ? n : Number.POSITIVE_INFINITY;
+}
+
+function GradeTrendTooltip({
+  active,
+  payload,
+  label,
+  trendMetric
+}: {
+  active?: boolean;
+  payload?: any[];
+  label?: any;
+  trendMetric: 'score' | 'participation' | 'growth';
+}) {
+  if (!active || !payload || payload.length === 0) return null;
+
+  // Limit tooltip height; allow scroll for many grades.
+  // Tooltip labels are stored in payload items under `payload` and the dataKey keys (g<gradeId>).
+  const items = payload
+    .filter(Boolean)
+    .map((p) => {
+      const dataKey = p.dataKey as string;
+      const keyMatch = /^g(\d+)$/.exec(dataKey || '');
+      const gradeId = keyMatch ? Number(keyMatch[1]) : null;
+      const value = p.payload?.[dataKey] ?? p.value;
+      return { gradeId, value };
+    })
+    .filter((x) => x.gradeId != null);
+
+  return (
+    <div
+      className="bg-white border border-gray-200 rounded-lg shadow-sm px-3 py-2"
+      style={{ overflowY: 'visible', maxHeight: 9999 }}
+    >
+      {label != null && <div className="text-xs font-semibold text-gray-900 mb-2">{label}</div>}
+      <div className="space-y-1">
+        {items.map((it) => (
+          <div key={it.gradeId} className="flex items-center justify-between gap-3">
+            <span className="text-xs text-gray-700">{`Grade ${it.gradeId}`}</span>
+            <span className="text-xs font-semibold text-gray-900">
+              {it.value == null || Number.isNaN(Number(it.value))
+                ? '—'
+                : trendMetric === 'growth'
+                  ? `${Number(it.value).toFixed(0)}`
+                  : `${Number(it.value).toFixed(0)}%`}
+            </span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
 }
 
 function scoreColor(avgScore: number) {
   if (avgScore >= 80) return COLORS.green;
   if (avgScore >= 65) return COLORS.amber;
   return COLORS.red;
-}
-
-function intensityBg(value: number, lo: number, hi: number) {
-  const t = (clamp(value, lo, hi) - lo) / Math.max(1e-9, hi - lo);
-  if (t < 0.5) {
-    const a = 0.18 + t * 0.35;
-    return `rgba(239, 68, 68, ${a})`;
-  }
-  const a = 0.18 + (t - 0.5) * 0.35;
-  return `rgba(16, 185, 129, ${a})`;
 }
 
 const Card: React.FC<{ title: string; subtitle?: string; right?: React.ReactNode; children: React.ReactNode }> = ({
@@ -111,8 +155,15 @@ const Pill: React.FC<{ children: React.ReactNode; tone?: 'neutral' | 'good' | 'w
   return <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs border ${cls}`}>{children}</span>;
 };
 
-const GradeWisePerformanceReport: React.FC<Props> = ({ summary, scoreTrend, growthTrend, participationTrend, slope, assignedBySubject }) => {
+const GradeWisePerformanceReport: React.FC<Props> = ({
+  summary,
+  scoreTrend,
+  growthTrend,
+  participationTrend,
+  assignedBySubject
+}) => {
   const rows = useMemo(() => (summary || []).filter((r) => r && r.gradeId != null), [summary]);
+  const gradeKeys = useMemo(() => rows.map((r) => `g${r.gradeId}`), [rows]);
 
   const weakest = useMemo(() => {
     if (!rows.length) return null;
@@ -124,7 +175,7 @@ const GradeWisePerformanceReport: React.FC<Props> = ({ summary, scoreTrend, grow
   }, [rows]);
 
   const [search, setSearch] = useState('');
-  const [sortKey, setSortKey] = useState<keyof SummaryRow>('composite');
+  const [sortKey, setSortKey] = useState<keyof SummaryRow>('gradeName');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
 
   const filtered = useMemo(() => {
@@ -135,6 +186,12 @@ const GradeWisePerformanceReport: React.FC<Props> = ({ summary, scoreTrend, grow
   const sorted = useMemo(() => {
     const out = filtered.slice();
     out.sort((a: any, b: any) => {
+      if (sortKey === 'gradeName') {
+        const ao = gradeOrderFromName(a.gradeName);
+        const bo = gradeOrderFromName(b.gradeName);
+        const d = ao < bo ? -1 : ao > bo ? 1 : String(a.gradeName || '').localeCompare(String(b.gradeName || ''));
+        return sortDir === 'asc' ? d : -d;
+      }
       const av = a[sortKey];
       const bv = b[sortKey];
       const an = av == null ? -Infinity : Number(av);
@@ -145,27 +202,25 @@ const GradeWisePerformanceReport: React.FC<Props> = ({ summary, scoreTrend, grow
     return out;
   }, [filtered, sortKey, sortDir]);
 
+  // Show all grades in the interactive table.
+  const tableRows = sorted;
+
   const [trendMetric, setTrendMetric] = useState<'score' | 'participation' | 'growth'>('score');
 
-  const insights = useMemo(() => {
-    if (!rows.length) return [];
-    const minGrowth = rows.reduce((m, r) => ((r.growth ?? Infinity) < (m.growth ?? Infinity) ? r : m), rows[0]);
-    const maxPart = rows.reduce((m, r) => ((r.participationRate ?? -Infinity) > (m.participationRate ?? -Infinity) ? r : m), rows[0]);
-    const mostBalanced = rows
-      .slice()
-      .sort((a, b) => {
-        const aa = Math.abs((a.avgScore ?? 0) - 70) + Math.abs((a.growth ?? 0) - 2) + Math.abs((a.passRate ?? 0) - 80);
-        const bb = Math.abs((b.avgScore ?? 0) - 70) + Math.abs((b.growth ?? 0) - 2) + Math.abs((b.passRate ?? 0) - 80);
-        return aa - bb;
-      })[0];
-    const weak = weakest;
-    return [
-      weak ? `${weak.gradeName} is the weakest grade overall (lowest composite performance across Score + Growth + Pass Rate).` : '',
-      `${minGrowth.gradeName} shows the lowest growth while Avg Score is ${minGrowth.avgScore == null ? '—' : `${minGrowth.avgScore.toFixed(1)}%`}.`,
-      `${maxPart.gradeName} has the highest participation (${maxPart.participationRate == null ? '—' : `${maxPart.participationRate.toFixed(1)}%`}).`,
-      `${mostBalanced.gradeName} appears the most balanced grade across score, growth, and pass rate.`
-    ].filter(Boolean);
-  }, [rows, weakest]);
+  const trendData = useMemo(() => {
+    const raw = (trendMetric === 'score' ? scoreTrend : trendMetric === 'participation' ? participationTrend : growthTrend) || [];
+    return raw.map((point) => {
+      const filled: Record<string, any> = { ...point };
+      for (const key of gradeKeys) {
+        if (filled[key] == null || Number.isNaN(Number(filled[key]))) {
+          filled[key] = 0;
+        } else {
+          filled[key] = Number(filled[key]);
+        }
+      }
+      return filled as TrendPoint;
+    });
+  }, [trendMetric, scoreTrend, participationTrend, growthTrend, gradeKeys]);
 
   const toggleSort = (k: keyof SummaryRow) => {
     if (sortKey === k) setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
@@ -307,15 +362,19 @@ const GradeWisePerformanceReport: React.FC<Props> = ({ summary, scoreTrend, grow
             <div className="h-80">
               <ResponsiveContainer width="100%" height="100%">
                 <ComposedChart
-                  data={(trendMetric === 'score' ? scoreTrend : trendMetric === 'participation' ? participationTrend : growthTrend) || []}
+                  data={trendData}
                   margin={{ top: 10, right: 16, left: 0, bottom: 6 }}
                 >
                   <CartesianGrid strokeDasharray="3 3" vertical={false} />
                   <XAxis dataKey="label" tick={{ fontSize: 11 }} />
                   <YAxis tick={{ fontSize: 11 }} domain={trendMetric === 'growth' ? [-15, 15] : [0, 100]} />
-                  <Tooltip />
+                  <Tooltip
+                    content={(props: any) => (
+                      <GradeTrendTooltip {...props} trendMetric={trendMetric} />
+                    )}
+                  />
                   <Legend />
-                  {rows.slice(0, 8).map((r, idx) => {
+                  {rows.map((r, idx) => {
                     const key = `g${r.gradeId}`;
                     const color = idx % 3 === 0 ? COLORS.blue : idx % 3 === 1 ? COLORS.indigo : COLORS.green;
                     const isWeak = weakest?.gradeId != null && r.gradeId === weakest.gradeId;
@@ -336,9 +395,6 @@ const GradeWisePerformanceReport: React.FC<Props> = ({ summary, scoreTrend, grow
                   {trendMetric !== 'growth' ? <ReferenceLine y={60} stroke={COLORS.red} strokeDasharray="4 4" /> : <ReferenceLine y={0} stroke="#e5e7eb" />}
                 </ComposedChart>
               </ResponsiveContainer>
-            </div>
-            <div className="mt-2 text-[11px] text-gray-500">
-              Showing up to 8 grades for clarity. Use Subject/Term/Year filters above to narrow the trends.
             </div>
           </Card>
         </div>
@@ -415,7 +471,7 @@ const GradeWisePerformanceReport: React.FC<Props> = ({ summary, scoreTrend, grow
                   </tr>
                 </thead>
                 <tbody>
-                  {sorted.map((r) => {
+                  {tableRows.map((r) => {
                     const avgScore = r.avgScore ?? null;
                     const pass = r.passRate ?? null;
                     const bad = weakest?.gradeId === r.gradeId;
@@ -452,22 +508,7 @@ const GradeWisePerformanceReport: React.FC<Props> = ({ summary, scoreTrend, grow
           </Card>
         </div>
 
-        <div className="xl:col-span-12">
-          <Card title="Insights (simple)" subtitle="Auto-generated from the selected filters.">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-              {insights.map((t, idx) => (
-                <div
-                  key={idx}
-                  className={`rounded-lg border px-3 py-2 text-sm ${
-                    weakest?.gradeName && t.includes(weakest.gradeName) ? 'border-red-200 bg-red-50/40' : 'border-gray-200 bg-gray-50'
-                  }`}
-                >
-                  {t}
-                </div>
-              ))}
-            </div>
-          </Card>
-        </div>
+        {/* Insights intentionally removed per requirements */}
       </div>
     </div>
   );

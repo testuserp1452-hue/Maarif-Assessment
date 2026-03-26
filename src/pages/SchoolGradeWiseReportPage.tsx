@@ -118,7 +118,7 @@ const SchoolGradeWiseReportPage: React.FC = () => {
   }, [apiFilters]);
 
   return (
-    <div className="bg-white rounded-[14px] p-5 border border-gray-200" style={{ boxShadow: 'var(--shadow-sm)' }}>
+    <div className="bg-transparent rounded-[14px] p-0 border-0" style={{ boxShadow: 'none' }}>
       <div className="mb-4">
         <h2 className="text-lg font-semibold text-gray-900">Grade-wise Performance Report</h2>
         <p className="text-sm text-gray-600 mt-1">All charts below are based on real database data (grades 1–12).</p>

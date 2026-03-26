@@ -42,7 +42,7 @@ export const SchoolSidebar: React.FC<SchoolSidebarProps> = ({
   };
 
   const btnClass = (tab: SchoolSidebarActiveTab) =>
-    `w-full flex items-center ${isCollapsed ? 'justify-center' : 'justify-start gap-2.5'} px-2.5 py-2 rounded-lg text-[13.5px] transition-all mb-0.5 ${
+    `w-full flex items-center ${isCollapsed ? 'justify-center' : 'justify-start gap-2.5'} px-2.5 py-2 rounded-lg text-[15px] transition-all mb-0.5 ${
       activeTab === tab
         ? 'bg-white/12 text-white'
         : 'text-white/60 hover:bg-white/7 hover:text-white/90'
@@ -59,9 +59,9 @@ export const SchoolSidebar: React.FC<SchoolSidebarProps> = ({
         height: '100%'
       }}
     >
-      <div className="px-5 pt-6 pb-5 border-b" style={{ borderColor: 'rgba(255,255,255,0.08)' }}>
+      <div className="px-5 pt-5 pb-5 border-b" style={{ borderColor: 'rgba(255,255,255,0.08)' }}>
         <div className="flex items-center justify-between mb-3">
-          <div className="w-9 h-9 rounded-lg flex items-center justify-center" style={{ background: colors.gold }}>
+          <div className="w-10 h-10 rounded-xl flex items-center justify-center" style={{ background: colors.gold }}>
             <Building2 className="h-5 w-5 text-white" />
           </div>
           {!isCollapsed && (
@@ -78,10 +78,10 @@ export const SchoolSidebar: React.FC<SchoolSidebarProps> = ({
 
         {!isCollapsed && (
           <>
-            <div className="font-serif text-white text-[15px] leading-tight mb-1">
+            <div className="font-serif text-white text-[19px] leading-tight mb-1">
               {user?.school?.name || 'Your School'}
             </div>
-            <div className="text-[11px] text-white/45 uppercase tracking-wider mt-1">Academic Portal</div>
+            <div className="text-[12px] text-white/55 tracking-wide">School Admin Portal</div>
           </>
         )}
 
@@ -100,27 +100,27 @@ export const SchoolSidebar: React.FC<SchoolSidebarProps> = ({
       <nav className="flex-1 overflow-y-auto hide-scrollbar px-3 py-4">
         <div className="mb-2">
           <button className={btnClass('overview')} onClick={() => go('overview')}>
-            <BarChart3 className="h-4 w-4 flex-shrink-0" style={{ opacity: iconOpacity('overview') }} />
+            <BarChart3 className="h-[18px] w-[18px] flex-shrink-0" style={{ opacity: iconOpacity('overview') }} />
             {!isCollapsed && <span>Dashboard</span>}
           </button>
 
           <button className={btnClass('teachers')} onClick={() => go('teachers')}>
-            <Users className="h-4 w-4 flex-shrink-0" style={{ opacity: iconOpacity('teachers') }} />
+            <Users className="h-[18px] w-[18px] flex-shrink-0" style={{ opacity: iconOpacity('teachers') }} />
             {!isCollapsed && <span>Teachers</span>}
           </button>
 
           <button className={btnClass('students')} onClick={() => go('students')}>
-            <Users className="h-4 w-4 flex-shrink-0" style={{ opacity: iconOpacity('students') }} />
+            <Users className="h-[18px] w-[18px] flex-shrink-0" style={{ opacity: iconOpacity('students') }} />
             {!isCollapsed && <span>Students</span>}
           </button>
 
           <button className={btnClass('assessmentList')} onClick={() => go('assessmentList')}>
-            <FileText className="h-4 w-4 flex-shrink-0" style={{ opacity: iconOpacity('assessmentList') }} />
+            <FileText className="h-[18px] w-[18px] flex-shrink-0" style={{ opacity: iconOpacity('assessmentList') }} />
             {!isCollapsed && <span>Assessment</span>}
           </button>
 
           <button className={btnClass('reports')} onClick={() => go('reports')}>
-            <TrendingUp className="h-4 w-4 flex-shrink-0" style={{ opacity: iconOpacity('reports') }} />
+            <TrendingUp className="h-[18px] w-[18px] flex-shrink-0" style={{ opacity: iconOpacity('reports') }} />
             {!isCollapsed && <span>Reports</span>}
           </button>
         </div>
@@ -129,15 +129,15 @@ export const SchoolSidebar: React.FC<SchoolSidebarProps> = ({
       <div className="px-3 py-4 border-t" style={{ borderColor: 'rgba(255,255,255,0.08)' }}>
         <div className="flex items-center gap-2.5 px-2.5 py-2 rounded-lg">
           <div
-            className="w-8 h-8 rounded-full flex items-center justify-center text-[13px] font-semibold text-white"
+            className="w-8 h-8 rounded-full flex items-center justify-center text-[14px] font-semibold text-white"
             style={{ background: colors.gold }}
           >
             {user?.username?.[0]?.toUpperCase() || 'A'}
           </div>
           {!isCollapsed && (
             <div>
-              <div className="text-[13px] font-medium text-white">Admin</div>
-              <div className="text-[11px] text-white/40">School Principal</div>
+              <div className="text-[14px] font-medium text-white">Admin</div>
+              <div className="text-[12px] text-white/40">School Principal</div>
             </div>
           )}
         </div>

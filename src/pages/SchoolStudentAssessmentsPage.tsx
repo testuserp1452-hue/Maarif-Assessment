@@ -43,6 +43,12 @@ type StudentAssessment = {
   durationMinutes?: number | null;
 };
 
+type AssignmentSummary = {
+  assigned: number;
+  attended: number;
+  notAttended: number;
+};
+
 const SchoolStudentAssessmentsPage: React.FC = () => {
   const { studentId } = useParams<{ studentId: string }>();
   const navigate = useNavigate();
@@ -50,12 +56,15 @@ const SchoolStudentAssessmentsPage: React.FC = () => {
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [student, setStudent] = useState<Student | null>(null);
   const [assessments, setAssessments] = useState<StudentAssessment[]>([]);
+  const [assignmentSummary, setAssignmentSummary] = useState<AssignmentSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const [searchTerm, setSearchTerm] = useState('');
   const [subjectFilter, setSubjectFilter] = useState<string>('all');
   const [periodFilter, setPeriodFilter] = useState<string>('all');
+  const [currentPage, setCurrentPage] = useState(1);
+  const assessmentsPerPage = 10;
 
   useEffect(() => {
     const load = async () => {
@@ -68,6 +77,7 @@ const SchoolStudentAssessmentsPage: React.FC = () => {
         );
         setStudent(data.student);
         setAssessments(data.assessments || []);
+        setAssignmentSummary(data.assignmentSummary || null);
       } catch (err: any) {
         console.error('Error loading school student assessments:', err);
         setError(
@@ -110,6 +120,26 @@ const SchoolStudentAssessmentsPage: React.FC = () => {
       return matchesSearch && matchesSubject && matchesPeriod;
     });
   }, [assessments, searchTerm, subjectFilter, periodFilter]);
+
+  const totalPages = useMemo(
+    () => Math.max(1, Math.ceil(filtered.length / assessmentsPerPage)),
+    [filtered.length]
+  );
+
+  const paginatedAssessments = useMemo(() => {
+    const start = (currentPage - 1) * assessmentsPerPage;
+    return filtered.slice(start, start + assessmentsPerPage);
+  }, [filtered, currentPage]);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [searchTerm, subjectFilter, periodFilter]);
+
+  useEffect(() => {
+    if (currentPage > totalPages) {
+      setCurrentPage(totalPages);
+    }
+  }, [currentPage, totalPages]);
 
   const summary = useMemo(() => {
     const attended = assessments.length;
@@ -238,13 +268,21 @@ const SchoolStudentAssessmentsPage: React.FC = () => {
               ) : (
                 <>
                   {/* Summary */}
-                  <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-8">
+                  <div className="grid grid-cols-1 md:grid-cols-5 gap-4 mb-8">
                     <div className="bg-gray-50 rounded-xl px-4 py-3">
                       <p className="text-xs font-medium text-gray-500 uppercase tracking-wide mb-1">
                         Assessments Attended
                       </p>
                       <p className="text-2xl font-semibold text-gray-900">
                         {summary.attended}
+                      </p>
+                    </div>
+                    <div className="bg-gray-50 rounded-xl px-4 py-3">
+                      <p className="text-xs font-medium text-gray-500 uppercase tracking-wide mb-1">
+                        Not Attended Assessments
+                      </p>
+                      <p className="text-2xl font-semibold text-gray-900">
+                        {assignmentSummary?.notAttended ?? 0}
                       </p>
                     </div>
                     <div className="bg-gray-50 rounded-xl px-4 py-3">
@@ -429,6 +467,7 @@ const SchoolStudentAssessmentsPage: React.FC = () => {
                       No attended assessments match your filters.
                     </div>
                   ) : (
+                    <>
                     <div className="overflow-x-auto rounded-xl border border-gray-200 shadow-sm">
                       <table className="w-full text-sm">
                         <thead className="bg-gray-50">
@@ -454,7 +493,7 @@ const SchoolStudentAssessmentsPage: React.FC = () => {
                           </tr>
                         </thead>
                         <tbody>
-                          {filtered.map((a) => (
+                          {paginatedAssessments.map((a) => (
                             <tr key={a.id} className="border-b border-gray-100 hover:bg-gray-50">
                               <td className="px-5 py-3 text-gray-900 font-medium whitespace-nowrap">
                                 {a.assignment?.name || 'Assessment'}
@@ -503,6 +542,43 @@ const SchoolStudentAssessmentsPage: React.FC = () => {
                         </tbody>
                       </table>
                     </div>
+                  <div className="mt-4 flex flex-col sm:flex-row items-center justify-between gap-3">
+                    <p className="text-xs text-gray-500">
+                      Showing {(currentPage - 1) * assessmentsPerPage + 1}
+                      –
+                      {Math.min(currentPage * assessmentsPerPage, filtered.length)} of {filtered.length}
+                    </p>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                        disabled={currentPage === 1}
+                        className={`px-3 py-1.5 text-xs rounded-md border ${
+                          currentPage === 1
+                            ? 'text-gray-300 border-gray-200 cursor-not-allowed'
+                            : 'text-gray-600 border-gray-300 hover:bg-gray-50'
+                        }`}
+                      >
+                        Previous
+                      </button>
+                      <span className="text-xs text-gray-600">
+                        Page {currentPage} of {totalPages}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                        disabled={currentPage === totalPages}
+                        className={`px-3 py-1.5 text-xs rounded-md border ${
+                          currentPage === totalPages
+                            ? 'text-gray-300 border-gray-200 cursor-not-allowed'
+                            : 'text-gray-600 border-gray-300 hover:bg-gray-50'
+                        }`}
+                      >
+                        Next
+                      </button>
+                    </div>
+                  </div>
+                    </>
                   )}
                 </>
               )}

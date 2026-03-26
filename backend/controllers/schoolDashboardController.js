@@ -932,6 +932,25 @@ export const getSchoolStudentAssessments = async (req, res) => {
       [studentId]
     );
 
+    // Use the same basis as the School Students table:
+    // assessments_assigned = all assessment rows for student
+    // assessments_attended = assessment rows where rit_score is not null
+    const assessmentSummaryRows = await executeQuery(
+      `
+      SELECT
+        COUNT(DISTINCT a.id) AS assigned_count,
+        COUNT(DISTINCT CASE WHEN a.rit_score IS NOT NULL THEN a.id END) AS attended_count
+      FROM assessments a
+      WHERE a.student_id = ?
+      `,
+      [studentId]
+    );
+
+    const assessmentSummary = assessmentSummaryRows[0] || { assigned_count: 0, attended_count: 0 };
+    const assignedCount = Number(assessmentSummary.assigned_count || 0);
+    const attendedCount = Number(assessmentSummary.attended_count || 0);
+    const notAttendedCount = Math.max(0, assignedCount - attendedCount);
+
     res.json({
       student: {
         id: student.id,
@@ -955,7 +974,12 @@ export const getSchoolStudentAssessments = async (req, res) => {
         correctAnswers: a.correct_answers,
         totalQuestions: a.total_questions,
         durationMinutes: a.duration_minutes
-      }))
+      })),
+      assignmentSummary: {
+        assigned: assignedCount,
+        attended: attendedCount,
+        notAttended: notAttendedCount
+      }
     });
   } catch (error) {
     console.error('Error fetching school student assessments:', error);
