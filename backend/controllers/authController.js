@@ -2,6 +2,28 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { executeQuery } from '../config/database.js';
 
+const tableExistsCache = new Map();
+const hasTable = async (tableName) => {
+  if (tableExistsCache.has(tableName)) return tableExistsCache.get(tableName);
+  try {
+    const rows = await executeQuery(
+      `
+      SELECT 1
+      FROM information_schema.TABLES
+      WHERE TABLE_SCHEMA = DATABASE()
+        AND TABLE_NAME = ?
+      LIMIT 1
+      `,
+      [tableName]
+    );
+    const exists = rows.length > 0;
+    tableExistsCache.set(tableName, exists);
+    return exists;
+  } catch {
+    return false;
+  }
+};
+
 // Generate JWT token
 const generateToken = (userId) => {
   return jwt.sign(
@@ -48,6 +70,21 @@ export const login = async (req, res) => {
       }
     } catch (e) {
       console.error('Error checking region_admins for user during login:', e);
+    }
+
+    // If linked in user_regions with superintendent role/scope, treat as superintendent admin
+    try {
+      if (await hasTable('user_regions')) {
+        const superintendentLinks = await executeQuery(
+          'SELECT id FROM user_regions WHERE user_id = ? LIMIT 1',
+          [user.id]
+        );
+        if (superintendentLinks.length > 0 || user.role === 'superintendent') {
+          user.role = 'superintendent';
+        }
+      }
+    } catch (e) {
+      console.error('Error checking user_regions for user during login:', e);
     }
 
     // Verify password
@@ -213,6 +250,19 @@ export const register = async (req, res) => {
         }
       } catch (e) {
         console.error('Error checking region_admins for user during verifyToken:', e);
+      }
+      try {
+        if (await hasTable('user_regions')) {
+          const superintendentLinks = await executeQuery(
+            'SELECT id FROM user_regions WHERE user_id = ? LIMIT 1',
+            [user.id]
+          );
+          if (superintendentLinks.length > 0 || user.role === 'superintendent') {
+            user.role = 'superintendent';
+          }
+        }
+      } catch (e) {
+        console.error('Error checking user_regions for user during verifyToken:', e);
       }
       const { first_name, last_name, ...userWithoutNames } = user;
       const formattedUser = {

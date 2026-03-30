@@ -1,6 +1,18 @@
 import express from 'express';
 import { authenticateToken, adminOnly } from '../middleware/auth.js';
 import { validateId } from '../middleware/validation.js';
+import { getMyRegionStudentsOverview } from '../controllers/superintendentStudentsOverviewController.js';
+import {
+  getMyRegionAssessmentsDashboard,
+  getMyRegionAssignmentSuperintendentDetail
+} from '../controllers/superintendentAssessmentsDashboardController.js';
+import { getStudentPerformanceAnalytics } from '../controllers/superintendentStudentPerformanceReportController.js';
+import { getRegionComparisonAnalytics } from '../controllers/superintendentRegionComparisonReportController.js';
+import { getSchoolComparisonAnalytics } from '../controllers/superintendentSchoolComparisonReportController.js';
+import { getSubjectAnalysisAnalytics } from '../controllers/superintendentSubjectAnalysisReportController.js';
+import { getCompetencyAnalysisAnalytics } from '../controllers/superintendentCompetencyAnalysisController.js';
+import { getDokAnalysisAnalytics } from '../controllers/superintendentDokAnalysisController.js';
+import { getLexileAnalysisAnalytics } from '../controllers/superintendentLexileAnalysisController.js';
 import {
   getAllRegions,
   getRegionById,
@@ -17,6 +29,7 @@ import {
   getMyRegion,
   getMyRegionStudents,
   getMyRegionSchools,
+  getMyRegionSchoolTypeDistribution,
   getMyRegionSchoolReports,
   getMyRegionSchoolStudents,
   getMyRegionSchoolTopPerformers,
@@ -32,7 +45,13 @@ import {
   getMyRegionSubjectPerformance,
   getMyRegionSubjectPerformanceByType,
   getMyRegionAssignments,
-  getMyRegionSchoolComparison
+  getMyRegionSchoolComparison,
+  getSuperintendentAdmins,
+  createSuperintendentAdmin,
+  updateSuperintendentAdmin,
+  deleteSuperintendentAdmin,
+  resetSuperintendentAdminPassword,
+  getSchoolsByRegions
 } from '../controllers/regionsController.js';
 
 const router = express.Router();
@@ -41,6 +60,17 @@ const router = express.Router();
 router.get('/', authenticateToken, getAllRegions);
 router.get('/me', authenticateToken, getMyRegion); // Get current user's region
 router.get('/me/schools', authenticateToken, getMyRegionSchools); // Get schools in user's region
+router.get('/me/reports/school-type-distribution', authenticateToken, getMyRegionSchoolTypeDistribution); // Region-wise school type distribution
+router.get('/me/reports/students-overview', authenticateToken, getMyRegionStudentsOverview);
+router.get('/me/reports/assessments-dashboard', authenticateToken, getMyRegionAssessmentsDashboard);
+router.get('/me/reports/student-performance-analytics', authenticateToken, getStudentPerformanceAnalytics);
+router.get('/me/reports/region-comparison-analytics', authenticateToken, getRegionComparisonAnalytics);
+router.get('/me/reports/school-comparison-analytics', authenticateToken, getSchoolComparisonAnalytics);
+router.get('/me/reports/subject-analysis-analytics', authenticateToken, getSubjectAnalysisAnalytics);
+router.get('/me/reports/competency-analysis-analytics', authenticateToken, getCompetencyAnalysisAnalytics);
+router.get('/me/reports/dok-analysis-analytics', authenticateToken, getDokAnalysisAnalytics);
+router.get('/me/reports/lexile-analysis-analytics', authenticateToken, getLexileAnalysisAnalytics);
+router.get('/me/assignments/:assignmentId/superintendent-detail', authenticateToken, getMyRegionAssignmentSuperintendentDetail);
 router.get('/me/students', authenticateToken, getMyRegionStudents); // Get students from user's region
 router.get('/me/reports', authenticateToken, getMyRegionSchoolReports); // Get reports for schools in user's region
 router.get('/me/schools/:schoolId/students', authenticateToken, getMyRegionSchoolStudents); // Get students list for a specific school
@@ -58,7 +88,12 @@ router.get('/me/reports/performance', authenticateToken, getMyRegionSubjectPerfo
 router.get('/me/reports/performance-by-type', authenticateToken, getMyRegionSubjectPerformanceByType); // Subject performance split by school type
 router.get('/me/assignments', authenticateToken, getMyRegionAssignments); // Assignments filtered to user's region
 router.get('/me/reports/school-comparison', authenticateToken, getMyRegionSchoolComparison); // Get School Comparison for region
-router.get('/:id', authenticateToken, validateId, getRegionById);
+router.get('/superintendent-admins', authenticateToken, adminOnly, getSuperintendentAdmins);
+router.post('/superintendent-admins', authenticateToken, adminOnly, createSuperintendentAdmin);
+router.put('/superintendent-admins/:adminId', authenticateToken, adminOnly, updateSuperintendentAdmin);
+router.delete('/superintendent-admins/:adminId', authenticateToken, adminOnly, deleteSuperintendentAdmin);
+router.post('/superintendent-admins/:adminId/reset-password', authenticateToken, adminOnly, resetSuperintendentAdminPassword);
+router.get('/schools-by-regions', authenticateToken, adminOnly, getSchoolsByRegions);
 // schoolId is a separate param; basic numeric validation happens inside the controller
 router.get('/school/:schoolId', authenticateToken, getSchoolRegions);
 // Regional admin management
@@ -67,6 +102,7 @@ router.post('/:id/admins', authenticateToken, adminOnly, validateId, createRegio
 router.put('/admins/:adminId', authenticateToken, adminOnly, updateRegionAdmin);
 router.delete('/admins/:adminId', authenticateToken, adminOnly, deleteRegionAdmin);
 router.post('/admins/:adminId/reset-password', authenticateToken, adminOnly, resetRegionAdminPassword);
+router.get('/:id', authenticateToken, validateId, getRegionById);
 
 // Admin-only routes
 router.post('/', authenticateToken, adminOnly, createRegion);

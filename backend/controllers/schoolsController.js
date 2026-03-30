@@ -278,6 +278,16 @@ export const getSchoolById = async (req, res) => {
     }
 
     const school = attachSchoolCoordinates(normalizeSchoolGeoForEdit(schools[0]));
+    const regions = await executeQuery(
+      `
+      SELECT r.id, r.name, r.code, r.description
+      FROM regions r
+      INNER JOIN school_regions sr ON r.id = sr.region_id
+      WHERE sr.school_id = ?
+      ORDER BY r.name
+      `,
+      [id]
+    );
     const schoolUser = await executeQuery(
       "SELECT username FROM users WHERE school_id = ? AND role = 'school' LIMIT 1",
       [id]
@@ -285,6 +295,12 @@ export const getSchoolById = async (req, res) => {
     if (schoolUser.length > 0) {
       school.username = schoolUser[0].username;
     }
+    school.regions = regions.map((r) => ({
+      id: r.id,
+      name: r.name,
+      code: r.code,
+      description: r.description
+    }));
     res.json(school);
   } catch (error) {
     console.error('Error fetching school:', error);
@@ -446,7 +462,7 @@ export const createSchool = async (req, res) => {
 export const updateSchool = async (req, res) => {
   try {
     const { id } = req.params;
-    const { name, address, country, state, city, contact_email, contact_phone, school_type_id, username, password } = req.body;
+    const { name, address, country, state, city, contact_email, contact_phone, school_type_id, username, password, regionIds } = req.body;
     
     // Store geo info inside the address field as requested:
     // `Actual Address, city, state, country`
@@ -533,6 +549,24 @@ export const updateSchool = async (req, res) => {
       }
     }
 
+    // Update region assignment(s) if provided
+    if (Array.isArray(regionIds)) {
+      // Remove existing links, then insert selected region(s)
+      await executeQuery('DELETE FROM school_regions WHERE school_id = ?', [id]);
+      for (const regionId of regionIds) {
+        const validRegion = await executeQuery('SELECT id FROM regions WHERE id = ?', [regionId]);
+        if (validRegion.length > 0) {
+          try {
+            await executeQuery('INSERT INTO school_regions (school_id, region_id) VALUES (?, ?)', [id, regionId]);
+          } catch (err) {
+            if (err.code !== 'ER_DUP_ENTRY') {
+              throw err;
+            }
+          }
+        }
+      }
+    }
+
     // Get updated school
     let updatedSchools;
     try {
@@ -553,7 +587,29 @@ export const updateSchool = async (req, res) => {
       );
     }
 
-    const payload = { message: 'School updated successfully', school: updatedSchools[0] };
+    const updatedRegions = await executeQuery(
+      `
+      SELECT r.id, r.name, r.code, r.description
+      FROM regions r
+      INNER JOIN school_regions sr ON r.id = sr.region_id
+      WHERE sr.school_id = ?
+      ORDER BY r.name
+      `,
+      [id]
+    );
+
+    const payload = {
+      message: 'School updated successfully',
+      school: {
+        ...updatedSchools[0],
+        regions: updatedRegions.map((r) => ({
+          id: r.id,
+          name: r.name,
+          code: r.code,
+          description: r.description
+        }))
+      }
+    };
     if (credentials) payload.credentials = credentials;
     res.json(payload);
 

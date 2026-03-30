@@ -53,7 +53,8 @@ import {
   refactorDuplicateQuestionHandler,
   overrideAIGrade,
   getAllSubmissions,
-  getSubjectWiseAssignmentReport
+  getSubjectWiseAssignmentReport,
+  getSubjectWiseQuestionReport
 } from '../controllers/adminController.js';
 import { authenticateToken, adminOnly } from '../middleware/auth.js';
 import { validateId, validateSubjectId, validateQuestion, validateBulkQuestions, validateStudent } from '../middleware/validation.js';
@@ -77,6 +78,7 @@ router.get('/monthly-trends', getMonthlyTrends);
 router.get('/student-distribution-by-grade', getStudentDistributionByGrade);
 router.get('/teacher-distribution-by-grade', getTeacherDistributionByGrade);
 router.get('/subject-wise-assignment-report', getSubjectWiseAssignmentReport);
+router.get('/subject-wise-question-report', getSubjectWiseQuestionReport);
 
 // Students
 router.get('/students', getStudents);

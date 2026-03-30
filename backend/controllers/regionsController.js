@@ -2,6 +2,74 @@ import { executeQuery } from '../config/database.js';
 import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
 
+let superintendentInfraEnsured = false;
+let superintendentRoleEnsured = false;
+
+const ensureSuperintendentInfra = async () => {
+  if (superintendentInfraEnsured) return;
+  await executeQuery(`
+    CREATE TABLE IF NOT EXISTS user_regions (
+      id int NOT NULL AUTO_INCREMENT,
+      user_id int NOT NULL,
+      region_id int NOT NULL,
+      created_at timestamp NULL DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (id),
+      UNIQUE KEY user_region_unique (user_id, region_id),
+      KEY idx_user_regions_region (region_id)
+    ) ENGINE=MyISAM DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
+  `);
+  await executeQuery(`
+    CREATE TABLE IF NOT EXISTS user_schools (
+      id int NOT NULL AUTO_INCREMENT,
+      user_id int NOT NULL,
+      school_id int NOT NULL,
+      created_at timestamp NULL DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (id),
+      UNIQUE KEY user_school_unique (user_id, school_id),
+      KEY idx_user_schools_school (school_id)
+    ) ENGINE=MyISAM DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
+  `);
+  superintendentInfraEnsured = true;
+};
+
+const ensureSuperintendentRoleEnum = async () => {
+  if (superintendentRoleEnsured) return;
+  const cols = await executeQuery(
+    `
+    SELECT COLUMN_TYPE
+    FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE()
+      AND TABLE_NAME = 'users'
+      AND COLUMN_NAME = 'role'
+    LIMIT 1
+    `
+  );
+  const colType = cols?.[0]?.COLUMN_TYPE || cols?.[0]?.column_type || '';
+  const normalized = String(colType).toLowerCase();
+  if (!normalized.includes('superintendent')) {
+    const matches = String(colType).match(/'([^']+)'/g) || [];
+    const values = matches.map((m) => m.replace(/'/g, ''));
+    if (!values.includes('superintendent')) values.push('superintendent');
+    const enumSql = values.map((v) => `'${v}'`).join(',');
+    await executeQuery(`ALTER TABLE users MODIFY role ENUM(${enumSql}) NOT NULL DEFAULT 'student'`);
+  }
+  superintendentRoleEnsured = true;
+};
+
+const normalizeSuperintendentUserRoles = async () => {
+  await ensureSuperintendentInfra();
+  await ensureSuperintendentRoleEnum();
+  // Any user mapped in user_regions with blank/null role should be superintendent.
+  await executeQuery(
+    `
+    UPDATE users u
+    JOIN user_regions ur ON ur.user_id = u.id
+    SET u.role = 'superintendent'
+    WHERE u.role IS NULL OR u.role = ''
+    `
+  );
+};
+
 // Get all regions
 export const getAllRegions = async (req, res) => {
   try {
@@ -662,36 +730,166 @@ export const deleteRegionAdmin = async (req, res) => {
 export const getMyRegion = async (req, res) => {
   try {
     const userId = req.user.id;
+    const regions = await getAccessibleRegionsForUser(req.user);
 
-    // Check if user is a regional admin and get their region
-    const regionAdmins = await executeQuery(`
-      SELECT 
-        ra.region_id,
-        r.id,
-        r.name,
-        r.code,
-        r.description,
-        r.created_at
-      FROM region_admins ra
-      JOIN regions r ON ra.region_id = r.id
-      WHERE ra.user_id = ?
-      LIMIT 1
-    `, [userId]);
-
-    if (regionAdmins.length === 0) {
+    if (regions.length === 0) {
       return res.status(404).json({
         error: 'No region assigned to this user',
         code: 'NO_REGION_ASSIGNED'
       });
     }
 
-    const region = regionAdmins[0];
+    const regionIds = regions.map((r) => Number(r.id)).filter((n) => Number.isFinite(n));
+    const schoolIds = await getRegionalAdminSchoolIds(userId, req.user.role);
+    const safeSchoolIds = Array.isArray(schoolIds) ? schoolIds.map((n) => Number(n)).filter((n) => Number.isFinite(n)) : [];
+
+    let regionMetricsMap = new Map();
+    if (regionIds.length > 0) {
+      const regionPlaceholders = regionIds.map(() => '?').join(',');
+      const schoolScopedClause = safeSchoolIds.length > 0 ? ` AND s.id IN (${safeSchoolIds.map(() => '?').join(',')}) ` : '';
+      const schoolScopedClauseUsers = safeSchoolIds.length > 0 ? ` AND u.school_id IN (${safeSchoolIds.map(() => '?').join(',')}) ` : '';
+      const paramsForSchoolScoped = [...regionIds, ...safeSchoolIds];
+
+      const schoolCounts = await executeQuery(
+        `
+        SELECT sr.region_id, COUNT(DISTINCT s.id) AS school_count
+        FROM school_regions sr
+        JOIN schools s ON s.id = sr.school_id
+        WHERE sr.region_id IN (${regionPlaceholders})
+        ${schoolScopedClause}
+        GROUP BY sr.region_id
+        `,
+        paramsForSchoolScoped
+      );
+
+      const studentCounts = await executeQuery(
+        `
+        SELECT sr.region_id, COUNT(DISTINCT u.id) AS student_count
+        FROM users u
+        JOIN school_regions sr ON sr.school_id = u.school_id
+        WHERE u.role = 'student'
+          AND sr.region_id IN (${regionPlaceholders})
+          ${schoolScopedClauseUsers}
+        GROUP BY sr.region_id
+        `,
+        paramsForSchoolScoped
+      );
+
+      const avgScores = await executeQuery(
+        `
+        SELECT sr.region_id, AVG((a.rit_score / 300) * 100) AS avg_score
+        FROM assessments a
+        JOIN users u ON u.id = a.student_id
+        JOIN school_regions sr ON sr.school_id = u.school_id
+        WHERE a.rit_score IS NOT NULL
+          AND sr.region_id IN (${regionPlaceholders})
+          ${schoolScopedClauseUsers}
+        GROUP BY sr.region_id
+        `,
+        paramsForSchoolScoped
+      );
+
+      const completionRows = await executeQuery(
+        `
+        SELECT
+          sr.region_id,
+          COUNT(ast.id) AS assigned_count,
+          SUM(CASE WHEN ast.is_completed = 1 THEN 1 ELSE 0 END) AS completed_count
+        FROM assignment_students ast
+        JOIN users u ON u.id = ast.student_id
+        JOIN school_regions sr ON sr.school_id = u.school_id
+        WHERE sr.region_id IN (${regionPlaceholders})
+          ${schoolScopedClauseUsers}
+        GROUP BY sr.region_id
+        `,
+        paramsForSchoolScoped
+      );
+
+      // Growth = latest year EOY avg minus BOY avg (percentage change)
+      const growthRows = await executeQuery(
+        `
+        SELECT t.region_id,
+               MAX(CASE WHEN t.assessment_period = 'BOY' THEN t.avg_rit END) AS boy_avg,
+               MAX(CASE WHEN t.assessment_period = 'EOY' THEN t.avg_rit END) AS eoy_avg
+        FROM (
+          SELECT
+            sr.region_id,
+            a.assessment_period,
+            a.year,
+            AVG(a.rit_score) AS avg_rit
+          FROM assessments a
+          JOIN users u ON u.id = a.student_id
+          JOIN school_regions sr ON sr.school_id = u.school_id
+          WHERE a.rit_score IS NOT NULL
+            AND a.assessment_period IN ('BOY', 'EOY')
+            AND sr.region_id IN (${regionPlaceholders})
+            ${schoolScopedClauseUsers}
+          GROUP BY sr.region_id, a.assessment_period, a.year
+        ) t
+        GROUP BY t.region_id
+        `,
+        paramsForSchoolScoped
+      );
+
+      const byRegion = new Map();
+      regionIds.forEach((id) => byRegion.set(id, {
+        school_count: 0,
+        student_count: 0,
+        avg_score: 0,
+        completion_rate: 0,
+        growth_pct: 0
+      }));
+      schoolCounts.forEach((r) => {
+        const cur = byRegion.get(Number(r.region_id));
+        if (cur) cur.school_count = Number(r.school_count) || 0;
+      });
+      studentCounts.forEach((r) => {
+        const cur = byRegion.get(Number(r.region_id));
+        if (cur) cur.student_count = Number(r.student_count) || 0;
+      });
+      avgScores.forEach((r) => {
+        const cur = byRegion.get(Number(r.region_id));
+        if (cur) cur.avg_score = Number(r.avg_score) || 0;
+      });
+      completionRows.forEach((r) => {
+        const cur = byRegion.get(Number(r.region_id));
+        if (!cur) return;
+        const assigned = Number(r.assigned_count) || 0;
+        const completed = Number(r.completed_count) || 0;
+        cur.completion_rate = assigned > 0 ? (completed / assigned) * 100 : 0;
+      });
+      growthRows.forEach((r) => {
+        const cur = byRegion.get(Number(r.region_id));
+        if (!cur) return;
+        const boy = Number(r.boy_avg) || 0;
+        const eoy = Number(r.eoy_avg) || 0;
+        cur.growth_pct = boy > 0 ? ((eoy - boy) / boy) * 100 : 0;
+      });
+      regionMetricsMap = byRegion;
+    }
+
+    const enrichedRegions = regions.map((r) => {
+      const m = regionMetricsMap.get(Number(r.id)) || {};
+      return {
+        ...r,
+        school_count: Number(m.school_count || 0),
+        student_count: Number(m.student_count || 0),
+        avg_score: Number(m.avg_score || 0),
+        completion_rate: Number(m.completion_rate || 0),
+        growth_pct: Number(m.growth_pct || 0)
+      };
+    });
+
+    // Backward-compatible shape + extended multi-region payload.
+    const primary = enrichedRegions[0];
     res.json({
-      id: region.id,
-      name: region.name,
-      code: region.code,
-      description: region.description,
-      created_at: region.created_at
+      id: primary.id,
+      name: primary.name,
+      code: primary.code,
+      description: primary.description,
+      created_at: primary.created_at,
+      regions: enrichedRegions,
+      roleScope: req.user.role === 'superintendent' ? 'multi-region' : 'single-region'
     });
   } catch (error) {
     console.error('Error fetching user region:', error);
@@ -711,31 +909,13 @@ export const getMyRegionStudents = async (req, res) => {
     const offset = (page - 1) * limit;
     const schoolId = req.query.schoolId ? parseInt(req.query.schoolId) : null;
 
-    // Get the user's assigned region
-    const regionAdmins = await executeQuery(`
-      SELECT ra.region_id
-      FROM region_admins ra
-      WHERE ra.user_id = ?
-      LIMIT 1
-    `, [userId]);
-
-    if (regionAdmins.length === 0) {
+    const schoolIds = await getRegionalAdminSchoolIds(userId, req.user.role);
+    if (!schoolIds || schoolIds.length === 0) {
       return res.status(404).json({
         error: 'No region assigned to this user',
         code: 'NO_REGION_ASSIGNED'
       });
     }
-
-    const regionId = regionAdmins[0].region_id;
-
-    // Get all school IDs in this region
-    const schoolRegions = await executeQuery(`
-      SELECT DISTINCT school_id
-      FROM school_regions
-      WHERE region_id = ?
-    `, [regionId]);
-
-    const schoolIds = schoolRegions.map(sr => sr.school_id);
 
     if (schoolIds.length === 0) {
       return res.json({
@@ -779,11 +959,16 @@ export const getMyRegionStudents = async (req, res) => {
         u.school_id,
         u.grade_id,
         s.name as school_name,
-        g.display_name as grade_name
+        g.display_name as grade_name,
+        MIN(r.id) as region_id,
+        MIN(r.name) as region_name
       FROM users u
       LEFT JOIN schools s ON u.school_id = s.id
+      LEFT JOIN school_regions sr ON sr.school_id = s.id
+      LEFT JOIN regions r ON r.id = sr.region_id
       LEFT JOIN grades g ON u.grade_id = g.id
       WHERE ${whereClause}
+      GROUP BY u.id, u.username, u.first_name, u.last_name, u.school_id, u.grade_id, s.name, g.display_name
       ORDER BY u.first_name, u.last_name, u.username
       LIMIT ${validatedLimit} OFFSET ${validatedOffset}
     `, queryParams);
@@ -820,33 +1005,17 @@ export const getMyRegionSchoolReports = async (req, res) => {
       });
     }
 
-    // Get the user's assigned region
-    const regionAdmins = await executeQuery(`
-      SELECT ra.region_id
-      FROM region_admins ra
-      WHERE ra.user_id = ?
-      LIMIT 1
-    `, [userId]);
-
-    if (regionAdmins.length === 0) {
+    const schoolIds = await getRegionalAdminSchoolIds(userId, req.user.role);
+    if (!schoolIds || schoolIds.length === 0) {
       return res.status(404).json({
         error: 'No region assigned to this user',
         code: 'NO_REGION_ASSIGNED'
       });
     }
-
-    const regionId = regionAdmins[0].region_id;
-
-    // Verify that the school belongs to this region
-    const schoolRegions = await executeQuery(`
-      SELECT school_id
-      FROM school_regions
-      WHERE region_id = ? AND school_id = ?
-    `, [regionId, schoolId]);
-
-    if (schoolRegions.length === 0) {
+    const requestedSchoolId = parseInt(schoolId);
+    if (!schoolIds.includes(requestedSchoolId)) {
       return res.status(403).json({
-        error: 'School does not belong to your assigned region',
+        error: 'School does not belong to your assigned region scope',
         code: 'SCHOOL_NOT_IN_REGION'
       });
     }
@@ -954,22 +1123,13 @@ export const getMyRegionSchoolStudents = async (req, res) => {
       });
     }
 
-    // Get the user's assigned region
-    const regionAdmins = await executeQuery(`
-      SELECT ra.region_id
-      FROM region_admins ra
-      WHERE ra.user_id = ?
-      LIMIT 1
-    `, [userId]);
-
-    if (regionAdmins.length === 0) {
+    const schoolIds = await getRegionalAdminSchoolIds(userId, req.user.role);
+    if (!schoolIds || schoolIds.length === 0) {
       return res.status(404).json({
         error: 'No region assigned to this user',
         code: 'NO_REGION_ASSIGNED'
       });
     }
-
-    const regionId = regionAdmins[0].region_id;
 
     // Parse schoolId to integer
     const schoolIdInt = parseInt(schoolId, 10);
@@ -980,16 +1140,9 @@ export const getMyRegionSchoolStudents = async (req, res) => {
       });
     }
 
-    // Verify that the school belongs to this region
-    const schoolRegions = await executeQuery(`
-      SELECT school_id
-      FROM school_regions
-      WHERE region_id = ? AND school_id = ?
-    `, [regionId, schoolIdInt]);
-
-    if (schoolRegions.length === 0) {
+    if (!schoolIds.includes(schoolIdInt)) {
       return res.status(403).json({
-        error: 'School does not belong to your assigned region',
+        error: 'School does not belong to your assigned region scope',
         code: 'SCHOOL_NOT_IN_REGION'
       });
     }
@@ -1049,25 +1202,13 @@ export const getMyRegionSchoolTopPerformers = async (req, res) => {
       });
     }
 
-    // Get the user's assigned region
-    const regionAdmins = await executeQuery(
-      `
-      SELECT ra.region_id
-      FROM region_admins ra
-      WHERE ra.user_id = ?
-      LIMIT 1
-    `,
-      [userId]
-    );
-
-    if (regionAdmins.length === 0) {
+    const schoolIds = await getRegionalAdminSchoolIds(userId, req.user.role);
+    if (!schoolIds || schoolIds.length === 0) {
       return res.status(404).json({
         error: 'No region assigned to this user',
         code: 'NO_REGION_ASSIGNED'
       });
     }
-
-    const regionId = regionAdmins[0].region_id;
 
     // Parse schoolId to integer
     const schoolIdInt = parseInt(schoolId, 10);
@@ -1078,19 +1219,9 @@ export const getMyRegionSchoolTopPerformers = async (req, res) => {
       });
     }
 
-    // Verify that the school belongs to this region
-    const schoolRegions = await executeQuery(
-      `
-      SELECT school_id
-      FROM school_regions
-      WHERE region_id = ? AND school_id = ?
-    `,
-      [regionId, schoolIdInt]
-    );
-
-    if (schoolRegions.length === 0) {
+    if (!schoolIds.includes(schoolIdInt)) {
       return res.status(403).json({
-        error: 'School does not belong to your assigned region',
+        error: 'School does not belong to your assigned region scope',
         code: 'SCHOOL_NOT_IN_REGION'
       });
     }
@@ -1193,22 +1324,13 @@ export const getMyRegionStudentAssessments = async (req, res) => {
       });
     }
 
-    // Get the user's assigned region
-    const regionAdmins = await executeQuery(`
-      SELECT ra.region_id
-      FROM region_admins ra
-      WHERE ra.user_id = ?
-      LIMIT 1
-    `, [userId]);
-
-    if (regionAdmins.length === 0) {
+    const schoolIds = await getRegionalAdminSchoolIds(userId, req.user.role);
+    if (!schoolIds || schoolIds.length === 0) {
       return res.status(404).json({
         error: 'No region assigned to this user',
         code: 'NO_REGION_ASSIGNED'
       });
     }
-
-    const regionId = regionAdmins[0].region_id;
 
     // Verify that the student belongs to a school in this region
     const studentCheck = await executeQuery(`
@@ -1229,16 +1351,9 @@ export const getMyRegionStudentAssessments = async (req, res) => {
 
     const student = studentCheck[0];
 
-    // Verify that the student's school belongs to this region
-    const schoolRegions = await executeQuery(`
-      SELECT school_id
-      FROM school_regions
-      WHERE region_id = ? AND school_id = ?
-    `, [regionId, student.school_id]);
-
-    if (schoolRegions.length === 0) {
+    if (!schoolIds.includes(Number(student.school_id))) {
       return res.status(403).json({
-        error: 'Student does not belong to a school in your assigned region',
+        error: 'Student does not belong to a school in your assigned region scope',
         code: 'STUDENT_NOT_IN_REGION'
       });
     }
@@ -1374,22 +1489,13 @@ export const getMyRegionStudentAssessmentResult = async (req, res) => {
       });
     }
 
-    // Get the user's assigned region
-    const regionAdmins = await executeQuery(`
-      SELECT ra.region_id
-      FROM region_admins ra
-      WHERE ra.user_id = ?
-      LIMIT 1
-    `, [userId]);
-
-    if (regionAdmins.length === 0) {
+    const schoolIds = await getRegionalAdminSchoolIds(userId, req.user.role);
+    if (!schoolIds || schoolIds.length === 0) {
       return res.status(404).json({
         error: 'No region assigned to this user',
         code: 'NO_REGION_ASSIGNED'
       });
     }
-
-    const regionId = regionAdmins[0].region_id;
 
     // Verify that the student belongs to a school in this region
     const studentCheck = await executeQuery(`
@@ -1410,15 +1516,9 @@ export const getMyRegionStudentAssessmentResult = async (req, res) => {
 
     const student = studentCheck[0];
 
-    const schoolRegions = await executeQuery(`
-      SELECT school_id
-      FROM school_regions
-      WHERE region_id = ? AND school_id = ?
-    `, [regionId, student.school_id]);
-
-    if (schoolRegions.length === 0) {
+    if (!schoolIds.includes(Number(student.school_id))) {
       return res.status(403).json({
-        error: 'Student does not belong to a school in your assigned region',
+        error: 'Student does not belong to a school in your assigned region scope',
         code: 'STUDENT_NOT_IN_REGION'
       });
     }
@@ -1563,28 +1663,78 @@ export const getMyRegionStudentAssessmentResult = async (req, res) => {
 };
 
 // Helper function to get regional admin's school IDs
-async function getRegionalAdminSchoolIds(userId) {
-  const regionAdmins = await executeQuery(`
-    SELECT ra.region_id
-    FROM region_admins ra
-    WHERE ra.user_id = ?
-    LIMIT 1
-  `, [userId]);
-
-  if (regionAdmins.length === 0) {
-    return null;
+async function getAccessibleRegionsForUser(user) {
+  if (!user?.id) return [];
+  if (user.role === 'superintendent') {
+    return await executeQuery(
+      `
+      SELECT r.id, r.name, r.code, r.description, r.created_at
+      FROM user_regions ur
+      JOIN regions r ON r.id = ur.region_id
+      WHERE ur.user_id = ?
+      ORDER BY r.name
+      `,
+      [user.id]
+    );
   }
 
-  const regionId = regionAdmins[0].region_id;
+  return await executeQuery(
+    `
+    SELECT r.id, r.name, r.code, r.description, r.created_at
+    FROM region_admins ra
+    JOIN regions r ON r.id = ra.region_id
+    WHERE ra.user_id = ?
+    ORDER BY r.name
+    `,
+    [user.id]
+  );
+}
 
-  // Get all schools in this region
-  const schoolRegions = await executeQuery(`
-    SELECT school_id
+export async function getRegionalAdminSchoolIds(userId, role = 'regional') {
+  if (role === 'superintendent') {
+    await ensureSuperintendentInfra();
+  }
+  let regionRows = [];
+  try {
+    regionRows =
+      role === 'superintendent'
+        ? await executeQuery('SELECT region_id FROM user_regions WHERE user_id = ?', [userId])
+        : await executeQuery('SELECT region_id FROM region_admins WHERE user_id = ?', [userId]);
+  } catch (err) {
+    if (err?.code === 'ER_NO_SUCH_TABLE') return null;
+    throw err;
+  }
+
+  if (!regionRows.length) return null;
+  const regionIds = regionRows.map((r) => Number(r.region_id)).filter(Boolean);
+  const placeholders = regionIds.map(() => '?').join(',');
+  const schoolRegions = await executeQuery(
+    `
+    SELECT DISTINCT school_id
     FROM school_regions
-    WHERE region_id = ?
-  `, [regionId]);
+    WHERE region_id IN (${placeholders})
+    `,
+    regionIds
+  );
+  let scopedSchoolIds = schoolRegions.map((sr) => Number(sr.school_id));
 
-  return schoolRegions.map(sr => sr.school_id);
+  // Superintendent can optionally be further restricted to selected schools.
+  if (role === 'superintendent') {
+    try {
+      const explicitSchools = await executeQuery('SELECT school_id FROM user_schools WHERE user_id = ?', [userId]);
+      const explicitSchoolIds = explicitSchools.map((r) => Number(r.school_id)).filter(Boolean);
+      if (explicitSchoolIds.length > 0) {
+        scopedSchoolIds = scopedSchoolIds.filter((sid) => explicitSchoolIds.includes(sid));
+      }
+    } catch (err) {
+      // Keep backward compatibility when table is not yet migrated.
+      if (err?.code !== 'ER_NO_SUCH_TABLE') {
+        throw err;
+      }
+    }
+  }
+
+  return scopedSchoolIds;
 }
 
 // Get DOK report for regional admin's region
@@ -1593,7 +1743,7 @@ export const getMyRegionDokReport = async (req, res) => {
     const userId = req.user.id;
     const { gradeId, subjectId, schoolId } = req.query;
 
-    const schoolIds = await getRegionalAdminSchoolIds(userId);
+    const schoolIds = await getRegionalAdminSchoolIds(userId, req.user.role);
     if (!schoolIds || schoolIds.length === 0) {
       return res.json({
         dokLevels: [],
@@ -1767,7 +1917,7 @@ export const getMyRegionLexileDistribution = async (req, res) => {
     const userId = req.user.id;
     const { gradeId, subjectId } = req.query;
 
-    const schoolIds = await getRegionalAdminSchoolIds(userId);
+    const schoolIds = await getRegionalAdminSchoolIds(userId, req.user.role);
     if (!schoolIds || schoolIds.length === 0) {
       return res.json({
         lexile: null,
@@ -2001,7 +2151,7 @@ export const getMyRegionLexileAggregate = async (req, res) => {
     const userId = req.user.id;
     const { subjectId } = req.query;
 
-    const schoolIds = await getRegionalAdminSchoolIds(userId);
+    const schoolIds = await getRegionalAdminSchoolIds(userId, req.user.role);
     if (!schoolIds || schoolIds.length === 0) {
       return res.json({
         aggregate: [],
@@ -2041,7 +2191,7 @@ export const getMyRegionLexileGrowth = async (req, res) => {
     const userId = req.user.id;
     const { gradeId, subjectId } = req.query;
 
-    const schoolIds = await getRegionalAdminSchoolIds(userId);
+    const schoolIds = await getRegionalAdminSchoolIds(userId, req.user.role);
     if (!schoolIds || schoolIds.length === 0) {
       return res.json({
         growth: [],
@@ -2082,7 +2232,7 @@ export const getMyRegionCompetencyMastery = async (req, res) => {
     const userId = req.user.id;
     const { gradeId, subjectId, year, parentId } = req.query;
 
-    const schoolIds = await getRegionalAdminSchoolIds(userId);
+    const schoolIds = await getRegionalAdminSchoolIds(userId, req.user.role);
     if (!schoolIds || schoolIds.length === 0) {
       return res.json({
         competencyMastery: [],
@@ -2185,7 +2335,7 @@ export const getMyRegionCompetencyGrowth = async (req, res) => {
     const userId = req.user.id;
     const { gradeId, subjectId, competencyId } = req.query;
 
-    const schoolIds = await getRegionalAdminSchoolIds(userId);
+    const schoolIds = await getRegionalAdminSchoolIds(userId, req.user.role);
     if (!schoolIds || schoolIds.length === 0) {
       return res.json({
         growth: [],
@@ -2227,25 +2377,47 @@ export const getMyRegionGrowthData = async (req, res) => {
     const userId = req.user.id;
     const { gradeId, subjectId } = req.query;
 
-    const schoolIds = await getRegionalAdminSchoolIds(userId);
-    if (!schoolIds || schoolIds.length === 0) {
+    const allowedSchoolIds = await getRegionalAdminSchoolIds(userId, req.user.role);
+    if (!allowedSchoolIds || allowedSchoolIds.length === 0) {
       return res.json({
         series: [],
         yoyGrowthBySchool: [],
+        perRegionSeries: [],
         message: 'No schools found in your region'
       });
     }
 
-    // Build school filter
+    let effectiveSchoolIds = allowedSchoolIds;
+    const rawSchoolIds = req.query.schoolIds;
+    if (rawSchoolIds != null && String(rawSchoolIds).trim() !== '') {
+      const requested = String(rawSchoolIds)
+        .split(',')
+        .map((x) => parseInt(x.trim(), 10))
+        .filter((n) => Number.isFinite(n));
+      const allowedSet = new Set(allowedSchoolIds);
+      effectiveSchoolIds = requested.filter((id) => allowedSet.has(id));
+      if (requested.length > 0 && effectiveSchoolIds.length === 0) {
+        return res.json({
+          series: [],
+          yoyGrowthBySchool: [],
+          perRegionSeries: []
+        });
+      }
+      if (requested.length === 0) {
+        effectiveSchoolIds = allowedSchoolIds;
+      }
+    }
+
+    // Build school filter from effectiveSchoolIds
     let schoolFilterSql = '';
     let schoolFilterParams = [];
-    if (schoolIds.length === 1) {
+    if (effectiveSchoolIds.length === 1) {
       schoolFilterSql = 'AND (u.school_id = ? OR u.school_id IS NULL)';
-      schoolFilterParams = [schoolIds[0]];
-    } else if (schoolIds.length > 1) {
-      const placeholders = schoolIds.map(() => '?').join(',');
+      schoolFilterParams = [effectiveSchoolIds[0]];
+    } else if (effectiveSchoolIds.length > 1) {
+      const placeholders = effectiveSchoolIds.map(() => '?').join(',');
       schoolFilterSql = `AND u.school_id IN (${placeholders})`;
-      schoolFilterParams = [...schoolIds];
+      schoolFilterParams = [...effectiveSchoolIds];
     }
 
     let params = [...schoolFilterParams];
@@ -2283,16 +2455,50 @@ export const getMyRegionGrowthData = async (req, res) => {
       studentCount: Number(row.student_count) || 0
     }));
 
+    // Real per-region trend series (for superintendent regional comparison charts)
+    const perRegionSeriesRaw = await executeQuery(`
+      SELECT
+        sr.region_id,
+        r.name AS region_name,
+        a.assessment_period,
+        a.year,
+        AVG((a.rit_score / 300) * 100) AS averageScorePct
+      FROM assessments a
+      JOIN users u ON a.student_id = u.id
+      JOIN school_regions sr ON sr.school_id = u.school_id
+      JOIN regions r ON r.id = sr.region_id
+      WHERE a.rit_score IS NOT NULL
+        ${schoolFilterSql}
+        ${gradeId ? 'AND (u.grade_id = ? OR u.grade_id IS NULL)' : ''}
+        ${subjectId ? 'AND (a.subject_id = ? OR a.subject_id IS NULL)' : ''}
+      GROUP BY sr.region_id, r.name, a.assessment_period, a.year
+      ORDER BY a.year DESC,
+        CASE a.assessment_period
+          WHEN 'BOY' THEN 1
+          WHEN 'EOY' THEN 2
+          ELSE 3
+        END
+    `, filteredParams);
+
+    const perRegionSeries = perRegionSeriesRaw.map((row) => ({
+      regionId: Number(row.region_id),
+      regionName: row.region_name || `Region ${row.region_id}`,
+      assessmentPeriod: row.assessment_period,
+      year: Number(row.year),
+      label: `${row.assessment_period} ${row.year}`,
+      averageScorePct: Number(row.averageScorePct || 0)
+    }));
+
     // Calculate year-over-year growth by school
     const yoyGrowthBySchool = [];
-    if (schoolIds.length > 0) {
+    if (effectiveSchoolIds.length > 0) {
       const schoolRows = await executeQuery(
-        'SELECT id, name FROM schools WHERE id IN (' + schoolIds.map(() => '?').join(',') + ')',
-        schoolIds
+        'SELECT id, name FROM schools WHERE id IN (' + effectiveSchoolIds.map(() => '?').join(',') + ')',
+        effectiveSchoolIds
       );
       const schoolNameMap = Object.fromEntries(schoolRows.map(r => [r.id, r.name || `School ${r.id}`]));
 
-      for (const sid of schoolIds) {
+      for (const sid of effectiveSchoolIds) {
         const schoolParams = [sid];
         if (gradeId) schoolParams.push(parseInt(gradeId));
         if (subjectId) schoolParams.push(parseInt(subjectId));
@@ -2336,7 +2542,8 @@ export const getMyRegionGrowthData = async (req, res) => {
 
     res.json({
       series,
-      yoyGrowthBySchool
+      yoyGrowthBySchool,
+      perRegionSeries
     });
   } catch (error) {
     console.error('Error fetching regional Growth data:', error);
@@ -2354,7 +2561,7 @@ export const getMyRegionSubjectPerformance = async (req, res) => {
     const userId = req.user.id;
     const { gradeId, year } = req.query;
 
-    const schoolIds = await getRegionalAdminSchoolIds(userId);
+    const schoolIds = await getRegionalAdminSchoolIds(userId, req.user.role);
     if (!schoolIds || schoolIds.length === 0) {
       return res.json({
         subjectPerformance: [],
@@ -2397,7 +2604,7 @@ export const getMyRegionSubjectPerformanceByType = async (req, res) => {
     const userId = req.user.id;
     const { gradeId, year } = req.query;
 
-    const schoolIds = await getRegionalAdminSchoolIds(userId);
+    const schoolIds = await getRegionalAdminSchoolIds(userId, req.user.role);
     if (!schoolIds || schoolIds.length === 0) {
       return res.json({
         subjects: [],
@@ -2509,7 +2716,11 @@ export const getMyRegionSubjectPerformanceByType = async (req, res) => {
 export const getMyRegionSchools = async (req, res) => {
   try {
     const userId = req.user.id;
-
+    const schoolIds = await getRegionalAdminSchoolIds(userId, req.user.role);
+    if (!schoolIds || schoolIds.length === 0) {
+      return res.json({ schools: [] });
+    }
+    const placeholders = schoolIds.map(() => '?').join(',');
     const rows = await executeQuery(
       `
       SELECT DISTINCT
@@ -2519,14 +2730,17 @@ export const getMyRegionSchools = async (req, res) => {
         s.contact_email,
         s.contact_phone,
         st.name AS school_type,
-        s.school_type_id
+        s.school_type_id,
+        r.id AS region_id,
+        r.name AS region_name
       FROM schools s
-      JOIN school_regions sr ON sr.school_id = s.id
-      JOIN region_admins ra ON ra.region_id = sr.region_id AND ra.user_id = ?
       LEFT JOIN school_types st ON st.id = s.school_type_id
+      LEFT JOIN school_regions sr ON sr.school_id = s.id
+      LEFT JOIN regions r ON r.id = sr.region_id
+      WHERE s.id IN (${placeholders})
       ORDER BY s.name ASC
       `,
-      [userId]
+      schoolIds
     );
 
     res.json({ schools: rows || [] });
@@ -2540,12 +2754,62 @@ export const getMyRegionSchools = async (req, res) => {
   }
 };
 
+// Region-wise school type distribution (real DB aggregation)
+export const getMyRegionSchoolTypeDistribution = async (req, res) => {
+  try {
+    const userId = req.user.id;
+    const { schoolIds: requestedSchoolIds } = req.query;
+    const allowedSchoolIds = await getRegionalAdminSchoolIds(userId, req.user.role);
+    if (!allowedSchoolIds || allowedSchoolIds.length === 0) {
+      return res.json({ distribution: [] });
+    }
+
+    let selectedSchoolIds = allowedSchoolIds;
+    if (requestedSchoolIds) {
+      const requested = String(requestedSchoolIds)
+        .split(',')
+        .map((v) => Number(v))
+        .filter((n) => Number.isFinite(n));
+      selectedSchoolIds = requested.filter((id) => allowedSchoolIds.includes(id));
+      if (!selectedSchoolIds.length) return res.json({ distribution: [] });
+    }
+
+    const placeholders = selectedSchoolIds.map(() => '?').join(',');
+    const rows = await executeQuery(
+      `
+      SELECT
+        r.id AS region_id,
+        r.name AS region_name,
+        COALESCE(st.name, 'Unknown') AS school_type,
+        COUNT(DISTINCT s.id) AS school_count
+      FROM schools s
+      JOIN school_regions sr ON sr.school_id = s.id
+      JOIN regions r ON r.id = sr.region_id
+      LEFT JOIN school_types st ON st.id = s.school_type_id
+      WHERE s.id IN (${placeholders})
+      GROUP BY r.id, r.name, COALESCE(st.name, 'Unknown')
+      ORDER BY r.name ASC, school_type ASC
+      `,
+      selectedSchoolIds
+    );
+
+    res.json({ distribution: rows || [] });
+  } catch (error) {
+    console.error('Error fetching regional school type distribution:', error);
+    res.status(500).json({
+      error: 'Failed to fetch school type distribution',
+      code: 'FETCH_REGIONAL_SCHOOL_TYPE_DISTRIBUTION_ERROR',
+      message: error.message
+    });
+  }
+};
+
 // Assignments visible to regional admin (filtered to schools in their region)
 export const getMyRegionAssignments = async (req, res) => {
   try {
     const userId = req.user.id;
 
-    const schoolIds = await getRegionalAdminSchoolIds(userId);
+    const schoolIds = await getRegionalAdminSchoolIds(userId, req.user.role);
     if (!schoolIds || schoolIds.length === 0) {
       return res.json([]);
     }
@@ -2557,6 +2821,8 @@ export const getMyRegionAssignments = async (req, res) => {
         a.id,
         a.name,
         a.description,
+        a.subject_id as subjectId,
+        sub.name as subjectName,
         a.assignment_mode as mode,
         a.is_active as isActive,
         a.is_published as isPublished,
@@ -2564,10 +2830,15 @@ export const getMyRegionAssignments = async (req, res) => {
         a.end_date as endDate,
         a.created_at as createdAt,
         a.updated_at as updatedAt,
-        GROUP_CONCAT(DISTINCT u.school_id) as schoolIdsCsv
+        GROUP_CONCAT(DISTINCT u.school_id) as schoolIdsCsv,
+        GROUP_CONCAT(DISTINCT sr.region_id) as regionIdsCsv,
+        COUNT(DISTINCT ast.id) as assignedCount,
+        SUM(CASE WHEN ast.is_completed = 1 THEN 1 ELSE 0 END) as completedCount
       FROM assignments a
       JOIN assignment_students ast ON ast.assignment_id = a.id
       JOIN users u ON ast.student_id = u.id
+      LEFT JOIN subjects sub ON sub.id = a.subject_id
+      LEFT JOIN school_regions sr ON sr.school_id = u.school_id
       WHERE u.school_id IN (${placeholders})
       GROUP BY a.id
       ORDER BY a.created_at DESC
@@ -2583,7 +2854,26 @@ export const getMyRegionAssignments = async (req, res) => {
             .map((v) => Number(v))
             .filter((n) => Number.isFinite(n))
         : [];
-      return { ...r, schoolIds: schoolIdsArr };
+      const regionCsv = r?.regionIdsCsv == null ? '' : String(r.regionIdsCsv);
+      const regionIdsArr = regionCsv
+        ? regionCsv
+            .split(',')
+            .map((v) => Number(v))
+            .filter((n) => Number.isFinite(n))
+        : [];
+      const assignedCount = Number(r?.assignedCount || 0);
+      const completedCount = Number(r?.completedCount || 0);
+      const completionRate = assignedCount > 0 ? (completedCount / assignedCount) * 100 : 0;
+      const status = assignedCount > 0 && completedCount >= assignedCount ? 'completed' : 'pending';
+      return {
+        ...r,
+        schoolIds: schoolIdsArr,
+        regionIds: regionIdsArr,
+        assignedCount,
+        completedCount,
+        completionRate: Number(completionRate.toFixed(1)),
+        status
+      };
     });
 
     res.json(mapped);
@@ -2604,7 +2894,7 @@ export const getMyRegionSchoolComparison = async (req, res) => {
     const { schoolIds: requestedSchoolIds, gradeId, subjectId, year } = req.query;
 
     // Get all schools in the region
-    const allSchoolIds = await getRegionalAdminSchoolIds(userId);
+    const allSchoolIds = await getRegionalAdminSchoolIds(userId, req.user.role);
     if (!allSchoolIds || allSchoolIds.length === 0) {
       return res.json({
         schools: [],
@@ -2970,5 +3260,298 @@ export const resetRegionAdminPassword = async (req, res) => {
       error: 'Failed to reset regional admin password',
       code: 'RESET_REGION_ADMIN_PASSWORD_ERROR'
     });
+  }
+};
+
+// Superintendent Admin management (multi-region scope via user_regions)
+export const getSuperintendentAdmins = async (req, res) => {
+  try {
+    await ensureSuperintendentInfra();
+    await normalizeSuperintendentUserRoles();
+    let rows = [];
+    try {
+      rows = await executeQuery(
+        `
+        SELECT
+          u.id,
+          u.username,
+          u.first_name,
+          u.last_name,
+          GROUP_CONCAT(DISTINCT ur.region_id) AS region_ids,
+          GROUP_CONCAT(DISTINCT r.name ORDER BY r.name SEPARATOR ', ') AS region_names,
+          GROUP_CONCAT(DISTINCT us.school_id) AS school_ids,
+          GROUP_CONCAT(DISTINCT s.name ORDER BY s.name SEPARATOR ', ') AS school_names
+        FROM users u
+        LEFT JOIN user_regions ur ON ur.user_id = u.id
+        LEFT JOIN regions r ON r.id = ur.region_id
+        LEFT JOIN user_schools us ON us.user_id = u.id
+        LEFT JOIN schools s ON s.id = us.school_id
+        WHERE u.role = 'superintendent'
+        GROUP BY u.id, u.username, u.first_name, u.last_name
+        ORDER BY u.created_at DESC
+        `
+      );
+    } catch (err) {
+      // Migration not yet applied (user_regions/user_schools missing) -> return empty-safe data.
+      if (err?.code === 'ER_NO_SUCH_TABLE') {
+        rows = await executeQuery(
+          `
+          SELECT
+            u.id,
+            u.username,
+            u.first_name,
+            u.last_name,
+            NULL AS region_ids,
+            NULL AS region_names,
+            NULL AS school_ids,
+            NULL AS school_names
+          FROM users u
+          WHERE u.role = 'superintendent'
+          ORDER BY u.created_at DESC
+          `
+        );
+      } else {
+        throw err;
+      }
+    }
+
+    const admins = rows.map((r) => ({
+      id: r.id,
+      username: r.username,
+      firstName: r.first_name,
+      lastName: r.last_name,
+      regionIds: (r.region_ids ? String(r.region_ids).split(',') : []).map((v) => Number(v)).filter(Boolean),
+      regionNames: r.region_names ? String(r.region_names).split(', ').filter(Boolean) : [],
+      schoolIds: (r.school_ids ? String(r.school_ids).split(',') : []).map((v) => Number(v)).filter(Boolean),
+      schoolNames: r.school_names ? String(r.school_names).split(', ').filter(Boolean) : []
+    }));
+
+    res.json({ admins });
+  } catch (error) {
+    console.error('Error fetching superintendent admins:', error);
+    res.status(500).json({ error: 'Failed to fetch superintendent admins', code: 'FETCH_SUPERINTENDENT_ADMINS_ERROR' });
+  }
+};
+
+export const createSuperintendentAdmin = async (req, res) => {
+  try {
+    await ensureSuperintendentInfra();
+    await ensureSuperintendentRoleEnum();
+    await normalizeSuperintendentUserRoles();
+    const { firstName, lastName, username, password, regionIds = [], schoolIds = [] } = req.body;
+    if (!username || !password) {
+      return res.status(400).json({ error: 'Username and password are required', code: 'MISSING_REQUIRED_FIELDS' });
+    }
+    if (!Array.isArray(regionIds) || regionIds.length === 0) {
+      return res.status(400).json({ error: 'At least one region is required', code: 'REGIONS_REQUIRED' });
+    }
+    if (!Array.isArray(schoolIds) || schoolIds.length === 0) {
+      return res.status(400).json({ error: 'At least one school is required', code: 'SCHOOLS_REQUIRED' });
+    }
+
+    const existing = await executeQuery('SELECT id FROM users WHERE username = ?', [username]);
+    if (existing.length > 0) {
+      return res.status(409).json({ error: 'Username already exists', code: 'USERNAME_EXISTS' });
+    }
+
+    const saltRounds = parseInt(process.env.BCRYPT_ROUNDS) || 12;
+    const hashedPassword = await bcrypt.hash(password, saltRounds);
+    const userResult = await executeQuery(
+      'INSERT INTO users (username, password, role, first_name, last_name) VALUES (?, ?, ?, ?, ?)',
+      [username, hashedPassword, 'superintendent', firstName || null, lastName || null]
+    );
+
+    const userId = userResult.insertId;
+    // Force role and verify (handles legacy enum/non-strict behavior).
+    await executeQuery("UPDATE users SET role = 'superintendent' WHERE id = ?", [userId]);
+    const roleCheck = await executeQuery('SELECT role FROM users WHERE id = ? LIMIT 1', [userId]);
+    if (!roleCheck.length || roleCheck[0].role !== 'superintendent') {
+      // Clean up inconsistent user row so we don't keep broken accounts.
+      await executeQuery('DELETE FROM users WHERE id = ?', [userId]);
+      return res.status(500).json({
+        error: 'Unable to persist superintendent role in users table. Please verify users.role schema.',
+        code: 'SUPERINTENDENT_ROLE_PERSIST_FAILED'
+      });
+    }
+
+    try {
+      for (const regionId of regionIds) {
+        await executeQuery('INSERT IGNORE INTO user_regions (user_id, region_id) VALUES (?, ?)', [userId, Number(regionId)]);
+      }
+      for (const schoolId of schoolIds) {
+        await executeQuery('INSERT IGNORE INTO user_schools (user_id, school_id) VALUES (?, ?)', [userId, Number(schoolId)]);
+      }
+    } catch (err) {
+      if (err?.code === 'ER_NO_SUCH_TABLE') {
+        return res.status(500).json({
+          error: 'Required superintendent mapping tables are missing. Please run latest migration.',
+          code: 'SUPERINTENDENT_MIGRATION_REQUIRED'
+        });
+      }
+      throw err;
+    }
+
+    const [created] = await executeQuery('SELECT id, username, first_name, last_name FROM users WHERE id = ?', [userId]);
+    const regions = await executeQuery('SELECT r.id, r.name FROM user_regions ur JOIN regions r ON r.id = ur.region_id WHERE ur.user_id = ?', [userId]);
+    const schools = await executeQuery('SELECT s.id, s.name FROM user_schools us JOIN schools s ON s.id = us.school_id WHERE us.user_id = ?', [userId]);
+
+    res.status(201).json({
+      message: 'Superintendent admin created successfully',
+      admin: {
+        id: created.id,
+        username: created.username,
+        firstName: created.first_name,
+        lastName: created.last_name,
+        regionIds: regions.map((r) => Number(r.id)),
+        regionNames: regions.map((r) => r.name),
+        schoolIds: schools.map((s) => Number(s.id)),
+        schoolNames: schools.map((s) => s.name)
+      }
+    });
+  } catch (error) {
+    console.error('Error creating superintendent admin:', error);
+    res.status(500).json({ error: 'Failed to create superintendent admin', code: 'CREATE_SUPERINTENDENT_ADMIN_ERROR' });
+  }
+};
+
+export const updateSuperintendentAdmin = async (req, res) => {
+  try {
+    await ensureSuperintendentInfra();
+    await normalizeSuperintendentUserRoles();
+    const { adminId } = req.params;
+    const { firstName, lastName, username, password, regionIds, schoolIds } = req.body;
+
+    const existing = await executeQuery(
+      'SELECT id, role FROM users WHERE id = ? AND (role = "superintendent" OR role = "" OR role IS NULL)',
+      [adminId]
+    );
+    if (!existing.length) return res.status(404).json({ error: 'Superintendent admin not found', code: 'SUPERINTENDENT_NOT_FOUND' });
+    if (existing[0].role !== 'superintendent') {
+      await executeQuery("UPDATE users SET role = 'superintendent' WHERE id = ?", [adminId]);
+    }
+
+    if (username) {
+      const dupe = await executeQuery('SELECT id FROM users WHERE username = ? AND id != ?', [username, adminId]);
+      if (dupe.length) return res.status(409).json({ error: 'Username already exists', code: 'USERNAME_EXISTS' });
+    }
+
+    const updates = [];
+    const vals = [];
+    if (firstName !== undefined) { updates.push('first_name = ?'); vals.push(firstName || null); }
+    if (lastName !== undefined) { updates.push('last_name = ?'); vals.push(lastName || null); }
+    if (username) { updates.push('username = ?'); vals.push(username); }
+    if (password) {
+      const saltRounds = parseInt(process.env.BCRYPT_ROUNDS) || 12;
+      const hashed = await bcrypt.hash(password, saltRounds);
+      updates.push('password = ?');
+      vals.push(hashed);
+    }
+    if (updates.length) {
+      vals.push(adminId);
+      await executeQuery(`UPDATE users SET ${updates.join(', ')} WHERE id = ?`, vals);
+    }
+
+    try {
+      if (Array.isArray(regionIds)) {
+        await executeQuery('DELETE FROM user_regions WHERE user_id = ?', [adminId]);
+        for (const regionId of regionIds) {
+          await executeQuery('INSERT IGNORE INTO user_regions (user_id, region_id) VALUES (?, ?)', [adminId, Number(regionId)]);
+        }
+      }
+      if (Array.isArray(schoolIds)) {
+        await executeQuery('DELETE FROM user_schools WHERE user_id = ?', [adminId]);
+        for (const schoolId of schoolIds) {
+          await executeQuery('INSERT IGNORE INTO user_schools (user_id, school_id) VALUES (?, ?)', [adminId, Number(schoolId)]);
+        }
+      }
+    } catch (err) {
+      if (err?.code === 'ER_NO_SUCH_TABLE') {
+        return res.status(500).json({
+          error: 'Required superintendent mapping tables are missing. Please run latest migration.',
+          code: 'SUPERINTENDENT_MIGRATION_REQUIRED'
+        });
+      }
+      throw err;
+    }
+
+    const [updated] = await executeQuery('SELECT id, username, first_name, last_name FROM users WHERE id = ?', [adminId]);
+    const regions = await executeQuery('SELECT r.id, r.name FROM user_regions ur JOIN regions r ON r.id = ur.region_id WHERE ur.user_id = ?', [adminId]);
+    const schools = await executeQuery('SELECT s.id, s.name FROM user_schools us JOIN schools s ON s.id = us.school_id WHERE us.user_id = ?', [adminId]);
+    res.json({
+      message: 'Superintendent admin updated successfully',
+      admin: {
+        id: updated.id,
+        username: updated.username,
+        firstName: updated.first_name,
+        lastName: updated.last_name,
+        regionIds: regions.map((r) => Number(r.id)),
+        regionNames: regions.map((r) => r.name),
+        schoolIds: schools.map((s) => Number(s.id)),
+        schoolNames: schools.map((s) => s.name)
+      }
+    });
+  } catch (error) {
+    console.error('Error updating superintendent admin:', error);
+    res.status(500).json({ error: 'Failed to update superintendent admin', code: 'UPDATE_SUPERINTENDENT_ADMIN_ERROR' });
+  }
+};
+
+export const deleteSuperintendentAdmin = async (req, res) => {
+  try {
+    await ensureSuperintendentInfra();
+    await normalizeSuperintendentUserRoles();
+    const { adminId } = req.params;
+    await executeQuery('DELETE FROM users WHERE id = ? AND (role = "superintendent" OR role = "" OR role IS NULL)', [adminId]);
+    res.json({ message: 'Superintendent admin deleted successfully' });
+  } catch (error) {
+    console.error('Error deleting superintendent admin:', error);
+    res.status(500).json({ error: 'Failed to delete superintendent admin', code: 'DELETE_SUPERINTENDENT_ADMIN_ERROR' });
+  }
+};
+
+export const resetSuperintendentAdminPassword = async (req, res) => {
+  try {
+    await ensureSuperintendentInfra();
+    await normalizeSuperintendentUserRoles();
+    const { adminId } = req.params;
+    const newPassword = crypto.randomBytes(8).toString('hex');
+    const saltRounds = parseInt(process.env.BCRYPT_ROUNDS) || 12;
+    const hashedPassword = await bcrypt.hash(newPassword, saltRounds);
+    await executeQuery('UPDATE users SET password = ?, role = "superintendent" WHERE id = ? AND (role = "superintendent" OR role = "" OR role IS NULL)', [hashedPassword, adminId]);
+    res.json({ message: 'Password reset successfully', adminId: Number(adminId), password: newPassword });
+  } catch (error) {
+    console.error('Error resetting superintendent admin password:', error);
+    res.status(500).json({ error: 'Failed to reset superintendent admin password', code: 'RESET_SUPERINTENDENT_PASSWORD_ERROR' });
+  }
+};
+
+export const getSchoolsByRegions = async (req, res) => {
+  try {
+    await ensureSuperintendentInfra();
+    const rawRegionIds = req.query.regionIds;
+    const regionIds = (Array.isArray(rawRegionIds) ? rawRegionIds : String(rawRegionIds || '').split(','))
+      .map((v) => Number(v))
+      .filter((v) => Number.isFinite(v) && v > 0);
+
+    if (!regionIds.length) return res.json({ schools: [] });
+
+    const placeholders = regionIds.map(() => '?').join(',');
+    const schools = await executeQuery(
+      `
+      SELECT DISTINCT s.id, s.name
+      FROM schools s
+      JOIN school_regions sr ON sr.school_id = s.id
+      WHERE sr.region_id IN (${placeholders})
+      ORDER BY s.name
+      `,
+      regionIds
+    );
+    res.json({ schools });
+  } catch (error) {
+    if (error?.code === 'ER_NO_SUCH_TABLE') {
+      return res.json({ schools: [] });
+    }
+    console.error('Error fetching schools by regions:', error);
+    res.status(500).json({ error: 'Failed to fetch schools by regions', code: 'FETCH_SCHOOLS_BY_REGIONS_ERROR' });
   }
 };

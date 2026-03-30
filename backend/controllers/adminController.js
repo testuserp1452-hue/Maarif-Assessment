@@ -8537,3 +8537,123 @@ export const getSubjectWiseAssignmentReport = async (req, res) => {
   }
 };
 
+// Subject-wise Question Report for Admin Dashboard
+export const getSubjectWiseQuestionReport = async (req, res) => {
+  try {
+    const { subjectId = 'all', questionType = 'all', dokLevel = 'all' } = req.query;
+
+    const where = [];
+    const params = [];
+
+    if (subjectId !== 'all') {
+      where.push('q.subject_id = ?');
+      params.push(Number(subjectId));
+    }
+    if (questionType !== 'all') {
+      where.push('q.question_type = ?');
+      params.push(String(questionType));
+    }
+    if (dokLevel !== 'all') {
+      where.push('q.dok_level = ?');
+      params.push(Number(dokLevel));
+    }
+
+    const whereClause = where.length ? `WHERE ${where.join(' AND ')}` : '';
+
+    const [subjectCounts, questionTypeCounts, dokLevelCounts, totalRows, subjects, questionTypes] = await Promise.all([
+      executeQuery(
+        `
+        SELECT
+          s.id AS subjectId,
+          s.name AS subjectName,
+          COUNT(q.id) AS count
+        FROM questions q
+        JOIN subjects s ON s.id = q.subject_id
+        ${whereClause}
+        GROUP BY s.id, s.name
+        ORDER BY count DESC, s.name ASC
+        `,
+        params
+      ),
+      executeQuery(
+        `
+        SELECT
+          COALESCE(q.question_type, 'Unknown') AS questionType,
+          COUNT(q.id) AS count
+        FROM questions q
+        ${whereClause}
+        GROUP BY COALESCE(q.question_type, 'Unknown')
+        ORDER BY count DESC
+        `,
+        params
+      ),
+      executeQuery(
+        `
+        SELECT
+          CASE
+            WHEN q.dok_level IS NULL THEN 0
+            ELSE q.dok_level
+          END AS dokLevel,
+          COUNT(q.id) AS count
+        FROM questions q
+        ${whereClause}
+        GROUP BY CASE WHEN q.dok_level IS NULL THEN 0 ELSE q.dok_level END
+        ORDER BY dokLevel ASC
+        `,
+        params
+      ),
+      executeQuery(
+        `
+        SELECT COUNT(q.id) AS total
+        FROM questions q
+        ${whereClause}
+        `,
+        params
+      ),
+      executeQuery(
+        `
+        SELECT id, name
+        FROM subjects
+        ORDER BY name ASC
+        `
+      ),
+      executeQuery(
+        `
+        SELECT DISTINCT COALESCE(question_type, 'Unknown') AS questionType
+        FROM questions
+        ORDER BY questionType ASC
+        `
+      )
+    ]);
+
+    res.json({
+      success: true,
+      totalQuestions: Number(totalRows?.[0]?.total || 0),
+      subjectCounts: subjectCounts.map((r) => ({
+        subjectId: Number(r.subjectId),
+        subjectName: r.subjectName,
+        count: Number(r.count || 0)
+      })),
+      questionTypeCounts: questionTypeCounts.map((r) => ({
+        questionType: r.questionType,
+        count: Number(r.count || 0)
+      })),
+      dokLevelCounts: dokLevelCounts.map((r) => ({
+        dokLevel: Number(r.dokLevel || 0),
+        count: Number(r.count || 0)
+      })),
+      filterOptions: {
+        subjects: subjects.map((s) => ({ id: Number(s.id), name: s.name })),
+        questionTypes: questionTypes.map((t) => t.questionType),
+        dokLevels: [1, 2, 3, 4]
+      }
+    });
+  } catch (error) {
+    console.error('Error fetching subject-wise question report:', error);
+    res.status(500).json({
+      error: 'Failed to fetch subject-wise question report',
+      code: 'FETCH_SUBJECT_WISE_QUESTION_REPORT_ERROR'
+    });
+  }
+};
+
