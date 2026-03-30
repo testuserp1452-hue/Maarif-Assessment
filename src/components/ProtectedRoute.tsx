@@ -2,7 +2,7 @@ import React, { ReactNode } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import LoginPage from '../pages/LoginPage';
 
-type AppRole = 'admin' | 'student' | 'reviewer' | 'school' | 'teacher' | 'regional';
+type AppRole = 'admin' | 'student' | 'reviewer' | 'school' | 'teacher' | 'regional' | 'superintendent';
 
 interface ProtectedRouteProps {
   children: ReactNode;

@@ -13,6 +13,8 @@ import {
   ReferenceLine
 } from 'recharts';
 
+
+
 type SummaryRow = {
   gradeId: number;
   gradeName: string;
@@ -37,6 +39,7 @@ type SummaryRow = {
 type TrendPoint = { month: string; label: string } & Record<string, number>;
 type SlopeRow = { gradeId: number; BOY: number | null; MOY: number | null; EOY: number | null };
 
+
 type Props = {
   summary: SummaryRow[];
   scoreTrend: TrendPoint[];
@@ -58,6 +61,9 @@ const COLORS = {
   indigo: '#6366f1',
   slate: '#64748b'
 };
+
+
+
 
 function gradeOrderFromName(name?: string | null): number {
   const s = String(name || '');

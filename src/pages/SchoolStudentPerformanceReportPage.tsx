@@ -53,6 +53,9 @@ const COLORS = {
   grid: '#e2e8f0'
 };
 
+/** Rounded “candle” bar palette (grouped chart style): blue → green → orange → purple → red */
+const CANDLE_BAR_PALETTE = ['#2563eb', '#16a34a', '#ea580c', '#9333ea', '#dc2626'] as const;
+
 function fmtMonth(m: string) {
   if (!m) return '';
   // m = YYYY-MM-01
@@ -226,6 +229,15 @@ export default function SchoolStudentPerformanceReportPage() {
 
   const segmentationPie = data?.segmentationPie || [];
   const histogram = data?.histogram || [];
+
+  const histogramChartData = useMemo(() => {
+    const rows = (histogram || []) as Array<{ bucket: string; count: number }>;
+    const total = rows.reduce((acc, row) => acc + (Number(row.count) || 0), 0);
+    return rows.map((row) => ({
+      ...row,
+      pct: total > 0 ? Math.round((Number(row.count) / total) * 1000) / 10 : 0
+    }));
+  }, [histogram]);
   const box = data?.box || {};
   const donut = data?.participationDonut || [];
   const funnel = data?.funnel || { assigned: 0, started: 0, completed: 0 };
@@ -514,15 +526,45 @@ export default function SchoolStudentPerformanceReportPage() {
 
             {/* Histogram + Box plot */}
             <div className="xl:col-span-7">
-              <Card title="Average score distribution (Histogram)" subtitle="Buckets: 0–40, 40–60, 60–75, 75–90, 90–100">
+              <Card
+                title="Average score distribution (Histogram)"
+                subtitle="Buckets: 0–40, 40–60, 60–75, 75–90, 90–100 — bar height = % of students in each bucket"
+              >
                 <div className="h-80">
                   <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={histogram} margin={{ top: 10, right: 16, left: 0, bottom: 6 }}>
-                      <CartesianGrid stroke={COLORS.grid} strokeDasharray="4 4" vertical={false} />
-                      <XAxis dataKey="bucket" tick={{ fontSize: 11, fill: '#64748b' }} />
-                      <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#64748b' }} />
-                      <Tooltip />
-                      <Bar dataKey="count" name="Students" fill="#93c5fd" radius={[10, 10, 0, 0]} />
+                    <BarChart
+                      data={histogramChartData}
+                      margin={{ top: 10, right: 12, left: 0, bottom: 6 }}
+                      barCategoryGap="20%"
+                      barGap={4}
+                    >
+                      <CartesianGrid stroke="#cbd5e1" strokeOpacity={0.65} vertical={false} />
+                      <XAxis dataKey="bucket" tick={{ fontSize: 10, fill: '#64748b' }} interval={0} />
+                      <YAxis
+                        domain={[0, 100]}
+                        ticks={[0, 25, 50, 75, 100]}
+                        tick={{ fontSize: 10, fill: '#64748b' }}
+                        tickFormatter={(v) => `${v}%`}
+                        width={40}
+                      />
+                      <Tooltip
+                        content={({ active, payload, label }: any) => {
+                          if (!active || !payload?.length) return null;
+                          const p = payload[0].payload as { bucket?: string; count?: number; pct?: number };
+                          return (
+                            <div className="bg-white border border-gray-200 rounded-lg px-3 py-2 text-xs shadow-sm">
+                              <div className="font-semibold text-gray-900">{label}</div>
+                              <div className="text-gray-700">{p.pct ?? 0}% of students</div>
+                              <div className="text-gray-500">Count: {p.count ?? 0}</div>
+                            </div>
+                          );
+                        }}
+                      />
+                      <Bar dataKey="pct" name="% of students" radius={[14, 14, 0, 0]} maxBarSize={44}>
+                        {histogramChartData.map((_, index) => (
+                          <Cell key={`hist-${index}`} fill={CANDLE_BAR_PALETTE[index % CANDLE_BAR_PALETTE.length]} />
+                        ))}
+                      </Bar>
                     </BarChart>
                   </ResponsiveContainer>
                 </div>

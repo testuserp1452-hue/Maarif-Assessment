@@ -2,8 +2,8 @@ import axios from 'axios';
 import { Subject, Question, Assessment, AssessmentResponse, DashboardData, AdminStats, School, Grade, AssessmentConfiguration, Competency, CompetencyStats, PaginationInfo, StartAssessmentResponse, AssessmentSubmission } from '../types';
 
 
-const API_BASE_URL = 'http://localhost:5000/api';
-// const API_BASE_URL = 'https://app.legato-metronome.com/api/';
+// const API_BASE_URL = 'http://localhost:5000/api';
+const API_BASE_URL = 'https://app.legato-metronome.com/api/';
 
 
 const api = axios.create({
@@ -18,6 +18,8 @@ api.interceptors.request.use((config) => {
   }
   return config;
 });
+
+
 
 
 // Handle auth errors
@@ -602,6 +604,20 @@ export const adminAPI = {
     if (filters?.schoolId) params.append('schoolId', filters.schoolId.toString());
     const response = await api.get(`/admin/subject-wise-assignment-report?${params}`);
     return response.data;
+  },
+
+  getSubjectWiseQuestionReport: async (filters?: {
+    subjectId?: number | 'all';
+    questionType?: string;
+    dokLevel?: number | 'all';
+  }) => {
+    const params = new URLSearchParams();
+    if (filters?.subjectId != null && filters.subjectId !== 'all') params.append('subjectId', String(filters.subjectId));
+    if (filters?.questionType && filters.questionType !== 'all') params.append('questionType', String(filters.questionType));
+    if (filters?.dokLevel != null && filters.dokLevel !== 'all') params.append('dokLevel', String(filters.dokLevel));
+    const q = params.toString();
+    const response = await api.get(`/admin/subject-wise-question-report${q ? `?${q}` : ''}`);
+    return response.data;
   }
 };
 
@@ -715,6 +731,13 @@ export const regionsAPI = {
     return response.data;
   },
 
+  getMyRegionSchoolTypeDistribution: async (filters?: { schoolIds?: number[] }) => {
+    const params = new URLSearchParams();
+    if (filters?.schoolIds?.length) params.append('schoolIds', filters.schoolIds.join(','));
+    const response = await api.get(`/regions/me/reports/school-type-distribution?${params}`);
+    return response.data;
+  },
+
   getMyRegionStudents: async (page: number = 1, limit: number = 1000, schoolId?: number) => {
     const params = new URLSearchParams();
     params.append('page', page.toString());
@@ -723,6 +746,252 @@ export const regionsAPI = {
       params.append('schoolId', schoolId.toString());
     }
     const response = await api.get(`/regions/me/students?${params}`);
+    return response.data;
+  },
+
+  getMyRegionStudentsOverview: async (filters?: {
+    regionIds?: number[];
+    schoolIds?: number[];
+    gradeIds?: number[];
+    subjectId?: number;
+    startDate?: string;
+    endDate?: string;
+    page?: number;
+    limit?: number;
+    sortKey?: string;
+    sortDir?: string;
+    search?: string;
+  }) => {
+    const params = new URLSearchParams();
+    if (filters?.regionIds?.length) params.append('regionIds', filters.regionIds.join(','));
+    if (filters?.schoolIds?.length) params.append('schoolIds', filters.schoolIds.join(','));
+    if (filters?.gradeIds?.length) params.append('gradeIds', filters.gradeIds.join(','));
+    if (filters?.subjectId) params.append('subjectId', String(filters.subjectId));
+    if (filters?.startDate) params.append('startDate', filters.startDate);
+    if (filters?.endDate) params.append('endDate', filters.endDate);
+    if (filters?.page) params.append('page', String(filters.page));
+    if (filters?.limit) params.append('limit', String(filters.limit));
+    if (filters?.sortKey) params.append('sortKey', filters.sortKey);
+    if (filters?.sortDir) params.append('sortDir', filters.sortDir);
+    if (filters?.search) params.append('search', filters.search);
+    const response = await api.get(`/regions/me/reports/students-overview?${params}`);
+    return response.data;
+  },
+
+  getMyRegionAssessmentsDashboard: async (filters?: {
+    regionIds?: number[];
+    schoolIds?: number[];
+    gradeIds?: number[];
+    subjectId?: number;
+    assignmentId?: number;
+    assignmentStatus?: string;
+    startDate?: string;
+    endDate?: string;
+    page?: number;
+    limit?: number;
+    sortKey?: string;
+    sortDir?: string;
+    search?: string;
+  }) => {
+    const params = new URLSearchParams();
+    if (filters?.regionIds?.length) params.append('regionIds', filters.regionIds.join(','));
+    if (filters?.schoolIds?.length) params.append('schoolIds', filters.schoolIds.join(','));
+    if (filters?.gradeIds?.length) params.append('gradeIds', filters.gradeIds.join(','));
+    if (filters?.subjectId) params.append('subjectId', String(filters.subjectId));
+    if (filters?.assignmentId) params.append('assignmentId', String(filters.assignmentId));
+    if (filters?.assignmentStatus) params.append('assignmentStatus', filters.assignmentStatus);
+    if (filters?.startDate) params.append('startDate', filters.startDate);
+    if (filters?.endDate) params.append('endDate', filters.endDate);
+    if (filters?.page) params.append('page', String(filters.page));
+    if (filters?.limit) params.append('limit', String(filters.limit));
+    if (filters?.sortKey) params.append('sortKey', filters.sortKey);
+    if (filters?.sortDir) params.append('sortDir', filters.sortDir);
+    if (filters?.search) params.append('search', filters.search);
+    const response = await api.get(`/regions/me/reports/assessments-dashboard?${params}`);
+    return response.data;
+  },
+
+  getRegionComparisonAnalytics: async (filters?: {
+    regionIds?: number[];
+    gradeIds?: number[];
+    subjectIds?: number[];
+    assignmentId?: number;
+    startDate?: string;
+    endDate?: string;
+    focus?: 'subject' | 'grade' | 'assignment';
+    focusId?: number;
+  }) => {
+    const params = new URLSearchParams();
+    if (filters?.regionIds?.length) params.append('regionIds', filters.regionIds.join(','));
+    if (filters?.gradeIds?.length) params.append('gradeIds', filters.gradeIds.join(','));
+    if (filters?.subjectIds?.length) params.append('subjectIds', filters.subjectIds.join(','));
+    if (filters?.assignmentId) params.append('assignmentId', String(filters.assignmentId));
+    if (filters?.startDate) params.append('startDate', filters.startDate);
+    if (filters?.endDate) params.append('endDate', filters.endDate);
+    if (filters?.focus) params.append('focus', filters.focus);
+    if (filters?.focusId != null) params.append('focusId', String(filters.focusId));
+    const response = await api.get(`/regions/me/reports/region-comparison-analytics?${params}`);
+    return response.data;
+  },
+
+  getSchoolComparisonAnalytics: async (filters?: {
+    regionIds?: number[];
+    schoolIds?: number[];
+    gradeIds?: number[];
+    subjectIds?: number[];
+    assignmentId?: number;
+    startDate?: string;
+    endDate?: string;
+    focus?: 'subject' | 'grade' | 'assignment';
+    focusId?: number;
+  }) => {
+    const params = new URLSearchParams();
+    if (filters?.regionIds?.length) params.append('regionIds', filters.regionIds.join(','));
+    if (filters?.schoolIds?.length) params.append('schoolIds', filters.schoolIds.join(','));
+    if (filters?.gradeIds?.length) params.append('gradeIds', filters.gradeIds.join(','));
+    if (filters?.subjectIds?.length) params.append('subjectIds', filters.subjectIds.join(','));
+    if (filters?.assignmentId) params.append('assignmentId', String(filters.assignmentId));
+    if (filters?.startDate) params.append('startDate', filters.startDate);
+    if (filters?.endDate) params.append('endDate', filters.endDate);
+    if (filters?.focus) params.append('focus', filters.focus);
+    if (filters?.focusId != null) params.append('focusId', String(filters.focusId));
+    const response = await api.get(`/regions/me/reports/school-comparison-analytics?${params}`);
+    return response.data;
+  },
+
+  getSubjectAnalysisAnalytics: async (filters?: {
+    regionIds?: number[];
+    schoolIds?: number[];
+    gradeIds?: number[];
+    subjectIds?: number[];
+    assignmentId?: number;
+    startDate?: string;
+    endDate?: string;
+    customDim?: 'region' | 'school' | 'grade';
+    customSubjectIds?: number[];
+  }) => {
+    const params = new URLSearchParams();
+    if (filters?.regionIds?.length) params.append('regionIds', filters.regionIds.join(','));
+    if (filters?.schoolIds?.length) params.append('schoolIds', filters.schoolIds.join(','));
+    if (filters?.gradeIds?.length) params.append('gradeIds', filters.gradeIds.join(','));
+    if (filters?.subjectIds?.length) params.append('subjectIds', filters.subjectIds.join(','));
+    if (filters?.assignmentId) params.append('assignmentId', String(filters.assignmentId));
+    if (filters?.startDate) params.append('startDate', filters.startDate);
+    if (filters?.endDate) params.append('endDate', filters.endDate);
+    if (filters?.customDim) params.append('customDim', filters.customDim);
+    if (filters?.customSubjectIds?.length) params.append('customSubjectIds', filters.customSubjectIds.join(','));
+    const response = await api.get(`/regions/me/reports/subject-analysis-analytics?${params}`);
+    return response.data;
+  },
+
+  getCompetencyAnalysisAnalytics: async (filters?: {
+    regionIds?: number[];
+    schoolIds?: number[];
+    gradeIds?: number[];
+    subjectIds?: number[];
+    competencyIds?: number[];
+    assignmentId?: number;
+    startDate?: string;
+    endDate?: string;
+    customDim?: 'region' | 'school' | 'grade' | 'subject';
+    customCompetencyIds?: number[];
+  }) => {
+    const params = new URLSearchParams();
+    if (filters?.regionIds?.length) params.append('regionIds', filters.regionIds.join(','));
+    if (filters?.schoolIds?.length) params.append('schoolIds', filters.schoolIds.join(','));
+    if (filters?.gradeIds?.length) params.append('gradeIds', filters.gradeIds.join(','));
+    if (filters?.subjectIds?.length) params.append('subjectIds', filters.subjectIds.join(','));
+    if (filters?.competencyIds?.length) params.append('competencyIds', filters.competencyIds.join(','));
+    if (filters?.assignmentId) params.append('assignmentId', String(filters.assignmentId));
+    if (filters?.startDate) params.append('startDate', filters.startDate);
+    if (filters?.endDate) params.append('endDate', filters.endDate);
+    if (filters?.customDim) params.append('customDim', filters.customDim);
+    if (filters?.customCompetencyIds?.length) {
+      params.append('customCompetencyIds', filters.customCompetencyIds.join(','));
+    }
+    const response = await api.get(`/regions/me/reports/competency-analysis-analytics?${params}`);
+    return response.data;
+  },
+
+  getDokAnalysisAnalytics: async (filters?: {
+    regionIds?: number[];
+    schoolIds?: number[];
+    gradeIds?: number[];
+    subjectIds?: number[];
+    dokLevels?: number[];
+    assignmentId?: number;
+    startDate?: string;
+    endDate?: string;
+    customDim?: 'region' | 'school' | 'grade' | 'subject';
+    customDokLevels?: number[];
+  }) => {
+    const params = new URLSearchParams();
+    if (filters?.regionIds?.length) params.append('regionIds', filters.regionIds.join(','));
+    if (filters?.schoolIds?.length) params.append('schoolIds', filters.schoolIds.join(','));
+    if (filters?.gradeIds?.length) params.append('gradeIds', filters.gradeIds.join(','));
+    if (filters?.subjectIds?.length) params.append('subjectIds', filters.subjectIds.join(','));
+    if (filters?.dokLevels?.length) params.append('dokLevels', filters.dokLevels.join(','));
+    if (filters?.assignmentId) params.append('assignmentId', String(filters.assignmentId));
+    if (filters?.startDate) params.append('startDate', filters.startDate);
+    if (filters?.endDate) params.append('endDate', filters.endDate);
+    if (filters?.customDim) params.append('customDim', filters.customDim);
+    if (filters?.customDokLevels?.length) params.append('customDokLevels', filters.customDokLevels.join(','));
+    const response = await api.get(`/regions/me/reports/dok-analysis-analytics?${params}`);
+    return response.data;
+  },
+
+  getLexileAnalysisAnalytics: async (filters?: {
+    regionIds?: number[];
+    schoolIds?: number[];
+    gradeIds?: number[];
+    subjectIds?: number[];
+    assignmentId?: number;
+    startDate?: string;
+    endDate?: string;
+    customDim?: 'region' | 'school' | 'grade';
+    customMetric?: 'avgLexile' | 'growth';
+  }) => {
+    const params = new URLSearchParams();
+    if (filters?.regionIds?.length) params.append('regionIds', filters.regionIds.join(','));
+    if (filters?.schoolIds?.length) params.append('schoolIds', filters.schoolIds.join(','));
+    if (filters?.gradeIds?.length) params.append('gradeIds', filters.gradeIds.join(','));
+    if (filters?.subjectIds?.length) params.append('subjectIds', filters.subjectIds.join(','));
+    if (filters?.assignmentId) params.append('assignmentId', String(filters.assignmentId));
+    if (filters?.startDate) params.append('startDate', filters.startDate);
+    if (filters?.endDate) params.append('endDate', filters.endDate);
+    if (filters?.customDim) params.append('customDim', filters.customDim);
+    if (filters?.customMetric) params.append('customMetric', filters.customMetric);
+    const response = await api.get(`/regions/me/reports/lexile-analysis-analytics?${params}`);
+    return response.data;
+  },
+
+  getStudentPerformanceAnalytics: async (filters?: {
+    regionIds?: number[];
+    schoolIds?: number[];
+    gradeIds?: number[];
+    subjectIds?: number[];
+    assignmentId?: number;
+    startDate?: string;
+    endDate?: string;
+    customDim1?: 'region' | 'school' | 'grade' | 'subject';
+    customDim2?: 'region' | 'school' | 'grade' | 'subject' | '';
+  }) => {
+    const params = new URLSearchParams();
+    if (filters?.regionIds?.length) params.append('regionIds', filters.regionIds.join(','));
+    if (filters?.schoolIds?.length) params.append('schoolIds', filters.schoolIds.join(','));
+    if (filters?.gradeIds?.length) params.append('gradeIds', filters.gradeIds.join(','));
+    if (filters?.subjectIds?.length) params.append('subjectIds', filters.subjectIds.join(','));
+    if (filters?.assignmentId) params.append('assignmentId', String(filters.assignmentId));
+    if (filters?.startDate) params.append('startDate', filters.startDate);
+    if (filters?.endDate) params.append('endDate', filters.endDate);
+    if (filters?.customDim1) params.append('customDim1', filters.customDim1);
+    if (filters?.customDim2) params.append('customDim2', filters.customDim2);
+    const response = await api.get(`/regions/me/reports/student-performance-analytics?${params}`);
+    return response.data;
+  },
+
+  getMyRegionAssignmentSuperintendentDetail: async (assignmentId: number) => {
+    const response = await api.get(`/regions/me/assignments/${assignmentId}/superintendent-detail`);
     return response.data;
   },
 
@@ -822,10 +1091,11 @@ export const regionsAPI = {
     return response.data;
   },
 
-  getMyRegionGrowthData: async (filters?: { gradeId?: number; subjectId?: number }) => {
+  getMyRegionGrowthData: async (filters?: { gradeId?: number; subjectId?: number; schoolIds?: number[] }) => {
     const params = new URLSearchParams();
     if (filters?.gradeId) params.append('gradeId', filters.gradeId.toString());
     if (filters?.subjectId) params.append('subjectId', filters.subjectId.toString());
+    if (filters?.schoolIds?.length) params.append('schoolIds', filters.schoolIds.join(','));
     const response = await api.get(`/regions/me/reports/growth?${params}`);
     return response.data;
   },
@@ -936,6 +1206,52 @@ export const regionsAPI = {
   resetRegionAdminPassword: async (adminId: number) => {
     const response = await api.post(`/regions/admins/${adminId}/reset-password`);
     return response.data as { message: string; adminId: number; password: string };
+  },
+
+  getSuperintendentAdmins: async () => {
+    const response = await api.get('/regions/superintendent-admins');
+    return response.data;
+  },
+
+  createSuperintendentAdmin: async (adminData: {
+    firstName?: string;
+    lastName?: string;
+    username: string;
+    password: string;
+    regionIds: number[];
+    schoolIds: number[];
+  }) => {
+    const response = await api.post('/regions/superintendent-admins', adminData);
+    return response.data;
+  },
+
+  updateSuperintendentAdmin: async (adminId: number, adminData: {
+    firstName?: string;
+    lastName?: string;
+    username?: string;
+    password?: string;
+    regionIds?: number[];
+    schoolIds?: number[];
+  }) => {
+    const response = await api.put(`/regions/superintendent-admins/${adminId}`, adminData);
+    return response.data;
+  },
+
+  deleteSuperintendentAdmin: async (adminId: number) => {
+    const response = await api.delete(`/regions/superintendent-admins/${adminId}`);
+    return response.data;
+  },
+
+  resetSuperintendentAdminPassword: async (adminId: number) => {
+    const response = await api.post(`/regions/superintendent-admins/${adminId}/reset-password`);
+    return response.data as { message: string; adminId: number; password: string };
+  },
+
+  getSchoolsByRegions: async (regionIds: number[]) => {
+    const params = new URLSearchParams();
+    if (regionIds.length) params.append('regionIds', regionIds.join(','));
+    const response = await api.get(`/regions/schools-by-regions?${params}`);
+    return response.data;
   }
 };
 

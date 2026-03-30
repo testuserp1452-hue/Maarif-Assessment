@@ -98,6 +98,8 @@ const COLORS = {
   gray: '#6B7280'
 };
 
+const CANDLE_BAR_PALETTE = ['#2563eb', '#16a34a', '#ea580c', '#9333ea', '#dc2626'] as const;
+
 const StudentPerformanceReport: React.FC = () => {
   const { user } = useAuth();
   const [loading, setLoading] = useState(true);
@@ -391,6 +393,22 @@ const StudentPerformanceReport: React.FC = () => {
     return data.students.filter(s => 
       s.averageScore < 60 || s.growthScore < 0 || s.competencyMastery < 50 || s.assessmentParticipation < 70
     ).slice(0, 10);
+  }, [data]);
+
+  const scoreDistributionChartData = useMemo(() => {
+    if (!data) return [];
+    const rows = [
+      { band: '90-100', count: data.scoreDistribution['90-100'] },
+      { band: '80-89', count: data.scoreDistribution['80-89'] },
+      { band: '70-79', count: data.scoreDistribution['70-79'] },
+      { band: '60-69', count: data.scoreDistribution['60-69'] },
+      { band: 'Below 60', count: data.scoreDistribution['Below 60'] }
+    ];
+    const total = rows.reduce((acc, r) => acc + (Number(r.count) || 0), 0);
+    return rows.map((r) => ({
+      ...r,
+      pct: total > 0 ? Math.round((Number(r.count) / total) * 1000) / 10 : 0
+    }));
   }, [data]);
 
   const paginatedData = useMemo(() => {
@@ -832,20 +850,37 @@ const StudentPerformanceReport: React.FC = () => {
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Performance Distribution */}
         <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6">
-          <h2 className="text-lg font-semibold text-gray-900 mb-4">Score Distribution</h2>
+          <h2 className="text-lg font-semibold text-gray-900 mb-1">Score Distribution</h2>
+          <p className="text-xs text-gray-500 mb-4">Bar height = % of students in each band (tooltip shows count).</p>
           <ResponsiveContainer width="100%" height={300}>
-            <BarChart data={[
-              { band: '90-100', count: data.scoreDistribution['90-100'] },
-              { band: '80-89', count: data.scoreDistribution['80-89'] },
-              { band: '70-79', count: data.scoreDistribution['70-79'] },
-              { band: '60-69', count: data.scoreDistribution['60-69'] },
-              { band: 'Below 60', count: data.scoreDistribution['Below 60'] }
-            ]}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
-              <XAxis dataKey="band" stroke="#6b7280" />
-              <YAxis stroke="#6b7280" />
-              <Tooltip />
-              <Bar dataKey="count" fill={COLORS.primary} radius={[8, 8, 0, 0]} />
+            <BarChart data={scoreDistributionChartData} margin={{ top: 8, right: 12, left: 0, bottom: 4 }} barCategoryGap="20%" barGap={4}>
+              <CartesianGrid stroke="#cbd5e1" strokeOpacity={0.65} vertical={false} />
+              <XAxis dataKey="band" tick={{ fontSize: 10, fill: '#64748b' }} interval={0} />
+              <YAxis
+                domain={[0, 100]}
+                ticks={[0, 25, 50, 75, 100]}
+                tick={{ fontSize: 10, fill: '#64748b' }}
+                tickFormatter={(v) => `${v}%`}
+                width={40}
+              />
+              <Tooltip
+                content={({ active, payload, label }: any) => {
+                  if (!active || !payload?.length) return null;
+                  const p = payload[0].payload as { band?: string; count?: number; pct?: number };
+                  return (
+                    <div className="bg-white border border-gray-200 rounded-lg px-3 py-2 text-xs shadow-sm">
+                      <div className="font-semibold text-gray-900">{label}</div>
+                      <div className="text-gray-700">{p.pct ?? 0}% of students</div>
+                      <div className="text-gray-500">Count: {p.count ?? 0}</div>
+                    </div>
+                  );
+                }}
+              />
+              <Bar dataKey="pct" name="% of students" radius={[14, 14, 0, 0]} maxBarSize={44}>
+                {scoreDistributionChartData.map((_, index) => (
+                  <Cell key={`sd-${index}`} fill={CANDLE_BAR_PALETTE[index % CANDLE_BAR_PALETTE.length]} />
+                ))}
+              </Bar>
             </BarChart>
           </ResponsiveContainer>
         </div>

@@ -34,6 +34,20 @@ import RegionalAdminAnalytics from './pages/RegionalAdminAnalytics';
 import RegionalAdminSettings from './pages/RegionalAdminSettings';
 import RegionalAdminStudentAssessments from './pages/RegionalAdminStudentAssessments';
 import RegionalAdminStudentAssessmentDetails from './pages/RegionalAdminStudentAssessmentDetails';
+import SuperintendentDashboard from './pages/SuperintendentDashboard';
+import SuperintendentRegionsOverviewPage from './pages/SuperintendentRegionsOverviewPage';
+import SuperintendentRegionDetailPage from './pages/SuperintendentRegionDetailPage';
+import SuperintendentSchoolsPage from './pages/SuperintendentSchoolsPage';
+import SuperintendentSchoolDetailPage from './pages/SuperintendentSchoolDetailPage';
+import SuperintendentStudentsPage from './pages/SuperintendentStudentsPage';
+import SuperintendentStudentDetailPage from './pages/SuperintendentStudentDetailPage';
+import SuperintendentAssessmentsPage from './pages/SuperintendentAssessmentsPage';
+import SuperintendentAssessmentDetailPage from './pages/SuperintendentAssessmentDetailPage';
+import SuperintendentReportsPage from './pages/SuperintendentReportsPage';
+import SuperintendentAnalyticsPage from './pages/SuperintendentAnalyticsPage';
+import SuperintendentAlertsPage from './pages/SuperintendentAlertsPage';
+import SuperintendentExportsPage from './pages/SuperintendentExportsPage';
+import SuperintendentSettingsPage from './pages/SuperintendentSettingsPage';
 
 // Component to redirect users to their appropriate dashboard
 const DashboardRedirect: React.FC = () => {
@@ -45,6 +59,9 @@ const DashboardRedirect: React.FC = () => {
 
   if (user.role === 'regional') {
     return <Navigate to="/regional_admin_dashbord" replace />;
+  }
+  if (user.role === 'superintendent') {
+    return <Navigate to="/superintendent/dashboard" replace />;
   }
 
   if (user.role !== 'student') {
@@ -281,6 +298,118 @@ const AppContent: React.FC = () => {
         }
       />
       <Route
+        path="/superintendent/dashboard"
+        element={
+          <ProtectedRoute requiredRole="superintendent">
+            <SuperintendentDashboard />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/superintendent/regions"
+        element={
+          <ProtectedRoute requiredRole="superintendent">
+            <SuperintendentRegionsOverviewPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/superintendent/regions/:regionId"
+        element={
+          <ProtectedRoute requiredRole="superintendent">
+            <SuperintendentRegionDetailPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/superintendent/schools"
+        element={
+          <ProtectedRoute requiredRole="superintendent">
+            <SuperintendentSchoolsPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/superintendent/schools/:schoolId"
+        element={
+          <ProtectedRoute requiredRole="superintendent">
+            <SuperintendentSchoolDetailPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/superintendent/students"
+        element={
+          <ProtectedRoute requiredRole="superintendent">
+            <SuperintendentStudentsPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/superintendent/students/:studentId"
+        element={
+          <ProtectedRoute requiredRole="superintendent">
+            <SuperintendentStudentDetailPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/superintendent/assessments"
+        element={
+          <ProtectedRoute requiredRole="superintendent">
+            <SuperintendentAssessmentsPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/superintendent/assessments/:assignmentId"
+        element={
+          <ProtectedRoute requiredRole="superintendent">
+            <SuperintendentAssessmentDetailPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/superintendent/reports"
+        element={
+          <ProtectedRoute requiredRole="superintendent">
+            <SuperintendentReportsPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/superintendent/analytics"
+        element={
+          <ProtectedRoute requiredRole="superintendent">
+            <SuperintendentAnalyticsPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/superintendent/alerts"
+        element={
+          <ProtectedRoute requiredRole="superintendent">
+            <SuperintendentAlertsPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/superintendent/exports"
+        element={
+          <ProtectedRoute requiredRole="superintendent">
+            <SuperintendentExportsPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/superintendent/settings"
+        element={
+          <ProtectedRoute requiredRole="superintendent">
+            <SuperintendentSettingsPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
         path="/regional_admin_dashboard"
         element={
           <ProtectedRoute requiredRole="regional">
@@ -362,6 +491,7 @@ const AppContent: React.FC = () => {
                   : user.role === 'school' ? '/school'
                     : user.role === 'teacher' ? '/teacher'
                       : user.role === 'regional' ? '/regional_admin_dashboard'
+                        : user.role === 'superintendent' ? '/superintendent/dashboard'
                         : '/dashboard'
             } replace />
           ) : (

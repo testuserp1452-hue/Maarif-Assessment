@@ -1,7 +1,7 @@
 export interface User {
   id: number;
   username: string;
-  role: 'admin' | 'student' | 'reviewer' | 'school' | 'teacher' | 'regional';
+  role: 'admin' | 'student' | 'reviewer' | 'school' | 'teacher' | 'regional' | 'superintendent';
   firstName?: string;
   lastName?: string;
   profilePicture?: string;

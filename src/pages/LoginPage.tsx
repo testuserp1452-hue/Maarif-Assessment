@@ -33,6 +33,7 @@ const LoginPage: React.FC = () => {
         : user.role === 'school' ? '/school'
         : user.role === 'teacher' ? '/teacher'
         : user.role === 'regional' ? '/regional_admin_dashboard'
+        : user.role === 'superintendent' ? '/superintendent/dashboard'
         : '/dashboard';
       navigate(redirectPath, { replace: true });
     }
@@ -57,6 +58,7 @@ const LoginPage: React.FC = () => {
         : userData.role === 'school' ? '/school'
         : userData.role === 'teacher' ? '/teacher'
         : userData.role === 'regional' ? '/regional_admin_dashboard'
+        : userData.role === 'superintendent' ? '/superintendent/dashboard'
         : '/dashboard';
       window.location.href = redirectPath;
     } catch (error: any) {
@@ -89,6 +91,8 @@ const LoginPage: React.FC = () => {
         navigate('/teacher', { replace: true });
       } else if (userData?.role === 'regional') {
         navigate('/regional_admin_dashboard', { replace: true });
+      } else if (userData?.role === 'superintendent') {
+        navigate('/superintendent/dashboard', { replace: true });
       } else {
         // Default: student dashboard
         navigate('/dashboard', { replace: true });
