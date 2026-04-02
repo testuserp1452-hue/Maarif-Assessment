@@ -2,8 +2,8 @@ import axios from 'axios';
 import { Subject, Question, Assessment, AssessmentResponse, DashboardData, AdminStats, School, Grade, AssessmentConfiguration, Competency, CompetencyStats, PaginationInfo, StartAssessmentResponse, AssessmentSubmission } from '../types';
 
 
-// const API_BASE_URL = 'http://localhost:5000/api';
-const API_BASE_URL = 'https://app.legato-metronome.com/api/';
+const API_BASE_URL = 'http://localhost:5000/api';
+// const API_BASE_URL = 'https://app.legato-metronome.com/api/';
 
 
 const api = axios.create({

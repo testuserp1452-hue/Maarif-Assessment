@@ -119,7 +119,7 @@ const SuperintendentStudentsPage: React.FC = () => {
   const [regionIds, setRegionIds] = useState<number[]>([]);
   const [schoolIds, setSchoolIds] = useState<number[]>([]);
   const [gradeIds, setGradeIds] = useState<number[]>([]);
-  const [subjectId, setSubjectId] = useState('');
+  const [subjectIds, setSubjectIds] = useState<number[]>([]);
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
 
@@ -173,6 +173,13 @@ const SuperintendentStudentsPage: React.FC = () => {
     [grades]
   );
 
+  const subjectOptions = useMemo(
+    () => subjects.map((s) => ({ id: Number(s.id), name: s.name || `Subject ${s.id}` })),
+    [subjects]
+  );
+
+  const selectedSubjectId = subjectIds.length ? subjectIds[0] : undefined;
+
   const loadOverview = useCallback(async () => {
     setLoading(true);
     setError('');
@@ -181,7 +188,7 @@ const SuperintendentStudentsPage: React.FC = () => {
         regionIds: regionIds.length ? regionIds : undefined,
         schoolIds: schoolIds.length ? schoolIds : undefined,
         gradeIds: gradeIds.length ? gradeIds : undefined,
-        subjectId: subjectId ? Number(subjectId) : undefined,
+        subjectId: selectedSubjectId,
         startDate: startDate || undefined,
         endDate: endDate || undefined,
         page,
@@ -197,7 +204,7 @@ const SuperintendentStudentsPage: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [regionIds, schoolIds, gradeIds, subjectId, startDate, endDate, page, sortKey, sortDir, debouncedSearch]);
+  }, [regionIds, schoolIds, gradeIds, selectedSubjectId, startDate, endDate, page, sortKey, sortDir, debouncedSearch]);
 
   useEffect(() => {
     loadOverview();
@@ -205,7 +212,7 @@ const SuperintendentStudentsPage: React.FC = () => {
 
   useEffect(() => {
     setPage(1);
-  }, [regionIds, schoolIds, gradeIds, subjectId, startDate, endDate, debouncedSearch]);
+  }, [regionIds, schoolIds, gradeIds, subjectIds, startDate, endDate, debouncedSearch]);
 
   useEffect(() => {
     let alive = true;
@@ -217,14 +224,14 @@ const SuperintendentStudentsPage: React.FC = () => {
       try {
         const g = await regionsAPI.getMyRegionGrowthData({
           schoolIds: schoolIds.length ? schoolIds : undefined,
-          subjectId: subjectId ? Number(subjectId) : undefined
+          subjectId: selectedSubjectId
         });
         if (!alive) return;
         const series = Array.isArray(g?.perRegionSeries) ? g.perRegionSeries : [];
         const labels = new Set<string>();
         series.forEach((row: any) => labels.add(row.label || `${row.assessmentPeriod || ''} ${row.year || ''}`.trim()));
         const ordered = Array.from(labels);
-        const regionNames = [...new Set(series.map((r: any) => r.regionName))];
+        const regionNames: string[] = [...new Set<string>(series.map((r: any) => String(r.regionName || '')).filter(Boolean))];
         const byLabel: Record<string, any> = {};
         ordered.forEach((lb) => {
           const row: any = { x: lb };
@@ -234,7 +241,8 @@ const SuperintendentStudentsPage: React.FC = () => {
         series.forEach((row: any) => {
           const lb = row.label || `${row.assessmentPeriod || ''} ${row.year || ''}`.trim();
           if (!byLabel[lb]) byLabel[lb] = { x: lb };
-          byLabel[lb][row.regionName] = Number(row.averageScorePct || 0);
+          const regionKey = String(row.regionName || '');
+          if (regionKey) byLabel[lb][regionKey] = Number(row.averageScorePct || 0);
         });
         setRegionTrendData(ordered.map((k) => byLabel[k]));
       } catch {
@@ -245,7 +253,7 @@ const SuperintendentStudentsPage: React.FC = () => {
     return () => {
       alive = false;
     };
-  }, [trendCompare, schoolIds, subjectId]);
+  }, [trendCompare, schoolIds, selectedSubjectId]);
 
   const weakestSubject = useMemo(() => {
     const sp = data?.subjectPerformance || [];
@@ -319,6 +327,8 @@ const SuperintendentStudentsPage: React.FC = () => {
         </div>
       }
     >
+
+      
       {/* Global filters */}
       <div className="su-surface mb-4 p-4">
         <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-500">Filters</div>
@@ -326,21 +336,7 @@ const SuperintendentStudentsPage: React.FC = () => {
           <MultiSelect label="Regions" options={regionOptions} selected={regionIds} onChange={(ids) => { setRegionIds(ids); setSchoolIds([]); }} />
           <MultiSelect label="Schools" options={schoolOptions} selected={schoolIds} onChange={setSchoolIds} />
           <MultiSelect label="Grades" options={gradeOptions} selected={gradeIds} onChange={setGradeIds} />
-          <div>
-            <div className="mb-1 text-[11px] text-gray-500">Subject</div>
-            <select
-              className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
-              value={subjectId}
-              onChange={(e) => setSubjectId(e.target.value)}
-            >
-              <option value="">All subjects</option>
-              {subjects.map((s) => (
-                <option key={s.id} value={String(s.id)}>
-                  {s.name}
-                </option>
-              ))}
-            </select>
-          </div>
+          <MultiSelect label="Subjects" options={subjectOptions} selected={subjectIds} onChange={setSubjectIds} />
           <div className="grid grid-cols-2 gap-2">
             <div>
               <div className="mb-1 text-[11px] text-gray-500">From</div>
@@ -353,6 +349,9 @@ const SuperintendentStudentsPage: React.FC = () => {
           </div>
         </div>
       </div>
+
+
+
 
       {loading && !data && <div className="text-sm text-gray-500">Loading analytics…</div>}
       {error && <div className="mb-4 text-sm text-rose-600">{error}</div>}
@@ -397,7 +396,7 @@ const SuperintendentStudentsPage: React.FC = () => {
                         <CartesianGrid stroke={COLORS.grid} strokeDasharray="3 3" />
                         <XAxis dataKey="label" tick={{ fontSize: 11 }} />
                         <YAxis domain={[0, 100]} tick={{ fontSize: 11 }} />
-                        <Tooltip formatter={(v: number) => [`${Number(v).toFixed(1)}%`, 'Avg score']} />
+                        <Tooltip formatter={(v) => [`${Number(v || 0).toFixed(1)}%`, 'Avg score']} />
                         <Line type="monotone" dataKey="avgScore" name="Avg score" stroke={COLORS.primary} strokeWidth={2} dot={{ r: 3 }} />
                       </LineChart>
                     ) : (
@@ -463,7 +462,7 @@ const SuperintendentStudentsPage: React.FC = () => {
                         <CartesianGrid stroke={COLORS.grid} vertical={false} />
                         <XAxis dataKey="subject" angle={-20} textAnchor="end" height={56} tick={{ fontSize: 10 }} />
                         <YAxis domain={[0, 100]} tick={{ fontSize: 11 }} />
-                        <Tooltip formatter={(v: number) => [`${Number(v).toFixed(1)}%`, 'Avg']} />
+                        <Tooltip formatter={(v) => [`${Number(v || 0).toFixed(1)}%`, 'Avg']} />
                         <Bar dataKey="avgScore" radius={[6, 6, 0, 0]} maxBarSize={40}>
                           {data.subjectPerformance.map((entry, idx) => (
                             <Cell key={entry.subject} fill={weakestSubject?.subject === entry.subject ? COLORS.rose : BAR_PALETTE[idx % BAR_PALETTE.length]} />
@@ -487,7 +486,7 @@ const SuperintendentStudentsPage: React.FC = () => {
                         <CartesianGrid stroke={COLORS.grid} strokeDasharray="3 3" />
                         <XAxis dataKey="label" tick={{ fontSize: 11 }} />
                         <YAxis domain={[0, 100]} tick={{ fontSize: 11 }} />
-                        <Tooltip formatter={(v: number) => [`${Number(v).toFixed(1)}%`, '']} />
+                        <Tooltip formatter={(v) => [`${Number(v || 0).toFixed(1)}%`, '']} />
                         <Line type="monotone" dataKey="avgScore" name="Trend" stroke={COLORS.emerald} strokeWidth={2} dot={{ r: 3 }} />
                       </LineChart>
                     </ResponsiveContainer>

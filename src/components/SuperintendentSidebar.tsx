@@ -78,20 +78,7 @@ const SuperintendentSidebar: React.FC<Props> = ({ collapsed, onToggle }) => {
             <BarChart3 className="h-4 w-4" />
             {!collapsed && <span>Analytics</span>}
           </Link>
-          <Link to="/superintendent/alerts" className={linkClass(location.pathname === '/superintendent/alerts')}>
-            <Bell className="h-4 w-4" />
-            {!collapsed && <span>Alerts / Insights</span>}
-          </Link>
-          <Link to="/superintendent/exports" className={linkClass(location.pathname === '/superintendent/exports')}>
-            <Download className="h-4 w-4" />
-            {!collapsed && <span>Exports</span>}
-          </Link>
-          {!collapsed && <div className="px-2 pt-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-gray-400">System</div>}
-          <Link to="/superintendent/settings" className={linkClass(location.pathname === '/superintendent/settings')}>
-            <Settings className="h-4 w-4" />
-            {!collapsed && <span>Profile / Settings</span>}
-          </Link>
-        </div>
+       </div>
 
         {!collapsed && (
           <div className="su-surface mt-6 p-3 text-xs text-gray-600">
