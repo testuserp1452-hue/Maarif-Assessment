@@ -133,3 +133,41 @@
   color: #6b7280;
   margin-bottom: 12px;
 }
+
+@media print {
+  @page {
+    margin: 12mm;
+  }
+
+  html,
+  body {
+    background: #fff !important;
+  }
+
+  /* Only hide app chrome (top nav + superintendent sidebar) */
+  .su-app > nav,
+  .su-sidebar {
+    display: none !important;
+  }
+
+  /* Remove the top spacing reserved for the fixed nav */
+  .su-app .pt-16 {
+    padding-top: 0 !important;
+  }
+
+  /* Print/PDF: full width, centered, no left sidebar offset */
+  .su-main {
+    margin-left: 0 !important;
+    width: 100% !important;
+    max-width: 1100px;
+    margin-right: auto !important;
+    margin-left: auto !important;
+    position: static !important;
+    padding: 0 !important;
+  }
+
+  /* Avoid clipped content in charts/tables */
+  .su-main * {
+    overflow: visible !important;
+  }
+}

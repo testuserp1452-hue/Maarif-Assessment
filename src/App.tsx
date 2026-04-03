@@ -35,6 +35,7 @@ import RegionalAdminSettings from './pages/RegionalAdminSettings';
 import RegionalAdminStudentAssessments from './pages/RegionalAdminStudentAssessments';
 import RegionalAdminStudentAssessmentDetails from './pages/RegionalAdminStudentAssessmentDetails';
 import SuperintendentDashboard from './pages/SuperintendentDashboard';
+import SuperintendentTeachersPage from './pages/SuperintendentTeachersPage';
 import SuperintendentRegionsOverviewPage from './pages/SuperintendentRegionsOverviewPage';
 import SuperintendentRegionDetailPage from './pages/SuperintendentRegionDetailPage';
 import SuperintendentSchoolsPage from './pages/SuperintendentSchoolsPage';
@@ -350,6 +351,14 @@ const AppContent: React.FC = () => {
         element={
           <ProtectedRoute requiredRole="superintendent">
             <SuperintendentStudentDetailPage />
+          </ProtectedRoute>
+        }
+      />
+  <Route
+        path="/superintendent/Teachers"
+        element={
+          <ProtectedRoute requiredRole="superintendent">
+            <SuperintendentTeachersPage />
           </ProtectedRoute>
         }
       />

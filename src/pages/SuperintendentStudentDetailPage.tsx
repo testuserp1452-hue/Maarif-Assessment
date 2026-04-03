@@ -12,11 +12,12 @@ import {
   Tooltip,
   Cell
 } from 'recharts';
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, Download } from 'lucide-react';
 import SuperintendentLayout from '../components/SuperintendentLayout';
 import { regionsAPI } from '../services/api';
 
 const COLORS = ['#2563eb', '#10b981', '#f59e0b', '#8b5cf6', '#ef4444'];
+const ASSESSMENTS_PER_PAGE = 10;
 
 const SuperintendentStudentDetailPage: React.FC = () => {
   const { studentId } = useParams<{ studentId: string }>();
@@ -24,6 +25,7 @@ const SuperintendentStudentDetailPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [payload, setPayload] = useState<any>(null);
+  const [historyPage, setHistoryPage] = useState(1);
 
   useEffect(() => {
     let alive = true;
@@ -51,6 +53,26 @@ const SuperintendentStudentDetailPage: React.FC = () => {
 
   const student = payload?.student;
   const assessments = (payload?.assessments || []) as any[];
+
+  const totalHistoryPages = useMemo(
+    () => Math.max(1, Math.ceil(assessments.length / ASSESSMENTS_PER_PAGE)),
+    [assessments.length]
+  );
+
+  const paginatedAssessments = useMemo(() => {
+    const start = (historyPage - 1) * ASSESSMENTS_PER_PAGE;
+    return assessments.slice(start, start + ASSESSMENTS_PER_PAGE);
+  }, [assessments, historyPage]);
+
+  useEffect(() => {
+    setHistoryPage(1);
+  }, [studentId]);
+
+  useEffect(() => {
+    if (historyPage > totalHistoryPages) {
+      setHistoryPage(totalHistoryPages);
+    }
+  }, [historyPage, totalHistoryPages]);
 
   const trendData = useMemo(() => {
     return [...assessments]
@@ -100,14 +122,24 @@ const SuperintendentStudentDetailPage: React.FC = () => {
       title={student ? `${student.firstName || ''} ${student.lastName || ''}`.trim() || 'Student' : 'Student'}
       subtitle="Individual performance and assessment history."
       actions={
-        <button
-          type="button"
-          onClick={() => navigate('/superintendent/students')}
-          className="inline-flex items-center gap-1 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-800 hover:bg-gray-50"
-        >
-          <ArrowLeft className="h-4 w-4" />
-          Back to Students
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => navigate('/superintendent/students')}
+            className="inline-flex items-center gap-1 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-800 hover:bg-gray-50"
+          >
+            <ArrowLeft className="h-4 w-4" />
+            Back to Students
+          </button>
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="inline-flex items-center gap-1 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-800 hover:bg-gray-50"
+          >
+            <Download className="h-4 w-4" />
+            Print / PDF
+          </button>
+        </div>
       }
     >
       {loading && <div className="text-sm text-gray-500">Loading…</div>}
@@ -183,7 +215,7 @@ const SuperintendentStudentDetailPage: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody>
-                  {assessments.map((a) => {
+                  {paginatedAssessments.map((a) => {
                     const pct = a.rit_score != null ? (Number(a.rit_score) / 300) * 100 : null;
                     return (
                       <tr key={a.id} className="border-b border-gray-100">
@@ -198,6 +230,43 @@ const SuperintendentStudentDetailPage: React.FC = () => {
                 </tbody>
               </table>
               {!assessments.length && <div className="py-6 text-center text-sm text-gray-500">No completed assessments.</div>}
+              {assessments.length > 0 && (
+                <div className="mt-4 flex flex-col items-center justify-between gap-3 border-t border-gray-700 pt-4 sm:flex-row">
+                  <p className="text-xs text-gray-500">
+                    Showing {(historyPage - 1) * ASSESSMENTS_PER_PAGE + 1}–
+                    {Math.min(historyPage * ASSESSMENTS_PER_PAGE, assessments.length)} of {assessments.length}
+                  </p>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setHistoryPage((p) => Math.max(1, p - 1))}
+                      disabled={historyPage === 1}
+                      className={`rounded-md border px-3 py-1.5 text-xs ${
+                        historyPage === 1
+                          ? 'cursor-not-allowed border-gray-200 text-gray-300'
+                          : 'border-gray-300 text-gray-600 hover:bg-gray-50'
+                      }`}
+                    >
+                      Previous
+                    </button>
+                    <span className="text-xs text-gray-600">
+                      Page {historyPage} of {totalHistoryPages}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setHistoryPage((p) => Math.min(totalHistoryPages, p + 1))}
+                      disabled={historyPage === totalHistoryPages}
+                      className={`rounded-md border px-3 py-1.5 text-xs ${
+                        historyPage === totalHistoryPages
+                          ? 'cursor-not-allowed border-gray-200 text-gray-300'
+                          : 'border-gray-300 text-gray-600 hover:bg-gray-50'
+                      }`}
+                    >
+                      Next
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         </>

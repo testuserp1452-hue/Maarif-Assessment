@@ -8,9 +8,6 @@ import {
   ClipboardList,
   FileText,
   BarChart3,
-  Bell,
-  Download,
-  Settings,
   ChevronDown
 } from 'lucide-react';
 
@@ -65,6 +62,11 @@ const SuperintendentSidebar: React.FC<Props> = ({ collapsed, onToggle }) => {
             <Users className="h-4 w-4" />
             {!collapsed && <span>Students</span>}
           </Link>
+          <Link to="/superintendent/Teachers" className={linkClass(location.pathname === '/superintendent/Teachers')}>
+            <Building2 className="h-4 w-4" />
+            {!collapsed && <span>Teachers</span>}
+          </Link>
+
           {!collapsed && <div className="px-2 pt-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-gray-400">Insights</div>}
           <Link to="/superintendent/assessments" className={linkClass(location.pathname === '/superintendent/assessments')}>
             <ClipboardList className="h-4 w-4" />
@@ -80,20 +82,7 @@ const SuperintendentSidebar: React.FC<Props> = ({ collapsed, onToggle }) => {
           </Link>
        </div>
 
-        {!collapsed && (
-          <div className="su-surface mt-6 p-3 text-xs text-gray-600">
-            <div className="font-semibold text-gray-800">Reports</div>
-            <div className="mt-1">Student Performance</div>
-            <div>Region Comparison</div>
-            <div>School Comparison</div>
-            <div>Subject Analysis</div>
-            <div className="mt-2 font-semibold text-gray-800">Analytics</div>
-            <div className="mt-1">Competency Analysis</div>
-            <div>DOK Analysis</div>
-            <div>Lexile Growth</div>
-            <div>Difficulty Analysis</div>
-          </div>
-        )}
+       
       </div>
     </aside>
   );

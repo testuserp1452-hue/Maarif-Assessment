@@ -13,34 +13,109 @@ import type { DashboardData, DashboardRow } from './SuperintendentAssessmentsPag
 
 const SuperintendentAssessmentsChartsBlock = lazy(() => import('./SuperintendentAssessmentsChartsBlock'));
 
+/** Single open filter at a time; hover to open/close (see SuperintendentAssessmentsPage). */
+type AssessmentsFilterDropdownKey =
+  | 'regions'
+  | 'schools'
+  | 'grades'
+  | 'subject'
+  | 'assignment'
+  | 'status';
+
 const MultiSelect: React.FC<{
   label: string;
   options: { id: number; name: string }[];
   selected: number[];
   onChange: (ids: number[]) => void;
-}> = ({ label, options, selected, onChange }) => {
-  const [open, setOpen] = useState(false);
+  dropdownId: AssessmentsFilterDropdownKey;
+  activeDropdown: AssessmentsFilterDropdownKey | null;
+  setActiveDropdown: (key: AssessmentsFilterDropdownKey | null) => void;
+}> = ({ label, options, selected, onChange, dropdownId, activeDropdown, setActiveDropdown }) => {
+  const open = activeDropdown === dropdownId;
   const toggle = (id: number) => {
     if (selected.includes(id)) onChange(selected.filter((x) => x !== id));
     else onChange([...selected, id]);
   };
   return (
-    <div className="relative">
-      <button
-        type="button"
-        onClick={() => setOpen((o) => !o)}
+    <div
+      className="relative"
+      onMouseEnter={() => setActiveDropdown(dropdownId)}
+      onMouseLeave={() => setActiveDropdown(null)}
+    >
+      <div
         className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-left text-sm"
+        aria-haspopup="listbox"
+        aria-expanded={open}
       >
         <span className="mr-2 text-gray-500">{label}</span>
         <span className="text-gray-900">{selected.length ? `${selected.length} selected` : 'All'}</span>
-      </button>
+      </div>
       {open && (
-        <div className="absolute z-40 mt-1 max-h-52 w-full overflow-auto rounded-lg border border-gray-200 bg-white p-2 shadow-lg">
+        <div className="absolute z-40 mt-1 max-h-52 w-full origin-top overflow-auto rounded-lg border border-gray-200 bg-white p-2 shadow-lg transition-opacity duration-200 ease-out">
           {options.map((o) => (
             <label key={o.id} className="flex cursor-pointer items-center gap-2 py-1 text-sm">
               <input type="checkbox" checked={selected.includes(o.id)} onChange={() => toggle(o.id)} />
               {o.name}
             </label>
+          ))}
+          {!options.length && <div className="text-xs text-gray-500">No options</div>}
+        </div>
+      )}
+    </div>
+  );
+};
+
+const SingleSelectDropdown: React.FC<{
+  label: string;
+  options: { value: string; name: string }[];
+  value: string;
+  onChange: (value: string) => void;
+  dropdownId: AssessmentsFilterDropdownKey;
+  activeDropdown: AssessmentsFilterDropdownKey | null;
+  setActiveDropdown: (key: AssessmentsFilterDropdownKey | null) => void;
+}> = ({ label, options, value, onChange, dropdownId, activeDropdown, setActiveDropdown }) => {
+  const open = activeDropdown === dropdownId;
+  const selected = value ? options.find((o) => o.value === value) : undefined;
+  return (
+    <div
+      className="relative"
+      onMouseEnter={() => setActiveDropdown(dropdownId)}
+      onMouseLeave={() => setActiveDropdown(null)}
+    >
+      <div
+        className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-left text-sm"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+      >
+        <span className="mr-2 text-gray-500">{label}</span>
+        <span className="text-gray-900">{selected ? selected.name : 'All'}</span>
+      </div>
+      {open && (
+        <div className="absolute z-40 mt-1 max-h-52 w-full overflow-auto rounded-lg border border-gray-200 bg-white p-2 shadow-lg transition-opacity duration-200 ease-out">
+          <button
+            type="button"
+            className="w-full rounded px-2 py-1.5 text-left text-sm text-gray-900 hover:bg-gray-50"
+            onClick={() => {
+              onChange('');
+              setActiveDropdown(null);
+            }}
+          >
+            All
+          </button>
+          {options.map((o) => (
+            <button
+              key={o.value}
+              type="button"
+              className={`w-full rounded px-2 py-1.5 text-left text-sm hover:bg-gray-50 ${
+                value === o.value ? 'bg-indigo-50 font-medium text-gray-900' : 'text-gray-900'
+              }`}
+              onClick={() => {
+                onChange(o.value);
+                setActiveDropdown(null);
+              }}
+            >
+              {o.name}
+            </button>
           ))}
           {!options.length && <div className="text-xs text-gray-500">No options</div>}
         </div>
@@ -107,6 +182,8 @@ const SuperintendentAssessmentsPage: React.FC = () => {
   const [sortKey, setSortKey] = useState<'name' | 'score' | 'completion' | 'participation' | 'students'>('score');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
 
+  const [activeDropdown, setActiveDropdown] = useState<AssessmentsFilterDropdownKey | null>(null);
+
   useEffect(() => {
     const t = setTimeout(() => setDebouncedSearch(search), 320);
     return () => clearTimeout(t);
@@ -170,6 +247,29 @@ const SuperintendentAssessmentsPage: React.FC = () => {
   const gradeOptions = useMemo(
     () => grades.map((g) => ({ id: Number(g.id), name: g.display_name || g.name || `Grade ${g.id}` })),
     [grades]
+  );
+
+  const subjectFilterOptions = useMemo(
+    () =>
+      subjects.map((s: any) => ({
+        value: String(s.id),
+        name: s.name || `Subject ${s.id}`
+      })),
+    [subjects]
+  );
+
+  const assignmentFilterOptions = useMemo(
+    () => assignmentOptions.map((a) => ({ value: String(a.id), name: a.name })),
+    [assignmentOptions]
+  );
+
+  const statusFilterOptions = useMemo(
+    () => [
+      { value: 'not_started', name: 'Not started' },
+      { value: 'in_progress', name: 'In progress' },
+      { value: 'completed', name: 'Completed' }
+    ],
+    []
   );
 
   const loadDashboard = useCallback(async () => {
@@ -369,52 +469,60 @@ const SuperintendentAssessmentsPage: React.FC = () => {
       actions={actions}
     >
       <div className="mb-4 grid gap-3 rounded-xl border border-gray-200 bg-white p-4 shadow-sm lg:grid-cols-2 xl:grid-cols-4">
-        <MultiSelect label="Regions" options={regionOptions} selected={regionIds} onChange={setRegionIds} />
-        <MultiSelect label="Schools" options={schoolOptions} selected={schoolIds} onChange={setSchoolIds} />
-        <MultiSelect label="Grades" options={gradeOptions} selected={gradeIds} onChange={setGradeIds} />
-        <div>
-          <div className="mb-1 text-[11px] text-gray-500">Subject</div>
-          <select
-            className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
-            value={subjectId}
-            onChange={(e) => setSubjectId(e.target.value)}
-          >
-            <option value="">All subjects</option>
-            {subjects.map((s) => (
-              <option key={s.id} value={String(s.id)}>
-                {s.name}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div>
-          <div className="mb-1 text-[11px] text-gray-500">Assessment</div>
-          <select
-            className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
-            value={assignmentId}
-            onChange={(e) => setAssignmentId(e.target.value)}
-          >
-            <option value="">All assessments</option>
-            {assignmentOptions.map((a) => (
-              <option key={a.id} value={String(a.id)}>
-                {a.name}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div>
-          <div className="mb-1 text-[11px] text-gray-500">Status</div>
-          <select
-            className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
-            value={assignmentStatus}
-            onChange={(e) => setAssignmentStatus(e.target.value)}
-          >
-            <option value="">All statuses</option>
-            <option value="not_started">Not started</option>
-            <option value="in_progress">In progress</option>
-            <option value="completed">Completed</option>
-          </select>
-        </div>
+        <MultiSelect
+          label="Regions"
+          options={regionOptions}
+          selected={regionIds}
+          onChange={setRegionIds}
+          dropdownId="regions"
+          activeDropdown={activeDropdown}
+          setActiveDropdown={setActiveDropdown}
+        />
+        <MultiSelect
+          label="Schools"
+          options={schoolOptions}
+          selected={schoolIds}
+          onChange={setSchoolIds}
+          dropdownId="schools"
+          activeDropdown={activeDropdown}
+          setActiveDropdown={setActiveDropdown}
+        />
+        <MultiSelect
+          label="Grades"
+          options={gradeOptions}
+          selected={gradeIds}
+          onChange={setGradeIds}
+          dropdownId="grades"
+          activeDropdown={activeDropdown}
+          setActiveDropdown={setActiveDropdown}
+        />
+        <SingleSelectDropdown
+          label="Subject"
+          options={subjectFilterOptions}
+          value={subjectId}
+          onChange={setSubjectId}
+          dropdownId="subject"
+          activeDropdown={activeDropdown}
+          setActiveDropdown={setActiveDropdown}
+        />
+        <SingleSelectDropdown
+          label="Assessment"
+          options={assignmentFilterOptions}
+          value={assignmentId}
+          onChange={setAssignmentId}
+          dropdownId="assignment"
+          activeDropdown={activeDropdown}
+          setActiveDropdown={setActiveDropdown}
+        />
+        <SingleSelectDropdown
+          label="Status"
+          options={statusFilterOptions}
+          value={assignmentStatus}
+          onChange={setAssignmentStatus}
+          dropdownId="status"
+          activeDropdown={activeDropdown}
+          setActiveDropdown={setActiveDropdown}
+        />
         <div className="grid grid-cols-2 gap-2">
           <div>
             <div className="mb-1 text-[11px] text-gray-500">From</div>

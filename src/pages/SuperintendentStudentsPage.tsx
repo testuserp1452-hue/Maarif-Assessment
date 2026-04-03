@@ -70,38 +70,52 @@ type OverviewData = {
   pagination: { page: number; totalPages: number; total: number; limit: number };
 };
 
+type ActiveDropdown = 'regions' | 'schools' | 'grades' | 'subjects' | null;
+
 const MultiSelect: React.FC<{
+  dropdownKey: Exclude<ActiveDropdown, null>;
+  activeDropdown: ActiveDropdown;
+  setActiveDropdown: React.Dispatch<React.SetStateAction<ActiveDropdown>>;
   label: string;
   options: { id: number; name: string }[];
   selected: number[];
   onChange: (ids: number[]) => void;
-}> = ({ label, options, selected, onChange }) => {
-  const [open, setOpen] = useState(false);
+}> = ({ dropdownKey, activeDropdown, setActiveDropdown, label, options, selected, onChange }) => {
+  const open = activeDropdown === dropdownKey;
   const toggle = (id: number) => {
     if (selected.includes(id)) onChange(selected.filter((x) => x !== id));
     else onChange([...selected, id]);
   };
   return (
-    <div className="relative">
+    <div
+      className="relative"
+      onMouseEnter={() => setActiveDropdown(dropdownKey)}
+      onMouseLeave={() => setActiveDropdown(null)}
+    >
       <button
         type="button"
-        onClick={() => setOpen((o) => !o)}
+        onClick={() => setActiveDropdown((cur) => (cur === dropdownKey ? null : dropdownKey))}
         className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-left text-sm"
       >
         <span className="text-gray-500 mr-2">{label}</span>
         <span className="text-gray-900">{selected.length ? `${selected.length} selected` : 'All'}</span>
       </button>
-      {open && (
-        <div className="absolute z-40 mt-1 max-h-52 w-full overflow-auto rounded-lg border border-gray-200 bg-white p-2 shadow-lg">
-          {options.map((o) => (
-            <label key={o.id} className="flex cursor-pointer items-center gap-2 py-1 text-sm">
-              <input type="checkbox" checked={selected.includes(o.id)} onChange={() => toggle(o.id)} />
-              {o.name}
-            </label>
-          ))}
-          {!options.length && <div className="text-xs text-gray-500">No options</div>}
-        </div>
-      )}
+      <div
+        className={[
+          'absolute z-40 mt-1 w-full rounded-lg border border-gray-200 bg-white p-2 shadow-lg',
+          'origin-top transition-all duration-150 ease-out',
+          open ? 'pointer-events-auto opacity-100 scale-100' : 'pointer-events-none opacity-0 scale-95',
+          'max-h-52 overflow-auto'
+        ].join(' ')}
+      >
+        {options.map((o) => (
+          <label key={o.id} className="flex cursor-pointer items-center gap-2 py-1 text-sm">
+            <input type="checkbox" checked={selected.includes(o.id)} onChange={() => toggle(o.id)} />
+            {o.name}
+          </label>
+        ))}
+        {!options.length && <div className="text-xs text-gray-500">No options</div>}
+      </div>
     </div>
   );
 };
@@ -131,6 +145,7 @@ const SuperintendentStudentsPage: React.FC = () => {
 
   const [trendCompare, setTrendCompare] = useState<'overall' | 'region'>('overall');
   const [regionTrendData, setRegionTrendData] = useState<any[]>([]);
+  const [activeDropdown, setActiveDropdown] = useState<ActiveDropdown>(null);
 
   useEffect(() => {
     const t = setTimeout(() => setDebouncedSearch(search), 320);
@@ -333,10 +348,45 @@ const SuperintendentStudentsPage: React.FC = () => {
       <div className="su-surface mb-4 p-4">
         <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-500">Filters</div>
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-          <MultiSelect label="Regions" options={regionOptions} selected={regionIds} onChange={(ids) => { setRegionIds(ids); setSchoolIds([]); }} />
-          <MultiSelect label="Schools" options={schoolOptions} selected={schoolIds} onChange={setSchoolIds} />
-          <MultiSelect label="Grades" options={gradeOptions} selected={gradeIds} onChange={setGradeIds} />
-          <MultiSelect label="Subjects" options={subjectOptions} selected={subjectIds} onChange={setSubjectIds} />
+          <MultiSelect
+            dropdownKey="regions"
+            activeDropdown={activeDropdown}
+            setActiveDropdown={setActiveDropdown}
+            label="Regions"
+            options={regionOptions}
+            selected={regionIds}
+            onChange={(ids) => {
+              setRegionIds(ids);
+              setSchoolIds([]);
+            }}
+          />
+          <MultiSelect
+            dropdownKey="schools"
+            activeDropdown={activeDropdown}
+            setActiveDropdown={setActiveDropdown}
+            label="Schools"
+            options={schoolOptions}
+            selected={schoolIds}
+            onChange={setSchoolIds}
+          />
+          <MultiSelect
+            dropdownKey="grades"
+            activeDropdown={activeDropdown}
+            setActiveDropdown={setActiveDropdown}
+            label="Grades"
+            options={gradeOptions}
+            selected={gradeIds}
+            onChange={setGradeIds}
+          />
+          <MultiSelect
+            dropdownKey="subjects"
+            activeDropdown={activeDropdown}
+            setActiveDropdown={setActiveDropdown}
+            label="Subjects"
+            options={subjectOptions}
+            selected={subjectIds}
+            onChange={setSubjectIds}
+          />
           <div className="grid grid-cols-2 gap-2">
             <div>
               <div className="mb-1 text-[11px] text-gray-500">From</div>
@@ -349,9 +399,6 @@ const SuperintendentStudentsPage: React.FC = () => {
           </div>
         </div>
       </div>
-
-
-
 
       {loading && !data && <div className="text-sm text-gray-500">Loading analytics…</div>}
       {error && <div className="mb-4 text-sm text-rose-600">{error}</div>}
