@@ -27,6 +27,7 @@ const SuperintendentLayout: React.FC<Props> = ({ title, subtitle, actions, child
             {actions}
           </div>
           {children}
+          
         </main>
       </div>
     </div>

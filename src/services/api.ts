@@ -778,6 +778,126 @@ export const regionsAPI = {
     return response.data;
   },
 
+  getMyRegionTeachersMetrics: async (filters?: {
+    regionIds?: number[];
+    schoolIds?: number[];
+    gradeIds?: number[];
+    subjectId?: number;
+    startDate?: string;
+    endDate?: string;
+    page?: number;
+    limit?: number;
+    sortKey?: string;
+    sortDir?: string;
+    search?: string;
+  }) => {
+    const params = new URLSearchParams();
+    if (filters?.regionIds?.length) params.append('regionIds', filters.regionIds.join(','));
+    if (filters?.schoolIds?.length) params.append('schoolIds', filters.schoolIds.join(','));
+    if (filters?.gradeIds?.length) params.append('gradeIds', filters.gradeIds.join(','));
+    if (filters?.subjectId) params.append('subjectId', String(filters.subjectId));
+    if (filters?.startDate) params.append('startDate', filters.startDate);
+    if (filters?.endDate) params.append('endDate', filters.endDate);
+    if (filters?.page) params.append('page', String(filters.page));
+    if (filters?.limit) params.append('limit', String(filters.limit));
+    if (filters?.sortKey) params.append('sortKey', filters.sortKey);
+    if (filters?.sortDir) params.append('sortDir', filters.sortDir);
+    if (filters?.search) params.append('search', filters.search);
+    const query = params.toString();
+    const url = query
+      ? `/regions/me/reports/teachers-metrics?${query}`
+      : `/regions/me/reports/teachers-metrics`;
+    const response = await api.get(url);
+    return response.data as {
+      totalTeachers: number;
+      bySchool?: Array<{ schoolId: number; name: string; count: number }>;
+      byRegion?: Array<{ regionId: number; name: string; count: number }>;
+      byRegionByGrade?: Array<{
+        regionId: number;
+        regionName: string;
+        gradeId: number;
+        gradeName: string;
+        count: number;
+      }>;
+      tableRows?: Array<{
+        teacherId: number;
+        schoolId: number;
+        name: string;
+        region: string;
+        school: string;
+        subject: string;
+        grade: string;
+        assigned: number;
+        avgScorePct: number | null;
+        completionPct: number;
+        participationPct: number;
+      }>;
+      pagination?: { page: number; totalPages: number; total: number; limit: number };
+    };
+  },
+
+  getMyRegionTeacherDetail: async (
+    teacherId: number,
+    filters?: {
+      regionIds?: number[];
+      schoolIds?: number[];
+      gradeIds?: number[];
+      subjectId?: number;
+      startDate?: string;
+      endDate?: string;
+      historyPage?: number;
+      historyLimit?: number;
+    }
+  ) => {
+    const params = new URLSearchParams();
+    if (filters?.regionIds?.length) params.append('regionIds', filters.regionIds.join(','));
+    if (filters?.schoolIds?.length) params.append('schoolIds', filters.schoolIds.join(','));
+    if (filters?.gradeIds?.length) params.append('gradeIds', filters.gradeIds.join(','));
+    if (filters?.subjectId) params.append('subjectId', String(filters.subjectId));
+    if (filters?.startDate) params.append('startDate', filters.startDate);
+    if (filters?.endDate) params.append('endDate', filters.endDate);
+    if (filters?.historyPage) params.append('historyPage', String(filters.historyPage));
+    if (filters?.historyLimit) params.append('historyLimit', String(filters.historyLimit));
+    const q = params.toString();
+    const url = q
+      ? `/regions/me/teachers/${teacherId}?${q}`
+      : `/regions/me/teachers/${teacherId}`;
+    const response = await api.get(url);
+    return response.data as {
+      teacher: {
+        teacherId: number;
+        schoolId: number;
+        name: string;
+        username: string;
+        region: string;
+        school: string;
+        subject: string;
+        grade: string;
+        assigned: number;
+        avgScorePct: number | null;
+        completionPct: number;
+        participationPct: number;
+      };
+      students: Array<{ studentId: number; name: string; gradeName: string }>;
+      performanceTrend: Array<{ label: string; scorePct: number }>;
+      subjectPerformance: Array<{ subject: string; avgScore: number }>;
+      assessmentHistory: {
+        rows: Array<{
+          period: string;
+          subject: string;
+          rit: number | null;
+          scorePct: number | null;
+          date: string | null;
+          studentName: string;
+        }>;
+        total: number;
+        page: number;
+        limit: number;
+        totalPages: number;
+      };
+    };
+  },
+
   getMyRegionAssessmentsDashboard: async (filters?: {
     regionIds?: number[];
     schoolIds?: number[];
@@ -1252,7 +1372,12 @@ export const regionsAPI = {
     if (regionIds.length) params.append('regionIds', regionIds.join(','));
     const response = await api.get(`/regions/schools-by-regions?${params}`);
     return response.data;
-  }
+  },
+
+  getTotalTeachersCount: async () => {
+    const response = await api.get('/regions/teachers/count');
+    return response.data as { totalTeachers: number };
+  },
 };
 
 export const geocodeAPI = {
@@ -1942,7 +2067,7 @@ export const teacherDashboardAPI = {
       headers: { 'Content-Type': 'multipart/form-data' }
     });
     return response.data;
-  }
+  },
 };
 
 export const gradesAPI = {

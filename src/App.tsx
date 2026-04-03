@@ -42,6 +42,7 @@ import SuperintendentSchoolsPage from './pages/SuperintendentSchoolsPage';
 import SuperintendentSchoolDetailPage from './pages/SuperintendentSchoolDetailPage';
 import SuperintendentStudentsPage from './pages/SuperintendentStudentsPage';
 import SuperintendentStudentDetailPage from './pages/SuperintendentStudentDetailPage';
+import SuperintendentTeacherDetailPage from './pages/SuperintendentTeacherDetailPage';
 import SuperintendentAssessmentsPage from './pages/SuperintendentAssessmentsPage';
 import SuperintendentAssessmentDetailPage from './pages/SuperintendentAssessmentDetailPage';
 import SuperintendentReportsPage from './pages/SuperintendentReportsPage';
@@ -351,6 +352,14 @@ const AppContent: React.FC = () => {
         element={
           <ProtectedRoute requiredRole="superintendent">
             <SuperintendentStudentDetailPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/superintendent/teachers/:teacherId"
+        element={
+          <ProtectedRoute requiredRole="superintendent">
+            <SuperintendentTeacherDetailPage />
           </ProtectedRoute>
         }
       />

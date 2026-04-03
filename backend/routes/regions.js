@@ -1,7 +1,12 @@
 import express from 'express';
-import { authenticateToken, adminOnly } from '../middleware/auth.js';
+import { authenticateToken, adminOnly, authorizeRole } from '../middleware/auth.js';
 import { validateId } from '../middleware/validation.js';
 import { getMyRegionStudentsOverview } from '../controllers/superintendentStudentsOverviewController.js';
+import {
+  getMyRegionTeachersMetrics,
+  getMyRegionTeacherDetail,
+  getAllTeachers
+} from '../controllers/superintendentTeachersMetricsController.js';
 import {
   getMyRegionAssessmentsDashboard,
   getMyRegionAssignmentSuperintendentDetail
@@ -56,12 +61,16 @@ import {
 
 const router = express.Router();
 
+/** Superintendent / regional admins need /me/* report routes; adminOnly alone blocked them (admin + school only). */
+router.use(authenticateToken, authorizeRole(['admin', 'school', 'regional', 'superintendent']));
+
 // Public routes (require authentication)
 router.get('/', authenticateToken, getAllRegions);
 router.get('/me', authenticateToken, getMyRegion); // Get current user's region
 router.get('/me/schools', authenticateToken, getMyRegionSchools); // Get schools in user's region
 router.get('/me/reports/school-type-distribution', authenticateToken, getMyRegionSchoolTypeDistribution); // Region-wise school type distribution
 router.get('/me/reports/students-overview', authenticateToken, getMyRegionStudentsOverview);
+router.get('/me/reports/teachers-metrics', authenticateToken, getMyRegionTeachersMetrics);
 router.get('/me/reports/assessments-dashboard', authenticateToken, getMyRegionAssessmentsDashboard);
 router.get('/me/reports/student-performance-analytics', authenticateToken, getStudentPerformanceAnalytics);
 router.get('/me/reports/region-comparison-analytics', authenticateToken, getRegionComparisonAnalytics);
@@ -72,9 +81,13 @@ router.get('/me/reports/dok-analysis-analytics', authenticateToken, getDokAnalys
 router.get('/me/reports/lexile-analysis-analytics', authenticateToken, getLexileAnalysisAnalytics);
 router.get('/me/assignments/:assignmentId/superintendent-detail', authenticateToken, getMyRegionAssignmentSuperintendentDetail);
 router.get('/me/students', authenticateToken, getMyRegionStudents); // Get students from user's region
+router.get('/me/assignments', authenticateToken, getMyRegionAssignments); // Assignments filtered to user's region
+
+router.get('/me/assignments/:assignmentId/superintendent-detail', authenticateToken, getMyRegionAssignmentSuperintendentDetail);
 router.get('/me/reports', authenticateToken, getMyRegionSchoolReports); // Get reports for schools in user's region
 router.get('/me/schools/:schoolId/students', authenticateToken, getMyRegionSchoolStudents); // Get students list for a specific school
 router.get('/me/schools/:schoolId/top-performers', authenticateToken, getMyRegionSchoolTopPerformers); // Get top performing students for a specific school
+router.get('/me/teachers/:teacherId', authenticateToken, getMyRegionTeacherDetail);
 router.get('/me/students/:studentId/assessments', authenticateToken, getMyRegionStudentAssessments); // Get all assessments for a specific student
 router.get('/me/students/:studentId/assessments/:assessmentId/results', authenticateToken, getMyRegionStudentAssessmentResult); // Detailed assessment result for a specific student
 router.get('/me/reports/dok', authenticateToken, getMyRegionDokReport); // Get DOK report for region
@@ -92,6 +105,7 @@ router.get('/superintendent-admins', authenticateToken, adminOnly, getSuperinten
 router.post('/superintendent-admins', authenticateToken, adminOnly, createSuperintendentAdmin);
 router.put('/superintendent-admins/:adminId', authenticateToken, adminOnly, updateSuperintendentAdmin);
 router.delete('/superintendent-admins/:adminId', authenticateToken, adminOnly, deleteSuperintendentAdmin);
+router.get('/teachers/count', authenticateToken, adminOnly, getAllTeachers);
 router.post('/superintendent-admins/:adminId/reset-password', authenticateToken, adminOnly, resetSuperintendentAdminPassword);
 router.get('/schools-by-regions', authenticateToken, adminOnly, getSchoolsByRegions);
 // schoolId is a separate param; basic numeric validation happens inside the controller

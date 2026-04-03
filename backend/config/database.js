@@ -59,13 +59,13 @@ export const executeTransaction = async (queries) => {
   const connection = await pool.getConnection();
   try {
     await connection.beginTransaction();
-    
+
     const results = [];
     for (const { query, params = [] } of queries) {
       const [rows] = await connection.execute(query, params);
       results.push(rows);
     }
-    
+
     await connection.commit();
     return results;
   } catch (error) {
@@ -74,6 +74,17 @@ export const executeTransaction = async (queries) => {
   } finally {
     connection.release();
   }
+};
+// Get all teachers count
+export const getAllTeachersCount = async () => {
+  const rows = await executeQuery(`
+    SELECT COUNT(DISTINCT id) AS totalTeachers 
+    FROM users 
+    WHERE LOWER(role) = 'teacher' 
+      AND is_active = 1
+  `);
+
+  return Number(rows?.[0]?.totalTeachers || 0);
 };
 
 export default pool;

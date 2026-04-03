@@ -31,6 +31,8 @@ import teachersRoutes from './routes/teachers.js';
 import schoolDashboardRoutes from './routes/schoolDashboard.js';
 import teacherDashboardRoutes from './routes/teacherDashboard.js';
 import regionsRoutes from './routes/regions.js';
+import { getMyRegionTeachersMetrics } from './controllers/superintendentTeachersMetricsController.js';
+import { authenticateToken, authorizeRole } from './middleware/auth.js';
 import schoolTypesRoutes from './routes/schoolTypes.js';
 import reportsRoutes from './routes/reports.js';
 import geocodeRoutes from './routes/geocode.js';
@@ -92,6 +94,13 @@ app.use('/api/uploads', uploadsRoutes);
 app.use('/api/teachers', teachersRoutes);
 app.use('/api/school', schoolDashboardRoutes);
 app.use('/api/teacher', teacherDashboardRoutes);
+// Registered on the app (not only inside regions router) so deployments always expose this path.
+app.get(
+  '/api/regions/me/reports/teachers-metrics',
+  authenticateToken,
+  authorizeRole(['admin', 'school', 'regional', 'superintendent']),
+  getMyRegionTeachersMetrics
+);
 app.use('/api/regions', regionsRoutes);
 app.use('/api/school-types', schoolTypesRoutes);
 app.use('/api/reports', reportsRoutes);
