@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 
@@ -13,15 +13,18 @@ import {
   CartesianGrid,
   Tooltip,
   Cell,
-  LabelList,
-  Legend
+  Legend,
+  AreaChart,
+  Area
 } from 'recharts';
 import {
   Download,
   FileSpreadsheet,
   Search,
   ChevronLeft,
-  ChevronRight
+  ChevronRight,
+  ChevronDown,
+  TrendingUp
 } from 'lucide-react';
 import SuperintendentLayout from '../components/SuperintendentLayout';
 import { regionsAPI, gradesAPI, subjectsAPI } from '../services/api';
@@ -81,6 +84,14 @@ type AssessmentsDashboardData = {
 
 type ActiveDropdown = 'regions' | 'schools' | 'grades' | 'subjects' | null;
 
+function formatMetricsRelativeTime(ts: number) {
+  const s = Math.floor((Date.now() - ts) / 1000);
+  if (s < 45) return 'just now';
+  if (s < 3600) return `${Math.max(1, Math.floor(s / 60))}m ago`;
+  if (s < 86400) return `${Math.max(1, Math.floor(s / 3600))}h ago`;
+  return `${Math.max(1, Math.floor(s / 86400))}d ago`;
+}
+
 const MultiSelect: React.FC<{
   dropdownKey: Exclude<ActiveDropdown, null>;
   activeDropdown: ActiveDropdown;
@@ -91,15 +102,29 @@ const MultiSelect: React.FC<{
   onChange: (ids: number[]) => void;
 }> = ({ dropdownKey, activeDropdown, setActiveDropdown, label, options, selected, onChange }) => {
   const open = activeDropdown === dropdownKey;
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDocMouseDown = (e: MouseEvent) => {
+      const el = rootRef.current;
+      if (el && !el.contains(e.target as Node)) setActiveDropdown(null);
+    };
+    document.addEventListener('mousedown', onDocMouseDown);
+    return () => document.removeEventListener('mousedown', onDocMouseDown);
+  }, [open, setActiveDropdown]);
+
   const toggle = (id: number) => {
     if (selected.includes(id)) onChange(selected.filter((x) => x !== id));
     else onChange([...selected, id]);
   };
   return (
     <div
+      ref={rootRef}
       className="relative"
-      onMouseEnter={() => setActiveDropdown(dropdownKey)}
-      onMouseLeave={() => setActiveDropdown(null)}
+      onMouseLeave={() => {
+        if (open) setActiveDropdown(null);
+      }}
     >
       <button
         type="button"
@@ -109,21 +134,289 @@ const MultiSelect: React.FC<{
         <span className="text-gray-500 mr-2">{label}</span>
         <span className="text-gray-900">{selected.length ? `${selected.length} selected` : 'All'}</span>
       </button>
+      {/* top-full + pt-1 keeps pointer inside this root while moving from button to panel (mt-1 gap was outside the hit target and closed the menu). */}
       <div
-        className={[
-          'absolute z-40 mt-1 w-full rounded-lg border border-gray-200 bg-white p-2 shadow-lg',
-          'origin-top transition-all duration-150 ease-out',
-          open ? 'pointer-events-auto opacity-100 scale-100' : 'pointer-events-none opacity-0 scale-95',
-          'max-h-52 overflow-auto'
-        ].join(' ')}
+        className={['absolute left-0 right-0 top-full z-40 pt-1', open ? '' : 'pointer-events-none'].join(' ')}
       >
-        {options.map((o) => (
-          <label key={o.id} className="flex cursor-pointer items-center gap-2 py-1 text-sm">
-            <input type="checkbox" checked={selected.includes(o.id)} onChange={() => toggle(o.id)} />
-            {o.name}
-          </label>
+        <div
+          className={[
+            'w-full rounded-lg border border-gray-200 bg-white p-2 shadow-lg max-h-52 overflow-auto',
+            'origin-top transition-all duration-150 ease-out',
+            open ? 'pointer-events-auto opacity-100 scale-100' : 'opacity-0 scale-95'
+          ].join(' ')}
+        >
+          {options.map((o) => (
+            <label key={o.id} className="flex cursor-pointer items-center gap-2 py-1 text-sm">
+              <input type="checkbox" checked={selected.includes(o.id)} onChange={() => toggle(o.id)} />
+              {o.name}
+            </label>
+          ))}
+          {!options.length && <div className="text-xs text-gray-500">No options</div>}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+const STEP_MUTED = '#64748b';
+const STEP_ACCENT = '#059669';
+
+const RegionTeachersStepChart: React.FC<{
+  data: Array<{ name: string; label: string; count: number }>;
+}> = ({ data }) => {
+  const uid = useId().replace(/:/g, '');
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+
+  const total = useMemo(() => data.reduce((s, d) => s + Number(d.count ?? 0), 0), [data]);
+  const max = useMemo(() => Math.max(1, ...data.map((d) => Number(d.count ?? 0))), [data]);
+
+  const topPair = useMemo(() => {
+    const rows = data.map((d) => ({ ...d, count: Number(d.count ?? 0) }));
+    const sorted = [...rows].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+    const a = sorted[0];
+    const b = sorted[1];
+    if (!a) return [];
+    if (!b) {
+      const pct = total > 0 ? Math.round((a.count / total) * 100) : 0;
+      return [{ row: a, pct, tone: 'accent' as const }];
+    }
+    const pa = Math.round((a.count / total) * 100);
+    const pb = Math.round((b.count / total) * 100);
+    const lo = pa <= pb ? { row: a, pct: pa } : { row: b, pct: pb };
+    const hi = pa <= pb ? { row: b, pct: pb } : { row: a, pct: pa };
+    return [
+      { row: lo.row, pct: lo.pct, tone: 'muted' as const },
+      { row: hi.row, pct: hi.pct, tone: 'accent' as const }
+    ];
+  }, [data, total]);
+
+  const vbW = 440;
+  const vbH = 158;
+  const pad = { t: 22, r: 20, b: 36, l: 20 };
+  const innerW = vbW - pad.l - pad.r;
+  const innerH = vbH - pad.t - pad.b;
+  const yBase = vbH - pad.b;
+  const n = data.length;
+
+  const xs = useMemo(() => {
+    if (n <= 0) return [];
+    if (n === 1) return [pad.l + innerW / 2];
+    return data.map((_, i) => pad.l + (i / (n - 1)) * innerW);
+  }, [n, data, innerW, pad.l]);
+
+  const ys = useMemo(
+    () => data.map((d) => yBase - (Number(d.count ?? 0) / max) * innerH * 0.9),
+    [data, max, innerH, yBase]
+  );
+
+  const { lineD, fillD } = useMemo(() => {
+    if (n === 0) return { lineD: '', fillD: '' };
+    if (n === 1) {
+      const x = xs[0];
+      const y = ys[0];
+      const span = Math.min(72, innerW * 0.35);
+      const lineD = `M ${x - span} ${y} L ${x + span} ${y}`;
+      const fillD = `M ${x - span} ${yBase} L ${x - span} ${y} L ${x + span} ${y} L ${x + span} ${yBase} Z`;
+      return { lineD, fillD };
+    }
+    let lineD = `M ${xs[0]} ${ys[0]}`;
+    for (let i = 0; i < n - 1; i++) {
+      lineD += ` L ${xs[i + 1]} ${ys[i]} L ${xs[i + 1]} ${ys[i + 1]}`;
+    }
+    let fillD = `M ${xs[0]} ${yBase} L ${xs[0]} ${ys[0]}`;
+    for (let i = 0; i < n - 1; i++) {
+      fillD += ` L ${xs[i + 1]} ${ys[i]} L ${xs[i + 1]} ${ys[i + 1]}`;
+    }
+    fillD += ` L ${xs[n - 1]} ${yBase} Z`;
+    return { lineD, fillD };
+  }, [n, xs, ys, innerW, yBase]);
+
+  const hoverRow = hoverIdx != null && data[hoverIdx] ? data[hoverIdx] : null;
+  const hoverPct = hoverRow && total > 0 ? Math.round((Number(hoverRow.count ?? 0) / total) * 100) : null;
+
+  const onLeave = () => setHoverIdx(null);
+
+  const tipPos = useMemo(() => {
+    if (hoverIdx == null || !xs[hoverIdx]) return null;
+    const xPct = (xs[hoverIdx] / vbW) * 100;
+    return { left: `${Math.min(88, Math.max(12, xPct))}%` };
+  }, [hoverIdx, xs]);
+
+  return (
+    <div className="su-light-step-chart px-4 pb-3 pt-4" onMouseLeave={onLeave}>
+      <div
+        className={`mb-3 grid gap-3 ${hoverRow || topPair.length <= 1 ? 'grid-cols-1' : 'grid-cols-2'}`}
+      >
+        {(hoverRow && hoverPct != null
+          ? [
+              {
+                row: hoverRow,
+                pct: hoverPct,
+                tone: 'accent' as const,
+                sub: 'of teachers in this region (hover)'
+              }
+            ]
+          : topPair.map((p, i) => ({
+              row: p.row,
+              pct: p.pct,
+              tone: p.tone,
+              sub:
+                topPair.length > 1
+                  ? i === 0
+                    ? 'share in smaller of top two regions'
+                    : 'share in larger of top two regions'
+                  : 'of all teachers in filtered scope'
+            }))
+        ).map((slot, idx) => (
+          <div key={`${slot.row.name}-${idx}`} className="min-w-0 text-left">
+            <div
+              className={[
+                'su-light-step-chart__metric',
+                slot.tone === 'accent' ? 'su-light-step-chart__metric--accent' : '',
+                hoverRow ? 'su-light-step-chart__metric--hover' : ''
+              ]
+                .filter(Boolean)
+                .join(' ')}
+            >
+              {slot.pct}%
+            </div>
+            <div className="su-light-step-chart__sub mt-1">
+              <span className="block font-medium text-slate-600">{slot.row.name}</span>
+              <span className="text-slate-500">{slot.sub}</span>
+            </div>
+          </div>
         ))}
-        {!options.length && <div className="text-xs text-gray-500">No options</div>}
+      </div>
+
+      <svg
+        className="su-light-step-chart__svg"
+        viewBox={`0 0 ${vbW} ${vbH}`}
+        preserveAspectRatio="xMidYMid meet"
+        role="img"
+        aria-label="Teachers per region step chart"
+      >
+        <defs>
+          <linearGradient id={`${uid}-fill`} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={STEP_ACCENT} stopOpacity={0.2} />
+            <stop offset="55%" stopColor={STEP_ACCENT} stopOpacity={0.06} />
+            <stop offset="100%" stopColor={STEP_ACCENT} stopOpacity={0} />
+          </linearGradient>
+          <linearGradient id={`${uid}-stroke`} x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0%" stopColor={STEP_MUTED} stopOpacity={0.85} />
+            <stop offset="100%" stopColor={STEP_ACCENT} stopOpacity={1} />
+          </linearGradient>
+        </defs>
+
+        {xs.map((x, i) => (
+          <line
+            key={`g-${i}`}
+            x1={x}
+            y1={pad.t}
+            x2={x}
+            y2={yBase}
+            stroke="#cbd5e1"
+            strokeWidth={1}
+            strokeDasharray="4 6"
+            opacity={hoverIdx === i ? 0.55 : 0.28}
+          />
+        ))}
+
+        {fillD ? (
+          <path d={fillD} fill={`url(#${uid}-fill)`} className="transition-opacity duration-200" opacity={0.95} />
+        ) : null}
+
+        {lineD ? (
+          <path
+            d={lineD}
+            fill="none"
+            stroke={`url(#${uid}-stroke)`}
+            strokeWidth={3.25}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            className={['transition-[filter] duration-200', hoverIdx != null ? 'su-step-line--glow' : ''].join(' ')}
+          />
+        ) : null}
+
+        {n === 1 ? (
+          <g className="su-step-point-wrap">
+            <circle
+              cx={xs[0]}
+              cy={ys[0]}
+              r={5}
+              className="su-step-dot"
+              fill="#ffffff"
+              stroke={STEP_ACCENT}
+              strokeWidth={2.5}
+            />
+            <rect
+              x={pad.l}
+              y={pad.t - 4}
+              width={innerW}
+              height={yBase - pad.t + 8}
+              className="su-light-step-chart__hit"
+              onMouseEnter={() => setHoverIdx(0)}
+            />
+          </g>
+        ) : (
+          xs.map((x, i) => {
+            const left = i === 0 ? pad.l : (xs[i - 1] + x) / 2;
+            const right = i === n - 1 ? vbW - pad.r : (x + xs[i + 1]) / 2;
+            return (
+              <g key={`pt-${i}`} className="su-step-point-wrap">
+                {i === n - 1 ? (
+                  <line
+                    x1={x}
+                    y1={yBase}
+                    x2={x}
+                    y2={ys[i]}
+                    stroke={STEP_ACCENT}
+                    strokeWidth={1.5}
+                    strokeDasharray="3 5"
+                    opacity={0.45}
+                  />
+                ) : null}
+                <circle
+                  cx={x}
+                  cy={ys[i]}
+                  r={hoverIdx === i ? 6.5 : 5}
+                  className="su-step-dot transition-all duration-200"
+                  fill={i === 0 ? '#f8fafc' : '#ffffff'}
+                  stroke={i === 0 ? STEP_MUTED : STEP_ACCENT}
+                  strokeWidth={hoverIdx === i ? 2.75 : 2.25}
+                />
+                <rect
+                  x={left}
+                  y={pad.t - 4}
+                  width={Math.max(8, right - left)}
+                  height={yBase - pad.t + 8}
+                  className="su-light-step-chart__hit"
+                  onMouseEnter={() => setHoverIdx(i)}
+                />
+              </g>
+            );
+          })
+        )}
+      </svg>
+
+      {hoverRow && tipPos ? (
+        <div
+          className="su-light-step-tooltip"
+          style={{ left: tipPos.left, top: 6, transform: 'translateX(-50%)' }}
+        >
+          <div className="font-semibold text-slate-800">{hoverRow.name}</div>
+          <div className="tabular-nums text-slate-600">
+            {Number(hoverRow.count ?? 0)} teachers
+            {hoverPct != null ? ` · ${hoverPct}% of total` : ''}
+          </div>
+        </div>
+      ) : null}
+
+      <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-slate-500">
+        {data.map((d) => (
+          <span key={`${d.name}-lg`} className="tabular-nums">
+            <span className="font-medium text-slate-600">{d.label}</span>: {d.count}
+          </span>
+        ))}
       </div>
     </div>
   );
@@ -181,6 +474,10 @@ const SuperintendentTeachersPage: React.FC = () => {
   const [page, setPage] = useState(1);
   const [sortKey, setSortKey] = useState<'name' | 'score' | 'completion' | 'participation' | 'students'>('score');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
+  const [schoolDistOrder, setSchoolDistOrder] = useState<'by_count' | 'alphabetical'>('by_count');
+  const [teacherMetricsUpdatedAt, setTeacherMetricsUpdatedAt] = useState<number | null>(null);
+  const schoolLineGlowUid = useId().replace(/:/g, '');
+  const regionGradeStepUid = useId().replace(/:/g, '');
 
   useEffect(() => {
     const t = setTimeout(() => setDebouncedSearch(search), 320);
@@ -258,6 +555,7 @@ const SuperintendentTeachersPage: React.FC = () => {
           search: debouncedSearch || undefined
         });
         setTeacherMetrics(res);
+        setTeacherMetricsUpdatedAt(Date.now());
       } catch {
         setTeachersMetricsError('Failed to load teachers data');
         setTeacherMetrics(null);
@@ -393,6 +691,39 @@ const SuperintendentTeachersPage: React.FC = () => {
     }));
   }, [teacherMetrics]);
 
+  const teacherLineChartData = useMemo(() => {
+    if (!teacherBarData.length) return [];
+    const sorted =
+      schoolDistOrder === 'by_count'
+        ? [...teacherBarData].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
+        : [...teacherBarData].sort((a, b) => a.name.localeCompare(b.name));
+    const max = Math.max(...sorted.map((r) => r.count));
+    let peakMarked = false;
+    return sorted.map((r) => {
+      const isPeak = !peakMarked && r.count === max;
+      if (isPeak) peakMarked = true;
+      return { ...r, isPeak };
+    });
+  }, [teacherBarData, schoolDistOrder]);
+
+  const teacherSchoolDistSpread = useMemo(() => {
+    if (teacherBarData.length < 2) return { showTrendArrow: false };
+    const counts = teacherBarData.map((r) => r.count);
+    const min = Math.min(...counts);
+    const max = Math.max(...counts);
+    return { showTrendArrow: max > min };
+  }, [teacherBarData]);
+
+  const teacherLargestSchool = useMemo(() => {
+    if (!teacherBarData.length) return null;
+    const max = Math.max(...teacherBarData.map((r) => r.count));
+    const row = teacherBarData.find((r) => r.count === max);
+    return row ? { name: row.name, count: row.count } : null;
+  }, [teacherBarData]);
+
+  const lineGlowFilterId = `sut-lg-${schoolLineGlowUid}`;
+  const dotGlowFilterId = `sut-dg-${schoolLineGlowUid}`;
+
   const exportCsv = () => {
     const rowsData = teacherMetrics?.tableRows;
     if (!rowsData?.length) return;
@@ -475,7 +806,7 @@ const SuperintendentTeachersPage: React.FC = () => {
     >
       <div className="su-surface mb-4 p-4">
         <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-500">Filters</div>
-        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+        <div className="filters-container grid gap-3 md:grid-cols-2 xl:grid-cols-4">
           <MultiSelect
             dropdownKey="regions"
             activeDropdown={activeDropdown}
@@ -544,7 +875,7 @@ const SuperintendentTeachersPage: React.FC = () => {
 
       {data && (
         <>
-          <div className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="cards-container mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             {kpiCard(
               'Total Teachers',
               teacherMetrics ? teacherMetrics.totalTeachers : '0'
@@ -555,41 +886,160 @@ const SuperintendentTeachersPage: React.FC = () => {
           </div>
 
           <div className="space-y-4">
-            <div className="su-chart-card p-4">
-              <div className="mb-3 text-sm font-semibold text-gray-900">Teacher distribution by school</div>
-              <p className="mb-3 text-xs text-gray-500">
-                Count of teachers in each school for the current filters (same scope as Total Teachers).
+            <div className="su-neon-chart-card h-[450px]">
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                <p className="text-xs text-slate-400">
+                  Data updated{' '}
+                  {teacherMetricsUpdatedAt != null ? formatMetricsRelativeTime(teacherMetricsUpdatedAt) : '—'}
+                </p>
+                <div className="relative">
+                  <select
+                    aria-label="Order schools on chart"
+                    value={schoolDistOrder}
+                    onChange={(e) =>
+                      setSchoolDistOrder(e.target.value as 'by_count' | 'alphabetical')
+                    }
+                    className="appearance-none rounded-full border border-cyan-400/20 bg-white/[0.06] py-2 pl-3.5 pr-9 text-xs font-medium text-slate-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] outline-none backdrop-blur-sm transition-colors hover:border-cyan-400/35 focus:border-cyan-400/45"
+                  >
+                    <option value="by_count">By count</option>
+                    <option value="alphabetical">A–Z</option>
+                  </select>
+                  <ChevronDown
+                    className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400"
+                    aria-hidden
+                  />
+                </div>
+              </div>
+              <div className="mb-1 text-sm font-semibold tracking-tight text-slate-100">
+                Teacher distribution by school
+              </div>
+              <p className="mb-4 text-xs leading-relaxed text-slate-400">
+                Teachers per school for the current filters (same scope as Total Teachers). Curve follows the order
+                you select above.
               </p>
-              <div className="h-72 min-h-[18rem] w-full min-w-0">
-                {teacherBarData.length ? (
-                  <ResponsiveContainer width="100%" height={288}>
-                    <BarChart data={teacherBarData} margin={{ top: 8, right: 8, left: 0, bottom: 48 }}>
-                      <CartesianGrid stroke={COLORS.grid} vertical={false} />
+              <div
+                className="relative h-72 min-h-[18rem] w-full min-w-0 overflow-x-auto overflow-y-hidden rounded-xl border border-cyan-500/10 bg-[linear-gradient(rgba(56,189,248,0.07)_1px,transparent_1px),linear-gradient(90deg,rgba(56,189,248,0.07)_1px,transparent_1px)] bg-[length:22px_22px] bg-center"
+              >
+                {teacherLineChartData.length ? (
+                  <ResponsiveContainer width="100%" height={288} minWidth={320}>
+                    <LineChart
+                      data={teacherLineChartData}
+                      margin={{ top: 15, right: 16, left: 36, bottom: 10 }}
+                    >
+                      <defs>
+                        <filter
+                          id={lineGlowFilterId}
+                          x="-80%"
+                          y="-80%"
+                          width="260%"
+                          height="260%"
+                        >
+                          <feGaussianBlur stdDeviation="3" result="b" />
+                          <feMerge>
+                            <feMergeNode in="b" />
+                            <feMergeNode in="SourceGraphic" />
+                          </feMerge>
+                        </filter>
+                        <filter
+                          id={dotGlowFilterId}
+                          x="-100%"
+                          y="-100%"
+                          width="300%"
+                          height="300%"
+                        >
+                          <feGaussianBlur stdDeviation="5" result="db" />
+                          <feMerge>
+                            <feMergeNode in="db" />
+                            <feMergeNode in="SourceGraphic" />
+                          </feMerge>
+                        </filter>
+                      </defs>
+                      <CartesianGrid stroke="rgba(56, 189, 248, 0.12)" vertical horizontal />
                       <XAxis
-                        dataKey="label"
-                        tick={{ fontSize: 10 }}
+                        dataKey="name"
+                        tick={{ fontSize: 10, fill: '#94a3b8' }}
                         interval={0}
-                        angle={-25}
+                        angle={-32}
                         textAnchor="end"
-                        height={52}
+                        dy={6}
+                        height={88}
+                        tickMargin={14}
                       />
-                      <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
+                      <YAxis
+                        allowDecimals={false}
+                        tick={{ fontSize: 11, fill: '#94a3b8' }}
+                        width={44}
+                        tickMargin={8}
+                      />
                       <Tooltip
-                        formatter={(v) => [`${Number(v ?? 0)}`, 'Teachers']}
-                        labelFormatter={(_, payload) =>
-                          payload?.[0]?.payload?.name != null ? String(payload[0].payload.name) : ''
-                        }
+                        cursor={{ stroke: 'rgba(56, 189, 248, 0.35)', strokeWidth: 1 }}
+                        content={({ active, payload }) => {
+                          if (!active || !payload?.length) return null;
+                          const row = payload[0]?.payload as { name?: string; count?: number } | undefined;
+                          const school = row?.name != null ? String(row.name) : '';
+                          const n = Number(row?.count ?? 0);
+                          return (
+                            <div
+                              className="rounded-lg border  px-3 py-2 text-xs shadow-lg"
+                              style={{
+                                background: 'rgba(15, 23, 42, 0.96)',
+                                boxShadow: '0 12px 32px rgba(0,0,0,0.45)'
+                              }}
+                            >
+                              <div className="font-medium text-slate-200">{school}</div>
+                              <div className="mt-1 tabular-nums text-cyan-200">
+                                Teachers: <span className="font-semibold text-white">{n}</span>
+                              </div>
+                            </div>
+                          );
+                        }}
                       />
-                      <Bar dataKey="count" radius={[6, 6, 0, 0]} maxBarSize={48}>
-                        {teacherBarData.map((entry, idx) => (
-                          <Cell key={`${entry.name}-${idx}`} fill={BAR_PALETTE[idx % BAR_PALETTE.length]} />
-                        ))}
-                        <LabelList dataKey="count" position="top" fontSize={11} />
-                      </Bar>
-                    </BarChart>
+                      <Line
+                        type="monotone"
+                        dataKey="count"
+                        stroke="#22d3ee"
+                        strokeWidth={5}
+                        strokeOpacity={0.22}
+                        dot={false}
+                        isAnimationActive={false}
+                      />
+                      <Line
+                        type="monotone"
+                        dataKey="count"
+                        stroke="#7dd3fc"
+                        strokeWidth={2}
+                        filter={`url(#${lineGlowFilterId})`}
+                        dot={(props) => {
+                          const { cx, cy, payload } = props;
+                          if (!payload?.isPeak || cx == null || cy == null) return null;
+                          return (
+                            <g>
+                              <circle
+                                cx={cx}
+                                cy={cy}
+                                r={12}
+                                fill="#22d3ee"
+                                fillOpacity={0.35}
+                                filter={`url(#${dotGlowFilterId})`}
+                              />
+                              <circle
+                                cx={cx}
+                                cy={cy}
+                                r={5}
+                                fill="#f0f9ff"
+                                stroke="#22d3ee"
+                                strokeWidth={2}
+                              />
+                            </g>
+                          );
+                        }}
+                        activeDot={{ r: 5, fill: '#fff', stroke: '#22d3ee', strokeWidth: 2 }}
+                        isAnimationActive={false}
+                      />
+                    </LineChart>
                   </ResponsiveContainer>
                 ) : (
-                  <div className="flex h-72 items-center justify-center text-sm text-gray-500">
+                  <div className="flex h-72 items-center justify-center text-sm text-slate-500">
                     No teacher breakdown for the selected filters.
                   </div>
                 )}
@@ -597,86 +1047,106 @@ const SuperintendentTeachersPage: React.FC = () => {
             </div>
 
             <div className="grid gap-4 md:grid-cols-2">
-              <div className="su-chart-card p-4">
+              <div className="su-chart-card overflow-hidden p-4">
                 <div className="mb-2 text-sm font-semibold text-gray-900">Teachers by region</div>
-                <p className="mb-2 text-xs text-gray-500">
-                  Number of teachers in each region for the current filters (same scope as Total Teachers).
+                <p className="mb-3 text-xs text-gray-500">
+                  Number of teachers in each region for the current filters (same scope as Total Teachers). Hover a
+                  point for counts and share of total.
                 </p>
-                <div className="h-64 min-h-[16rem] w-full min-w-0">
+                <div className="min-h-[17rem] w-full min-w-0">
                   {teachersByRegionData.length ? (
-                    <ResponsiveContainer width="100%" height={256}>
-                      <BarChart data={teachersByRegionData} margin={{ top: 8, right: 8, left: 0, bottom: 40 }}>
-                        <CartesianGrid stroke={COLORS.grid} vertical={false} />
-                        <XAxis
-                          dataKey="label"
-                          tick={{ fontSize: 10 }}
-                          interval={0}
-                          angle={-20}
-                          textAnchor="end"
-                          height={48}
-                        />
-                        <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
-                        <Tooltip
-                          formatter={(v) => [`${Number(v ?? 0)}`, 'Teachers']}
-                          labelFormatter={(_, payload) =>
-                            payload?.[0]?.payload?.name != null ? String(payload[0].payload.name) : ''
-                          }
-                        />
-                        <Bar dataKey="count" radius={[6, 6, 0, 0]} maxBarSize={56}>
-                          {teachersByRegionData.map((entry, idx) => (
-                            <Cell key={`${entry.name}-${idx}`} fill={BAR_PALETTE[idx % BAR_PALETTE.length]} />
-                          ))}
-                          <LabelList dataKey="count" position="top" fontSize={11} />
-                        </Bar>
-                      </BarChart>
-                    </ResponsiveContainer>
+                    <RegionTeachersStepChart data={teachersByRegionData} />
                   ) : (
-                    <div className="flex h-64 items-center justify-center text-sm text-gray-500">
+                    <div className="flex min-h-[14rem] items-center justify-center rounded-xl border border-dashed border-slate-200 bg-slate-50/80 text-sm text-gray-500">
                       No regional teacher breakdown for the selected filters.
                     </div>
                   )}
                 </div>
               </div>
 
-              <div className="su-chart-card p-4">
+              <div className="su-chart-card overflow-hidden p-4">
                 <div className="mb-2 text-sm font-semibold text-gray-900">Teachers by region and grade</div>
-                <p className="mb-2 text-xs text-gray-500">
-                  Teacher counts per region, stacked by assigned grade (same scope as Total Teachers). Teachers with multiple grades appear in each relevant grade.
+                <p className="mb-3 text-xs text-gray-500">
+                  Teacher counts per region, stacked by assigned grade (same scope as Total Teachers). Teachers with
+                  multiple grades appear in each relevant grade.
                 </p>
-                <div className="h-64 min-h-[16rem] w-full min-w-0">
+                <div className="su-light-stack-chart min-h-[17rem] w-full min-w-0 px-1 pb-1 pt-2">
                   {teachersByRegionGradeChart.stackedRows.length && teachersByRegionGradeChart.gradeStackKeys.length ? (
-                    <ResponsiveContainer width="100%" height={256}>
-                      <BarChart data={teachersByRegionGradeChart.stackedRows} margin={{ top: 8, right: 8, left: 0, bottom: 40 }}>
-                        <CartesianGrid stroke={COLORS.grid} vertical={false} />
+                    <ResponsiveContainer width="100%" height={268}>
+                      <AreaChart
+                        data={teachersByRegionGradeChart.stackedRows}
+                        margin={{ top: 10, right: 10, left: 0, bottom: 36 }}
+                      >
+                        <defs>
+                          {teachersByRegionGradeChart.gradeStackKeys.map((gk, idx) => (
+                            <linearGradient key={gk} id={`${regionGradeStepUid}-g-${gk}`} x1="0" y1="0" x2="0" y2="1">
+                              <stop offset="0%" stopColor={BAR_PALETTE[idx % BAR_PALETTE.length]} stopOpacity={0.42} />
+                              <stop offset="100%" stopColor={BAR_PALETTE[idx % BAR_PALETTE.length]} stopOpacity={0.08} />
+                            </linearGradient>
+                          ))}
+                        </defs>
+                        <CartesianGrid stroke="#e8ecf1" vertical={false} />
                         <XAxis
                           dataKey="label"
-                          tick={{ fontSize: 10 }}
+                          tick={{ fontSize: 10, fill: '#64748b' }}
                           interval={0}
-                          angle={-20}
+                          angle={-18}
                           textAnchor="end"
-                          height={48}
+                          height={44}
+                          axisLine={{ stroke: '#e2e8f0' }}
+                          tickLine={{ stroke: '#e2e8f0' }}
                         />
-                        <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
+                        <YAxis
+                          allowDecimals={false}
+                          tick={{ fontSize: 11, fill: '#64748b' }}
+                          width={36}
+                          axisLine={false}
+                          tickLine={false}
+                        />
                         <Tooltip
-                          formatter={(value, name) => [`${Number(value ?? 0)}`, String(name)]}
-                          labelFormatter={(_, payload) =>
-                            payload?.[0]?.payload?.name != null ? String(payload[0].payload.name) : ''
-                          }
+                          cursor={{ stroke: '#94a3b8', strokeWidth: 1, strokeDasharray: '4 4' }}
+                          content={({ active, payload, label }) => {
+                            if (!active || !payload?.length) return null;
+                            const row = payload[0]?.payload as Record<string, unknown> | undefined;
+                            const region = row?.name != null ? String(row.name) : String(label ?? '');
+                            return (
+                              <div className="rounded-[10px] border border-slate-200/90 bg-white/95 px-3 py-2 text-xs shadow-lg backdrop-blur-sm">
+                                <div className="font-semibold text-slate-800">{region}</div>
+                                <ul className="mt-1.5 space-y-0.5">
+                                  {payload
+                                    .filter((p) => p.name && Number(p.value ?? 0) > 0)
+                                    .map((p) => (
+                                      <li key={String(p.dataKey)} className="flex justify-between gap-4 tabular-nums">
+                                        <span className="text-slate-500">{p.name}</span>
+                                        <span className="font-medium text-slate-800">{Number(p.value ?? 0)}</span>
+                                      </li>
+                                    ))}
+                                </ul>
+                              </div>
+                            );
+                          }}
                         />
-                        <Legend wrapperStyle={{ fontSize: 11 }} />
+                        <Legend
+                          wrapperStyle={{ fontSize: 11, paddingTop: 8 }}
+                          formatter={(value) => <span className="text-slate-600">{value}</span>}
+                        />
                         {teachersByRegionGradeChart.gradeStackKeys.map((gk, idx) => (
-                          <Bar
+                          <Area
                             key={gk}
+                            type="stepAfter"
                             dataKey={gk}
                             stackId="rg"
-                            fill={BAR_PALETTE[idx % BAR_PALETTE.length]}
                             name={teachersByRegionGradeChart.gradeLabels.get(gk) ?? gk}
+                            stroke={BAR_PALETTE[idx % BAR_PALETTE.length]}
+                            strokeWidth={2}
+                            fill={`url(#${regionGradeStepUid}-g-${gk})`}
+                            activeDot={{ r: 4, strokeWidth: 2, fill: '#fff' }}
                           />
                         ))}
-                      </BarChart>
+                      </AreaChart>
                     </ResponsiveContainer>
                   ) : (
-                    <div className="flex h-64 items-center justify-center text-sm text-gray-500">
+                    <div className="flex min-h-[14rem] items-center justify-center text-sm text-gray-500">
                       No grade-by-region teacher data for the selected filters.
                     </div>
                   )}

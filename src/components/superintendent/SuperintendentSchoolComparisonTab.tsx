@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   ResponsiveContainer,
@@ -211,29 +211,60 @@ function heatColor(v: number | undefined) {
   return '#bbf7d0';
 }
 
+type ActiveDropdown = 'regions' | 'schools' | 'grades' | 'subjects' | null;
+
 const MultiSelect: React.FC<{
+  dropdownKey: Exclude<ActiveDropdown, null>;
+  activeDropdown: ActiveDropdown;
+  setActiveDropdown: React.Dispatch<React.SetStateAction<ActiveDropdown>>;
   label: string;
   options: { id: number; name: string }[];
   selected: number[];
   onChange: (ids: number[]) => void;
-}> = ({ label, options, selected, onChange }) => {
-  const [open, setOpen] = useState(false);
+}> = ({ dropdownKey, activeDropdown, setActiveDropdown, label, options, selected, onChange }) => {
+  const open = activeDropdown === dropdownKey;
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDocMouseDown = (e: MouseEvent) => {
+      const el = rootRef.current;
+      if (el && !el.contains(e.target as Node)) setActiveDropdown(null);
+    };
+    document.addEventListener('mousedown', onDocMouseDown);
+    return () => document.removeEventListener('mousedown', onDocMouseDown);
+  }, [open, setActiveDropdown]);
+
   const toggle = (id: number) => {
     if (selected.includes(id)) onChange(selected.filter((x) => x !== id));
     else onChange([...selected, id]);
   };
   return (
-    <div className="relative">
+    <div
+      ref={rootRef}
+      className="relative"
+      onMouseLeave={() => {
+        if (open) setActiveDropdown(null);
+      }}
+    >
       <button
         type="button"
-        onClick={() => setOpen((o) => !o)}
+        onClick={() => setActiveDropdown((cur) => (cur === dropdownKey ? null : dropdownKey))}
         className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-left text-sm"
       >
         <span className="mr-2 text-gray-500">{label}</span>
         <span className="text-gray-900">{selected.length ? `${selected.length} selected` : 'All'}</span>
       </button>
-      {open && (
-        <div className="absolute z-40 mt-1 max-h-52 w-full overflow-auto rounded-lg border border-gray-200 bg-white p-2 shadow-lg">
+      <div
+        className={['absolute left-0 right-0 top-full z-40 pt-1', open ? '' : 'pointer-events-none'].join(' ')}
+      >
+        <div
+          className={[
+            'max-h-52 w-full overflow-auto rounded-lg border border-gray-200 bg-white p-2 shadow-lg',
+            'origin-top transition-all duration-150 ease-out',
+            open ? 'pointer-events-auto scale-100 opacity-100' : 'pointer-events-none scale-95 opacity-0'
+          ].join(' ')}
+        >
           {options.map((o) => (
             <label key={o.id} className="flex cursor-pointer items-center gap-2 py-1 text-sm">
               <input type="checkbox" checked={selected.includes(o.id)} onChange={() => toggle(o.id)} />
@@ -242,7 +273,7 @@ const MultiSelect: React.FC<{
           ))}
           {!options.length && <div className="text-xs text-gray-500">No options</div>}
         </div>
-      )}
+      </div>
     </div>
   );
 };
@@ -300,8 +331,8 @@ const GradeWiseSchoolAnalysisChart = React.memo(function GradeWiseSchoolAnalysis
 
   return (
     <div className="overflow-x-auto pb-1" style={{ maxWidth: '100%' }}>
-      <div className="h-[392px]" style={{ width: chartWidth }}>
-        <ResponsiveContainer width="100%" height="100%">
+      <div className="h-[392px] min-w-0" style={{ width: chartWidth }}>
+        <ResponsiveContainer width="100%" height={392} minWidth={0}>
           <BarChart
             data={rows}
             margin={{ top: 8, right: 12, bottom: 2, left: 2 }}
@@ -365,6 +396,7 @@ const SuperintendentSchoolComparisonTab: React.FC<SuperintendentSchoolComparison
   const [assignmentId, setAssignmentId] = useState('');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
+  const [activeDropdown, setActiveDropdown] = useState<ActiveDropdown>(null);
 
   const [sortSchoolsBy, setSortSchoolsBy] = useState<'score' | 'name'>('score');
   const [sortSchoolsDesc, setSortSchoolsDesc] = useState(true);
@@ -704,15 +736,52 @@ const SuperintendentSchoolComparisonTab: React.FC<SuperintendentSchoolComparison
         </div>
 
         <div className="su-surface grid gap-3 p-4 lg:grid-cols-2 xl:grid-cols-3">
-          <MultiSelect label="Regions" options={regionOptions} selected={regionIds} onChange={setRegionIds} />
-          <MultiSelect label="Schools" options={schoolOptions} selected={schoolIds} onChange={setSchoolIds} />
-          <MultiSelect label="Grades" options={gradeOptions} selected={gradeIds} onChange={setGradeIds} />
-          <MultiSelect label="Subjects" options={subjectOptions} selected={subjectIds} onChange={setSubjectIds} />
+          <MultiSelect
+            dropdownKey="regions"
+            activeDropdown={activeDropdown}
+            setActiveDropdown={setActiveDropdown}
+            label="Regions"
+            options={regionOptions}
+            selected={regionIds}
+            onChange={(ids) => {
+              setRegionIds(ids);
+              setSchoolIds([]);
+            }}
+          />
+          <MultiSelect
+            dropdownKey="schools"
+            activeDropdown={activeDropdown}
+            setActiveDropdown={setActiveDropdown}
+            label="Schools"
+            options={schoolOptions}
+            selected={schoolIds}
+            onChange={setSchoolIds}
+          />
+          <MultiSelect
+            dropdownKey="grades"
+            activeDropdown={activeDropdown}
+            setActiveDropdown={setActiveDropdown}
+            label="Grades"
+            options={gradeOptions}
+            selected={gradeIds}
+            onChange={setGradeIds}
+          />
+          <MultiSelect
+            dropdownKey="subjects"
+            activeDropdown={activeDropdown}
+            setActiveDropdown={setActiveDropdown}
+            label="Subjects"
+            options={subjectOptions}
+            selected={subjectIds}
+            onChange={setSubjectIds}
+          />
           <div>
             <div className="mb-1 text-[11px] text-gray-500">Assessment</div>
             <select
               className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
               value={assignmentId}
+              onMouseDown={() => setActiveDropdown(null)}
+              onFocus={() => setActiveDropdown(null)}
               onChange={(e) => setAssignmentId(e.target.value)}
             >
               <option value="">All assessments</option>
@@ -730,6 +799,8 @@ const SuperintendentSchoolComparisonTab: React.FC<SuperintendentSchoolComparison
                 type="date"
                 className="w-full rounded-lg border border-gray-300 px-2 py-2 text-sm"
                 value={startDate}
+                onMouseDown={() => setActiveDropdown(null)}
+                onFocus={() => setActiveDropdown(null)}
                 onChange={(e) => setStartDate(e.target.value)}
               />
             </div>
@@ -739,6 +810,8 @@ const SuperintendentSchoolComparisonTab: React.FC<SuperintendentSchoolComparison
                 type="date"
                 className="w-full rounded-lg border border-gray-300 px-2 py-2 text-sm"
                 value={endDate}
+                onMouseDown={() => setActiveDropdown(null)}
+                onFocus={() => setActiveDropdown(null)}
                 onChange={(e) => setEndDate(e.target.value)}
               />
             </div>
@@ -784,10 +857,10 @@ const SuperintendentSchoolComparisonTab: React.FC<SuperintendentSchoolComparison
                   </button>
                 </div>
               </div>
-              <div className="h-80 overflow-x-auto">
+              <div className="h-80 min-w-0 overflow-x-auto">
                 {sortedSchoolScores.length ? (
                   <div style={{ width: barChartWidth, minWidth: '100%' }}>
-                    <ResponsiveContainer width="100%" height="100%" minHeight={300}>
+                    <ResponsiveContainer width="100%" height={320} minWidth={0}>
                       <BarChart
                         data={schoolBarData}
                         margin={{ bottom: sortedSchoolScores.length > 8 ? 56 : 32 }}
@@ -849,9 +922,9 @@ const SuperintendentSchoolComparisonTab: React.FC<SuperintendentSchoolComparison
                   Up to {MAX_TREND_SERIES} schools (highest avg first) — add filters to compare specific schools.
                 </span>
               </div>
-              <div className="h-80">
+              <div className="h-80 min-w-0">
                 {trendMerged.rows.length ? (
-                  <ResponsiveContainer width="100%" height="100%">
+                  <ResponsiveContainer width="100%" height={320} minWidth={0}>
                     <LineChart data={trendMerged.rows}>
                       <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
                       <XAxis
@@ -1062,9 +1135,9 @@ const SuperintendentSchoolComparisonTab: React.FC<SuperintendentSchoolComparison
                   Month-over-month % change in average score — all schools listed; dashed grey = no MoM data in filters
                 </span>
               </div>
-              <div className="h-80">
+              <div className="h-80 min-w-0">
                 {growthMerged.rows.length ? (
-                  <ResponsiveContainer width="100%" height="100%">
+                  <ResponsiveContainer width="100%" height={320} minWidth={0}>
                     <LineChart data={growthMerged.rows} margin={{ top: 6, right: 8, left: 4, bottom: 0 }} isAnimationActive={false}>
                       <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
                       <XAxis dataKey="label" tick={{ fontSize: 10 }} />
@@ -1168,9 +1241,9 @@ const SuperintendentSchoolComparisonTab: React.FC<SuperintendentSchoolComparison
                   </select>
                 </div>
               </div>
-              <div className="h-72">
+              <div className="h-72 min-w-0">
                 {customBuilderBarData.length ? (
-                  <ResponsiveContainer width="100%" height="100%">
+                  <ResponsiveContainer width="100%" height={288} minWidth={0}>
                     <BarChart data={customBuilderBarData} margin={{ bottom: 56 }} isAnimationActive={false}>
                       <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
                       <XAxis dataKey="name" tick={{ fontSize: 9 }} angle={-30} textAnchor="end" height={70} />
@@ -1221,9 +1294,9 @@ const SuperintendentSchoolComparisonTab: React.FC<SuperintendentSchoolComparison
                     Schools by average score band
                   </h4>
                   <p className="mb-2 text-[11px] text-gray-500">Count of schools in each RIT-based % band</p>
-                  <div className="h-72">
+                  <div className="h-72 min-w-0">
                     {schoolBandPieData.length ? (
-                      <ResponsiveContainer width="100%" height="100%">
+                      <ResponsiveContainer width="100%" height={288} minWidth={0}>
                         <PieChart>
                           <Pie
                             data={schoolBandPieData}
@@ -1260,9 +1333,9 @@ const SuperintendentSchoolComparisonTab: React.FC<SuperintendentSchoolComparison
                     Top vs lowest average score
                   </h4>
                   <p className="mb-2 text-[11px] text-gray-500">Side-by-side comparison (%)</p>
-                  <div className="h-72">
+                  <div className="h-72 min-w-0">
                     {topVsLowBarData.length ? (
-                      <ResponsiveContainer width="100%" height="100%">
+                      <ResponsiveContainer width="100%" height={288} minWidth={0}>
                         <BarChart data={topVsLowBarData} layout="vertical" margin={{ left: 12, right: 16 }}>
                           <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
                           <XAxis type="number" domain={[0, 100]} tick={{ fontSize: 11 }} />
@@ -1293,9 +1366,9 @@ const SuperintendentSchoolComparisonTab: React.FC<SuperintendentSchoolComparison
                     Month-over-month growth (highlighted schools)
                   </h4>
                   <p className="mb-2 text-[11px] text-gray-500">Latest period vs prior month (% change in avg score)</p>
-                  <div className="h-64">
+                  <div className="h-64 min-w-0">
                     {growthMoMBarData.length ? (
-                      <ResponsiveContainer width="100%" height="100%">
+                      <ResponsiveContainer width="100%" height={256} minWidth={0}>
                         <BarChart data={growthMoMBarData} layout="vertical" margin={{ left: 8, right: 12 }}>
                           <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
                           <XAxis type="number" tick={{ fontSize: 10 }} domain={['auto', 'auto']} />

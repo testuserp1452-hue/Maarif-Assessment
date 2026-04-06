@@ -95,6 +95,112 @@
   stroke: #dde5f0;
 }
 
+/* Light “step-line” dashboard charts (teachers by region) */
+.su-light-step-chart {
+  position: relative;
+  border-radius: 14px;
+  background: linear-gradient(165deg, #ffffff 0%, #f4f6f9 52%, #eef2f6 100%);
+  border: 1px solid #e4e9f1;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  overflow: hidden;
+}
+
+.su-light-step-chart::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.45;
+  background-image: radial-gradient(circle at 18% 12%, rgba(16, 185, 129, 0.09) 0%, transparent 42%),
+    radial-gradient(circle at 88% 78%, rgba(37, 99, 235, 0.06) 0%, transparent 38%);
+}
+
+.su-light-step-chart > * {
+  position: relative;
+  z-index: 1;
+}
+
+.su-light-step-chart__metric {
+  font-size: clamp(1.85rem, 4.5vw, 2.35rem);
+  font-weight: 800;
+  letter-spacing: -0.035em;
+  line-height: 1.05;
+  color: #0f172a;
+  font-variant-numeric: tabular-nums;
+  transition: transform 0.22s ease, color 0.22s ease;
+}
+
+.su-light-step-chart__metric--accent {
+  color: #059669;
+}
+
+.su-light-step-chart__metric--hover {
+  transform: scale(1.045);
+}
+
+.su-light-step-chart__sub {
+  font-size: 0.72rem;
+  line-height: 1.35;
+  color: #64748b;
+  max-width: 16rem;
+}
+
+.su-light-step-chart__svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.su-light-step-chart__hit {
+  cursor: pointer;
+  fill: transparent;
+}
+
+.su-step-point-wrap:hover .su-step-dot {
+  filter: drop-shadow(0 4px 14px rgba(5, 150, 105, 0.4));
+}
+
+.su-step-line--glow {
+  filter: drop-shadow(0 2px 10px rgba(5, 150, 105, 0.22));
+}
+
+.su-light-step-tooltip {
+  pointer-events: none;
+  position: absolute;
+  z-index: 5;
+  min-width: 8rem;
+  padding: 0.45rem 0.65rem;
+  border-radius: 10px;
+  font-size: 0.7rem;
+  line-height: 1.35;
+  color: #0f172a;
+  background: rgba(255, 255, 255, 0.96);
+  border: 1px solid #e2e8f0;
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.1);
+  backdrop-filter: blur(8px);
+}
+
+.su-light-stack-chart {
+  border-radius: 14px;
+  background: linear-gradient(180deg, #fafbfc 0%, #f1f4f8 100%);
+  border: 1px solid #e8edf3;
+}
+
+.su-light-stack-chart .recharts-cartesian-grid-horizontal line {
+  stroke: #e8edf1;
+}
+
+.su-light-stack-chart .recharts-text {
+  fill: #64748b !important;
+  font-size: 11px;
+}
+
+.su-light-stack-chart .recharts-default-tooltip {
+  border-radius: 10px !important;
+  border: 1px solid #e2e8f0 !important;
+  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.1) !important;
+}
+
 .su-region-focus-card {
   padding: 0;
   overflow: hidden;
@@ -248,4 +354,65 @@
   .su-main {
     padding: 0.75rem;
   }
+}
+
+/* Dark neon / glass-style chart (superintendent teachers school distribution) */
+.su-neon-chart-card {
+  position: relative;
+  border-radius: 1.25rem;
+  padding: 1.25rem;
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse 100% 85% at 50% 115%, rgba(34, 211, 238, 0.14) 0%, transparent 52%),
+    radial-gradient(ellipse 80% 50% at 80% 0%, rgba(59, 130, 246, 0.08) 0%, transparent 45%),
+    linear-gradient(168deg, #0f172a 0%, #0b1220 42%, #081018 100%);
+  border: 1px solid rgba(56, 189, 248, 0.22);
+  box-shadow:
+    0 0 0 1px rgba(56, 189, 248, 0.06),
+    0 24px 48px -16px rgba(0, 0, 0, 0.55),
+    0 0 48px rgba(34, 211, 238, 0.12);
+}
+
+.su-neon-chart-card::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  opacity: 0.22;
+  pointer-events: none;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.55'/%3E%3C/svg%3E");
+  mix-blend-mode: overlay;
+}
+
+.su-neon-chart-card > * {
+  position: relative;
+  z-index: 1;
+  padding-left: 1.25rem;
+  padding-right: 1.25rem;
+}
+
+.su-neon-chart-card .recharts-cartesian-axis-line,
+.su-neon-chart-card .recharts-cartesian-axis-tick-line {
+  stroke: rgba(148, 163, 184, 0.25);
+
+}
+
+.su-neon-chart-card .recharts-text {
+  fill: #94a3b8 !important;
+  font-size: 12px;
+  
+}
+
+.su-neon-chart-card .recharts-default-tooltip {
+  background: rgba(15, 23, 42, 0.96) !important;
+  border: 1px solid rgba(56, 189, 248, 0.35) !important;
+  border-radius: 10px !important;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45), 0 0 24px rgba(34, 211, 238, 0.12) !important;
+}
+
+.su-neon-chart-card .recharts-tooltip-label {
+  color: #cbd5e1 !important;
+}
+
+.su-neon-chart-card .recharts-tooltip-item-list {
+  color: #e2e8f0 !important;
 }

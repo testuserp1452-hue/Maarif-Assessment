@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   ResponsiveContainer,
@@ -154,29 +154,67 @@ function heatColor(v: number | undefined) {
   return '#bbf7d0';
 }
 
+type CompetencyFilterActiveDropdown =
+  | 'regions'
+  | 'schools'
+  | 'grades'
+  | 'subjects'
+  | 'competencies'
+  | 'customCompetencies'
+  | null;
+
 const MultiSelect: React.FC<{
+  dropdownKey: Exclude<CompetencyFilterActiveDropdown, null>;
+  activeDropdown: CompetencyFilterActiveDropdown;
+  setActiveDropdown: React.Dispatch<React.SetStateAction<CompetencyFilterActiveDropdown>>;
   label: string;
   options: { id: number; name: string }[];
   selected: number[];
   onChange: (ids: number[]) => void;
-}> = ({ label, options, selected, onChange }) => {
-  const [open, setOpen] = useState(false);
+}> = ({ dropdownKey, activeDropdown, setActiveDropdown, label, options, selected, onChange }) => {
+  const open = activeDropdown === dropdownKey;
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDocMouseDown = (e: MouseEvent) => {
+      const el = rootRef.current;
+      if (el && !el.contains(e.target as Node)) setActiveDropdown(null);
+    };
+    document.addEventListener('mousedown', onDocMouseDown);
+    return () => document.removeEventListener('mousedown', onDocMouseDown);
+  }, [open, setActiveDropdown]);
+
   const toggle = (id: number) => {
     if (selected.includes(id)) onChange(selected.filter((x) => x !== id));
     else onChange([...selected, id]);
   };
   return (
-    <div className="relative">
+    <div
+      ref={rootRef}
+      className="relative"
+      onMouseLeave={() => {
+        if (open) setActiveDropdown(null);
+      }}
+    >
       <button
         type="button"
-        onClick={() => setOpen((o) => !o)}
+        onClick={() => setActiveDropdown((cur) => (cur === dropdownKey ? null : dropdownKey))}
         className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-left text-sm"
       >
         <span className="mr-2 text-gray-500">{label}</span>
         <span className="text-gray-900">{selected.length ? `${selected.length} selected` : 'All'}</span>
       </button>
-      {open && (
-        <div className="absolute z-40 mt-1 max-h-52 w-full overflow-auto rounded-lg border border-gray-200 bg-white p-2 shadow-lg">
+      <div
+        className={['absolute left-0 right-0 top-full z-40 pt-1', open ? '' : 'pointer-events-none'].join(' ')}
+      >
+        <div
+          className={[
+            'max-h-52 w-full overflow-auto rounded-lg border border-gray-200 bg-white p-2 shadow-lg',
+            'origin-top transition-all duration-150 ease-out',
+            open ? 'pointer-events-auto scale-100 opacity-100' : 'scale-95 opacity-0'
+          ].join(' ')}
+        >
           {options.map((o) => (
             <label key={o.id} className="flex cursor-pointer items-center gap-2 py-1 text-sm">
               <input type="checkbox" checked={selected.includes(o.id)} onChange={() => toggle(o.id)} />
@@ -185,7 +223,7 @@ const MultiSelect: React.FC<{
           ))}
           {!options.length && <div className="text-xs text-gray-500">No options</div>}
         </div>
-      )}
+      </div>
     </div>
   );
 };
@@ -219,6 +257,7 @@ const SuperintendentCompetencyAnalysisTab: React.FC = () => {
 
   const [customDim, setCustomDim] = useState<'region' | 'school' | 'grade' | 'subject'>('region');
   const [customCompetencyPick, setCustomCompetencyPick] = useState<number[]>([]);
+  const [activeDropdown, setActiveDropdown] = useState<CompetencyFilterActiveDropdown>(null);
 
   useEffect(() => {
     const load = async () => {
@@ -504,16 +543,60 @@ const SuperintendentCompetencyAnalysisTab: React.FC = () => {
       </div>
 
       <div className="su-surface grid gap-3 p-4 lg:grid-cols-2 xl:grid-cols-3">
-        <MultiSelect label="Regions" options={regionOptions} selected={regionIds} onChange={setRegionIds} />
-        <MultiSelect label="Schools" options={schoolOptions} selected={schoolIds} onChange={setSchoolIds} />
-        <MultiSelect label="Grades" options={gradeOptions} selected={gradeIds} onChange={setGradeIds} />
-        <MultiSelect label="Subjects" options={subjectList} selected={subjectIds} onChange={setSubjectIds} />
-        <MultiSelect label="Competencies" options={competencyOptions} selected={competencyIds} onChange={setCompetencyIds} />
+        <MultiSelect
+          dropdownKey="regions"
+          activeDropdown={activeDropdown}
+          setActiveDropdown={setActiveDropdown}
+          label="Regions"
+          options={regionOptions}
+          selected={regionIds}
+          onChange={(ids) => {
+            setRegionIds(ids);
+            setSchoolIds([]);
+          }}
+        />
+        <MultiSelect
+          dropdownKey="schools"
+          activeDropdown={activeDropdown}
+          setActiveDropdown={setActiveDropdown}
+          label="Schools"
+          options={schoolOptions}
+          selected={schoolIds}
+          onChange={setSchoolIds}
+        />
+        <MultiSelect
+          dropdownKey="grades"
+          activeDropdown={activeDropdown}
+          setActiveDropdown={setActiveDropdown}
+          label="Grades"
+          options={gradeOptions}
+          selected={gradeIds}
+          onChange={setGradeIds}
+        />
+        <MultiSelect
+          dropdownKey="subjects"
+          activeDropdown={activeDropdown}
+          setActiveDropdown={setActiveDropdown}
+          label="Subjects"
+          options={subjectList}
+          selected={subjectIds}
+          onChange={setSubjectIds}
+        />
+        <MultiSelect
+          dropdownKey="competencies"
+          activeDropdown={activeDropdown}
+          setActiveDropdown={setActiveDropdown}
+          label="Competencies"
+          options={competencyOptions}
+          selected={competencyIds}
+          onChange={setCompetencyIds}
+        />
         <div>
           <div className="mb-1 text-[11px] text-gray-500">Assessment</div>
           <select
             className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
             value={assignmentId}
+            onFocus={() => setActiveDropdown(null)}
             onChange={(e) => setAssignmentId(e.target.value)}
           >
             <option value="">All assessments</option>
@@ -531,6 +614,7 @@ const SuperintendentCompetencyAnalysisTab: React.FC = () => {
               type="date"
               className="w-full rounded-lg border border-gray-300 px-2 py-2 text-sm"
               value={startDate}
+              onFocus={() => setActiveDropdown(null)}
               onChange={(e) => setStartDate(e.target.value)}
             />
           </div>
@@ -540,6 +624,7 @@ const SuperintendentCompetencyAnalysisTab: React.FC = () => {
               type="date"
               className="w-full rounded-lg border border-gray-300 px-2 py-2 text-sm"
               value={endDate}
+              onFocus={() => setActiveDropdown(null)}
               onChange={(e) => setEndDate(e.target.value)}
             />
           </div>
@@ -844,9 +929,9 @@ const SuperintendentCompetencyAnalysisTab: React.FC = () => {
           <section className="su-chart-card p-4">
             <h3 className="mb-2 text-sm font-semibold text-gray-900">Competency Growth Trend</h3>
             <p className="mb-2 text-[11px] text-gray-500">Accuracy over time (by day)</p>
-            <div className="h-80">
+            <div className="h-80 min-w-0">
               {trendMerged.rows.length ? (
-                <ResponsiveContainer width="100%" height="100%">
+                <ResponsiveContainer width="100%" height={320} minWidth={0}>
                   <LineChart data={trendMerged.rows} isAnimationActive={false}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
                     <XAxis dataKey="dateLabel" tick={{ fontSize: 9 }} tickFormatter={(v) => formatTrendDateTick(String(v))} />
@@ -937,6 +1022,7 @@ const SuperintendentCompetencyAnalysisTab: React.FC = () => {
                 <select
                   className="rounded-md border border-gray-300 px-2 py-2 text-sm"
                   value={customDim}
+                  onFocus={() => setActiveDropdown(null)}
                   onChange={(e) => setCustomDim(e.target.value as typeof customDim)}
                 >
                   <option value="region">Region</option>
@@ -946,7 +1032,15 @@ const SuperintendentCompetencyAnalysisTab: React.FC = () => {
                 </select>
               </div>
               <div className="min-w-[220px]">
-                <MultiSelect label="Competencies" options={competencyOptions} selected={customCompetencyPick} onChange={setCustomCompetencyPick} />
+                <MultiSelect
+                  dropdownKey="customCompetencies"
+                  activeDropdown={activeDropdown}
+                  setActiveDropdown={setActiveDropdown}
+                  label="Competencies"
+                  options={competencyOptions}
+                  selected={customCompetencyPick}
+                  onChange={setCustomCompetencyPick}
+                />
               </div>
             </div>
             <div className="h-80 overflow-x-auto">
@@ -974,9 +1068,9 @@ const SuperintendentCompetencyAnalysisTab: React.FC = () => {
           <section className="su-chart-card p-4">
             <h3 className="mb-1 text-sm font-semibold text-gray-900">MoM growth by competency</h3>
             <p className="mb-2 text-[11px] text-gray-500">Month-over-month % change in accuracy</p>
-            <div className="h-72">
+            <div className="h-72 min-w-0">
               {growthMerged.rows.length ? (
-                <ResponsiveContainer width="100%" height="100%">
+                <ResponsiveContainer width="100%" height={288} minWidth={0}>
                   <LineChart data={growthMerged.rows} isAnimationActive={false}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
                     <XAxis dataKey="label" tick={{ fontSize: 9 }} />

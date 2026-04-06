@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   ResponsiveContainer,
@@ -82,15 +82,29 @@ const MultiSelect: React.FC<{
   onChange: (ids: number[]) => void;
 }> = ({ dropdownKey, activeDropdown, setActiveDropdown, label, options, selected, onChange }) => {
   const open = activeDropdown === dropdownKey;
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDocMouseDown = (e: MouseEvent) => {
+      const el = rootRef.current;
+      if (el && !el.contains(e.target as Node)) setActiveDropdown(null);
+    };
+    document.addEventListener('mousedown', onDocMouseDown);
+    return () => document.removeEventListener('mousedown', onDocMouseDown);
+  }, [open, setActiveDropdown]);
+
   const toggle = (id: number) => {
     if (selected.includes(id)) onChange(selected.filter((x) => x !== id));
     else onChange([...selected, id]);
   };
   return (
     <div
+      ref={rootRef}
       className="relative"
-      onMouseEnter={() => setActiveDropdown(dropdownKey)}
-      onMouseLeave={() => setActiveDropdown(null)}
+      onMouseLeave={() => {
+        if (open) setActiveDropdown(null);
+      }}
     >
       <button
         type="button"
@@ -101,20 +115,23 @@ const MultiSelect: React.FC<{
         <span className="text-gray-900">{selected.length ? `${selected.length} selected` : 'All'}</span>
       </button>
       <div
-        className={[
-          'absolute z-40 mt-1 w-full rounded-lg border border-gray-200 bg-white p-2 shadow-lg',
-          'origin-top transition-all duration-150 ease-out',
-          open ? 'pointer-events-auto opacity-100 scale-100' : 'pointer-events-none opacity-0 scale-95',
-          'max-h-52 overflow-auto'
-        ].join(' ')}
+        className={['absolute left-0 right-0 top-full z-40 pt-1', open ? '' : 'pointer-events-none'].join(' ')}
       >
-        {options.map((o) => (
-          <label key={o.id} className="flex cursor-pointer items-center gap-2 py-1 text-sm">
-            <input type="checkbox" checked={selected.includes(o.id)} onChange={() => toggle(o.id)} />
-            {o.name}
-          </label>
-        ))}
-        {!options.length && <div className="text-xs text-gray-500">No options</div>}
+        <div
+          className={[
+            'w-full rounded-lg border border-gray-200 bg-white p-2 shadow-lg max-h-52 overflow-auto',
+            'origin-top transition-all duration-150 ease-out',
+            open ? 'pointer-events-auto opacity-100 scale-100' : 'opacity-0 scale-95'
+          ].join(' ')}
+        >
+          {options.map((o) => (
+            <label key={o.id} className="flex cursor-pointer items-center gap-2 py-1 text-sm">
+              <input type="checkbox" checked={selected.includes(o.id)} onChange={() => toggle(o.id)} />
+              {o.name}
+            </label>
+          ))}
+          {!options.length && <div className="text-xs text-gray-500">No options</div>}
+        </div>
       </div>
     </div>
   );
@@ -347,7 +364,7 @@ const SuperintendentStudentsPage: React.FC = () => {
       {/* Global filters */}
       <div className="su-surface mb-4 p-4">
         <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-500">Filters</div>
-        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+        <div className="filters-container grid gap-3 md:grid-cols-2 xl:grid-cols-4">
           <MultiSelect
             dropdownKey="regions"
             activeDropdown={activeDropdown}
@@ -436,8 +453,8 @@ const SuperintendentStudentsPage: React.FC = () => {
                     </button>
                   </div>
                 </div>
-                <div className="h-72">
-                  <ResponsiveContainer width="100%" height="100%">
+                <div className="h-72 min-w-0">
+                  <ResponsiveContainer width="100%" height={288} minWidth={0}>
                     {trendCompare === 'overall' ? (
                       <LineChart data={data.performanceTrend}>
                         <CartesianGrid stroke={COLORS.grid} strokeDasharray="3 3" />
@@ -468,8 +485,8 @@ const SuperintendentStudentsPage: React.FC = () => {
               <div className="grid gap-4 md:grid-cols-2">
                 <div className="su-chart-card p-4">
                   <div className="mb-2 text-sm font-semibold text-gray-900">Score Distribution</div>
-                  <div className="h-64">
-                    <ResponsiveContainer width="100%" height="100%">
+                  <div className="h-64 min-w-0">
+                    <ResponsiveContainer width="100%" height={256} minWidth={0}>
                       <BarChart data={data.scoreDistribution}>
                         <CartesianGrid stroke={COLORS.grid} vertical={false} />
                         <XAxis dataKey="bucket" tick={{ fontSize: 11 }} />
@@ -485,8 +502,8 @@ const SuperintendentStudentsPage: React.FC = () => {
 
                 <div className="su-chart-card p-4">
                   <div className="mb-2 text-sm font-semibold text-gray-900">Performance Segmentation</div>
-                  <div className="h-64">
-                    <ResponsiveContainer width="100%" height="100%">
+                  <div className="h-64 min-w-0">
+                    <ResponsiveContainer width="100%" height={256} minWidth={0}>
                       <PieChart>
                         <Tooltip />
                         <Pie data={pieData} dataKey="value" nameKey="name" innerRadius={50} outerRadius={85} paddingAngle={2}>
@@ -503,8 +520,8 @@ const SuperintendentStudentsPage: React.FC = () => {
               <div className="grid gap-4 md:grid-cols-2">
                 <div className="su-chart-card p-4">
                   <div className="mb-2 text-sm font-semibold text-gray-900">Subject-wise Student Performance</div>
-                  <div className="h-64">
-                    <ResponsiveContainer width="100%" height="100%">
+                  <div className="h-64 min-w-0">
+                    <ResponsiveContainer width="100%" height={256} minWidth={0}>
                       <BarChart data={data.subjectPerformance} margin={{ top: 8, right: 8, left: 0, bottom: 40 }}>
                         <CartesianGrid stroke={COLORS.grid} vertical={false} />
                         <XAxis dataKey="subject" angle={-20} textAnchor="end" height={56} tick={{ fontSize: 10 }} />
@@ -527,8 +544,8 @@ const SuperintendentStudentsPage: React.FC = () => {
 
                 <div className="su-chart-card p-4">
                   <div className="mb-2 text-sm font-semibold text-gray-900">Student Growth Analysis</div>
-                  <div className="h-64">
-                    <ResponsiveContainer width="100%" height="100%">
+                  <div className="h-64 min-w-0">
+                    <ResponsiveContainer width="100%" height={256} minWidth={0}>
                       <LineChart data={data.growthTrend}>
                         <CartesianGrid stroke={COLORS.grid} strokeDasharray="3 3" />
                         <XAxis dataKey="label" tick={{ fontSize: 11 }} />

@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Download,
@@ -13,7 +13,7 @@ import type { DashboardData, DashboardRow } from './SuperintendentAssessmentsPag
 
 const SuperintendentAssessmentsChartsBlock = lazy(() => import('./SuperintendentAssessmentsChartsBlock'));
 
-/** Single open filter at a time; hover to open/close (see SuperintendentAssessmentsPage). */
+/** Single open filter at a time; click to toggle, outside click / leaving the control closes (aligned with Teachers filters). */
 type AssessmentsFilterDropdownKey =
   | 'regions'
   | 'schools'
@@ -32,26 +32,50 @@ const MultiSelect: React.FC<{
   setActiveDropdown: (key: AssessmentsFilterDropdownKey | null) => void;
 }> = ({ label, options, selected, onChange, dropdownId, activeDropdown, setActiveDropdown }) => {
   const open = activeDropdown === dropdownId;
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDocMouseDown = (e: MouseEvent) => {
+      const el = rootRef.current;
+      if (el && !el.contains(e.target as Node)) setActiveDropdown(null);
+    };
+    document.addEventListener('mousedown', onDocMouseDown);
+    return () => document.removeEventListener('mousedown', onDocMouseDown);
+  }, [open, setActiveDropdown]);
+
   const toggle = (id: number) => {
     if (selected.includes(id)) onChange(selected.filter((x) => x !== id));
     else onChange([...selected, id]);
   };
   return (
     <div
+      ref={rootRef}
       className="relative"
-      onMouseEnter={() => setActiveDropdown(dropdownId)}
-      onMouseLeave={() => setActiveDropdown(null)}
+      onMouseLeave={() => {
+        if (open) setActiveDropdown(null);
+      }}
     >
-      <div
+      <button
+        type="button"
+        onClick={() => setActiveDropdown(activeDropdown === dropdownId ? null : dropdownId)}
         className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-left text-sm"
         aria-haspopup="listbox"
         aria-expanded={open}
       >
         <span className="mr-2 text-gray-500">{label}</span>
         <span className="text-gray-900">{selected.length ? `${selected.length} selected` : 'All'}</span>
-      </div>
-      {open && (
-        <div className="absolute z-40 mt-1 max-h-52 w-full origin-top overflow-auto rounded-lg border border-gray-200 bg-white p-2 shadow-lg transition-opacity duration-200 ease-out">
+      </button>
+      <div
+        className={['absolute left-0 right-0 top-full z-40 pt-1', open ? '' : 'pointer-events-none'].join(' ')}
+      >
+        <div
+          className={[
+            'max-h-52 w-full origin-top overflow-auto rounded-lg border border-gray-200 bg-white p-2 shadow-lg',
+            'transition-all duration-150 ease-out',
+            open ? 'pointer-events-auto scale-100 opacity-100' : 'scale-95 opacity-0'
+          ].join(' ')}
+        >
           {options.map((o) => (
             <label key={o.id} className="flex cursor-pointer items-center gap-2 py-1 text-sm">
               <input type="checkbox" checked={selected.includes(o.id)} onChange={() => toggle(o.id)} />
@@ -60,7 +84,7 @@ const MultiSelect: React.FC<{
           ))}
           {!options.length && <div className="text-xs text-gray-500">No options</div>}
         </div>
-      )}
+      </div>
     </div>
   );
 };
@@ -75,23 +99,47 @@ const SingleSelectDropdown: React.FC<{
   setActiveDropdown: (key: AssessmentsFilterDropdownKey | null) => void;
 }> = ({ label, options, value, onChange, dropdownId, activeDropdown, setActiveDropdown }) => {
   const open = activeDropdown === dropdownId;
+  const rootRef = useRef<HTMLDivElement>(null);
   const selected = value ? options.find((o) => o.value === value) : undefined;
+
+  useEffect(() => {
+    if (!open) return;
+    const onDocMouseDown = (e: MouseEvent) => {
+      const el = rootRef.current;
+      if (el && !el.contains(e.target as Node)) setActiveDropdown(null);
+    };
+    document.addEventListener('mousedown', onDocMouseDown);
+    return () => document.removeEventListener('mousedown', onDocMouseDown);
+  }, [open, setActiveDropdown]);
+
   return (
     <div
+      ref={rootRef}
       className="relative"
-      onMouseEnter={() => setActiveDropdown(dropdownId)}
-      onMouseLeave={() => setActiveDropdown(null)}
+      onMouseLeave={() => {
+        if (open) setActiveDropdown(null);
+      }}
     >
-      <div
+      <button
+        type="button"
+        onClick={() => setActiveDropdown(activeDropdown === dropdownId ? null : dropdownId)}
         className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-left text-sm"
         aria-haspopup="listbox"
         aria-expanded={open}
       >
         <span className="mr-2 text-gray-500">{label}</span>
         <span className="text-gray-900">{selected ? selected.name : 'All'}</span>
-      </div>
-      {open && (
-        <div className="absolute z-40 mt-1 max-h-52 w-full overflow-auto rounded-lg border border-gray-200 bg-white p-2 shadow-lg transition-opacity duration-200 ease-out">
+      </button>
+      <div
+        className={['absolute left-0 right-0 top-full z-40 pt-1', open ? '' : 'pointer-events-none'].join(' ')}
+      >
+        <div
+          className={[
+            'max-h-52 w-full overflow-auto rounded-lg border border-gray-200 bg-white p-2 shadow-lg',
+            'transition-all duration-150 ease-out',
+            open ? 'pointer-events-auto scale-100 opacity-100' : 'scale-95 opacity-0'
+          ].join(' ')}
+        >
           <button
             type="button"
             className="w-full rounded px-2 py-1.5 text-left text-sm text-gray-900 hover:bg-gray-50"
@@ -119,7 +167,7 @@ const SingleSelectDropdown: React.FC<{
           ))}
           {!options.length && <div className="text-xs text-gray-500">No options</div>}
         </div>
-      )}
+      </div>
     </div>
   );
 };

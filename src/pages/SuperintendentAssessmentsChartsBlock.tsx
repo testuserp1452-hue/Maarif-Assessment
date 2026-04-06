@@ -59,9 +59,9 @@ const SuperintendentAssessmentsChartsBlock: React.FC<Props> = ({ data, onOpenAss
       <div className="grid gap-4 lg:grid-cols-2">
         <div className="su-chart-card p-4">
           <div className="mb-2 text-sm font-semibold text-gray-900">Assessment Performance Comparison</div>
-          <div className="h-72">
+          <div className="h-72 min-w-0">
             {perfData.length ? (
-              <ResponsiveContainer width="100%" height="100%">
+              <ResponsiveContainer width="100%" height={288} minWidth={0}>
                 <BarChart data={perfData} margin={{ top: 8, right: 8, left: 0, bottom: 56 }}>
                   <CartesianGrid stroke={COLORS.grid} vertical={false} />
                   <XAxis dataKey="short" angle={-25} textAnchor="end" height={70} tick={{ fontSize: 10 }} />
@@ -85,9 +85,9 @@ const SuperintendentAssessmentsChartsBlock: React.FC<Props> = ({ data, onOpenAss
 
         <div className="su-chart-card p-4">
           <div className="mb-2 text-sm font-semibold text-gray-900">Assessment Status Distribution</div>
-          <div className="h-72">
+          <div className="h-72 min-w-0">
             {pieData.some((p) => p.value > 0) ? (
-              <ResponsiveContainer width="100%" height="100%">
+              <ResponsiveContainer width="100%" height={288} minWidth={0}>
                 <PieChart>
                   <Tooltip formatter={(v: number, n: string, p: any) => [`${v} (${p.payload.pct}%)`, n]} />
                   <Pie data={pieData} dataKey="value" nameKey="name" innerRadius={56} outerRadius={96} paddingAngle={2}>
@@ -109,9 +109,9 @@ const SuperintendentAssessmentsChartsBlock: React.FC<Props> = ({ data, onOpenAss
         <div className="su-chart-card p-4">
           <div className="mb-2 text-sm font-semibold text-gray-900">Completion Rate Trend</div>
           <p className="mb-2 text-xs text-gray-500">Cumulative share of student slots completed over time.</p>
-          <div className="h-64">
+          <div className="h-64 min-w-0">
             {data.completionTrend.length ? (
-              <ResponsiveContainer width="100%" height="100%">
+              <ResponsiveContainer width="100%" height={256} minWidth={0}>
                 <LineChart data={data.completionTrend}>
                   <CartesianGrid stroke={COLORS.grid} strokeDasharray="3 3" />
                   <XAxis dataKey="label" tick={{ fontSize: 10 }} />
@@ -129,9 +129,9 @@ const SuperintendentAssessmentsChartsBlock: React.FC<Props> = ({ data, onOpenAss
         <div className="su-chart-card p-4">
           <div className="mb-2 text-sm font-semibold text-gray-900">Participation Analysis</div>
           <p className="mb-2 text-xs text-gray-500">Lower bars may indicate engagement risk.</p>
-          <div className="h-64">
+          <div className="h-64 min-w-0">
             {data.participationByAssessment.length ? (
-              <ResponsiveContainer width="100%" height="100%">
+              <ResponsiveContainer width="100%" height={256} minWidth={0}>
                 <BarChart
                   data={data.participationByAssessment.map((r) => ({
                     ...r,

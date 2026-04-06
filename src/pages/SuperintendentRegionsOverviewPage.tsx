@@ -30,18 +30,16 @@ const MultiSelectFilter: React.FC<{
   onToggle: () => void;
   onClose: () => void;
 }> = ({ label, options, selected, onChange, open, onToggle, onClose }) => {
-  const wrapperRef = useRef<HTMLDivElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!open) return;
-    const handleOutside = (event: MouseEvent) => {
-      const target = event.target as Node;
-      if (wrapperRef.current && !wrapperRef.current.contains(target)) {
-        onClose();
-      }
+    const onDocMouseDown = (e: MouseEvent) => {
+      const el = rootRef.current;
+      if (el && !el.contains(e.target as Node)) onClose();
     };
-    document.addEventListener('mousedown', handleOutside);
-    return () => document.removeEventListener('mousedown', handleOutside);
+    document.addEventListener('mousedown', onDocMouseDown);
+    return () => document.removeEventListener('mousedown', onDocMouseDown);
   }, [open, onClose]);
 
   const toggle = (id: number) => {
@@ -50,26 +48,41 @@ const MultiSelectFilter: React.FC<{
   };
 
   return (
-    <div className="relative" ref={wrapperRef}>
+    <div
+      ref={rootRef}
+      className="relative"
+      onMouseLeave={() => {
+        if (open) onClose();
+      }}
+    >
       <button
         type="button"
         onClick={onToggle}
-        className="w-full text-left rounded-lg border border-gray-300 px-3 py-2 text-sm bg-white cursor-pointer select-none"
+        className="w-full cursor-pointer select-none rounded-lg border border-gray-300 bg-white px-3 py-2 text-left text-sm"
       >
-        <span className="text-gray-500 mr-2">{label}</span>
+        <span className="mr-2 text-gray-500">{label}</span>
         <span className="text-gray-800">{selected.length ? `${selected.length} selected` : 'All'}</span>
       </button>
-      {open && (
-        <div className="absolute z-30 mt-1 w-full rounded-lg border border-gray-300 bg-white shadow-lg p-2 max-h-56 overflow-auto">
+      {/* top-full + pt-1 keeps pointer inside this root while moving from button to panel (mt-1 gap was outside the hit target and closed the menu). */}
+      <div
+        className={['absolute left-0 right-0 top-full z-40 pt-1', open ? '' : 'pointer-events-none'].join(' ')}
+      >
+        <div
+          className={[
+            'max-h-56 w-full overflow-auto rounded-lg border border-gray-200 bg-white p-2 shadow-lg',
+            'origin-top transition-all duration-150 ease-out',
+            open ? 'pointer-events-auto scale-100 opacity-100' : 'pointer-events-none scale-95 opacity-0'
+          ].join(' ')}
+        >
           {options.map((o) => (
-            <label key={o.id} className="flex items-center gap-2 text-sm py-1 cursor-pointer">
+            <label key={o.id} className="flex cursor-pointer items-center gap-2 py-1 text-sm">
               <input type="checkbox" checked={selected.includes(o.id)} onChange={() => toggle(o.id)} />
               <span>{o.name}</span>
             </label>
           ))}
-          {!options.length && <div className="text-xs text-gray-500 py-1">No options</div>}
+          {!options.length && <div className="py-1 text-xs text-gray-500">No options</div>}
         </div>
-      )}
+      </div>
     </div>
   );
 };
@@ -725,8 +738,8 @@ const SuperintendentRegionsOverviewPage: React.FC = () => {
           <div className="su-region-focus-head">
             <div className="su-region-focus-title">Region Performance Comparison</div>
           </div>
-          <div className="su-region-focus-body">
-            <ResponsiveContainer width="100%" height="100%">
+          <div className="su-region-focus-body min-w-0">
+            <ResponsiveContainer width="100%" height={260} minWidth={0}>
               <BarChart data={regionPerformance}>
                 <CartesianGrid strokeDasharray="3 3" />
                 <XAxis dataKey="region" />
@@ -748,8 +761,8 @@ const SuperintendentRegionsOverviewPage: React.FC = () => {
           <div className="su-region-focus-head">
             <div className="su-region-focus-title">Region Growth Trend</div>
           </div>
-          <div className="su-region-focus-body">
-            <ResponsiveContainer width="100%" height="100%">
+          <div className="su-region-focus-body min-w-0">
+            <ResponsiveContainer width="100%" height={260} minWidth={0}>
               <LineChart data={regionGrowthTrend}>
                 <CartesianGrid strokeDasharray="3 3" />
                 <XAxis dataKey="x" />
@@ -769,8 +782,8 @@ const SuperintendentRegionsOverviewPage: React.FC = () => {
       <div className="grid gap-3 xl:grid-cols-2 mb-3">
         <div className="su-chart-card su-assigned-region-report p-4 xl:col-span-1">
           <div className="su-report-title mb-2">Subject-wise Assessments Assigned to Regions</div>
-          <div className="h-64">
-            <ResponsiveContainer width="100%" height="100%">
+          <div className="h-64 min-w-0">
+            <ResponsiveContainer width="100%" height={256} minWidth={0}>
               <BarChart data={subjectAssignmentsByRegion} margin={{ top: 18, right: 10, left: 6, bottom: 6 }}>
                 <CartesianGrid vertical={false} stroke="#e8eef6" />
                 <XAxis
@@ -801,8 +814,8 @@ const SuperintendentRegionsOverviewPage: React.FC = () => {
         </div>
         <div className="su-chart-card su-assigned-region-report p-4 xl:col-span-1">
           <div className="su-report-title mb-2">Subject-wise Performance by Region</div>
-          <div className="h-64">
-            <ResponsiveContainer width="100%" height="100%">
+          <div className="h-64 min-w-0">
+            <ResponsiveContainer width="100%" height={256} minWidth={0}>
               <BarChart data={subjectPerformanceByRegion} margin={{ top: 18, right: 10, left: 6, bottom: 6 }}>
                 <CartesianGrid vertical={false} stroke="#e8eef6" />
                 <XAxis
@@ -835,8 +848,8 @@ const SuperintendentRegionsOverviewPage: React.FC = () => {
       <div className="grid gap-3 xl:grid-cols-3 mb-3">
         <div className="su-chart-card su-student-region-report p-4 xl:col-span-1">
           <div className="su-report-title mb-2">Student Distribution by Region</div>
-          <div className="h-64">
-            <ResponsiveContainer width="100%" height="100%">
+          <div className="h-64 min-w-0">
+            <ResponsiveContainer width="100%" height={256} minWidth={0}>
               <BarChart data={studentDistribution} margin={{ top: 18, right: 10, left: 6, bottom: 6 }}>
                 <CartesianGrid vertical={false} stroke="#e8eef6" />
                 <XAxis
@@ -864,8 +877,8 @@ const SuperintendentRegionsOverviewPage: React.FC = () => {
         </div>
         <div className="su-chart-card su-student-region-report su-school-type-report p-4 xl:col-span-1">
           <div className="su-report-title mb-2">School Type Distribution (Region-wise)</div>
-          <div className="h-64">
-            <ResponsiveContainer width="100%" height="100%">
+          <div className="h-64 min-w-0">
+            <ResponsiveContainer width="100%" height={256} minWidth={0}>
               <BarChart data={schoolTypeDistribution.data} margin={{ top: 18, right: 10, left: 6, bottom: 6 }} barCategoryGap="26%" barGap={4}>
                 <CartesianGrid vertical={false} strokeDasharray="4 6" stroke="#e8eef6" />
                 <XAxis dataKey="region" tickLine={false} axisLine={{ stroke: '#c8d3e1' }} tick={{ fill: '#2f4360', fontSize: 12, fontWeight: 600 }} />
@@ -881,8 +894,8 @@ const SuperintendentRegionsOverviewPage: React.FC = () => {
         </div>
         <div className="su-chart-card su-student-region-report p-4 xl:col-span-1">
           <div className="su-report-title mb-2">Completion vs Incompletion (Region-wise)</div>
-          <div className="h-64">
-            <ResponsiveContainer width="100%" height="100%">
+          <div className="h-64 min-w-0">
+            <ResponsiveContainer width="100%" height={256} minWidth={0}>
               <BarChart data={completionIncompletionByRegion} margin={{ top: 18, right: 10, left: 6, bottom: 6 }} barCategoryGap="22%">
                 <CartesianGrid vertical={false} strokeDasharray="4 6" stroke="#e8eef6" />
                 <XAxis dataKey="region" tickLine={false} axisLine={{ stroke: '#c8d3e1' }} tick={{ fill: '#2f4360', fontSize: 11, fontWeight: 600 }} />

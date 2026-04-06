@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   ResponsiveContainer,
   LineChart,
@@ -10,6 +10,8 @@ import {
   CartesianGrid,
   Tooltip,
   Legend,
+  PieChart,
+  Pie,
   Cell
 } from 'recharts';
 import { FileSpreadsheet, Printer, Share2, TrendingDown, TrendingUp } from 'lucide-react';
@@ -50,29 +52,60 @@ type AnalyticsPayload = {
 
 const COLORS = ['#2563eb', '#10b981', '#f59e0b', '#ec4899', '#8b5cf6', '#06b6d4', '#f43f5e', '#84cc16'];
 
+type ActiveDropdown = 'regions' | 'schools' | 'grades' | 'subjects' | null;
+
 const MultiSelect: React.FC<{
+  dropdownKey: Exclude<ActiveDropdown, null>;
+  activeDropdown: ActiveDropdown;
+  setActiveDropdown: React.Dispatch<React.SetStateAction<ActiveDropdown>>;
   label: string;
   options: { id: number; name: string }[];
   selected: number[];
   onChange: (ids: number[]) => void;
-}> = ({ label, options, selected, onChange }) => {
-  const [open, setOpen] = useState(false);
+}> = ({ dropdownKey, activeDropdown, setActiveDropdown, label, options, selected, onChange }) => {
+  const open = activeDropdown === dropdownKey;
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDocMouseDown = (e: MouseEvent) => {
+      const el = rootRef.current;
+      if (el && !el.contains(e.target as Node)) setActiveDropdown(null);
+    };
+    document.addEventListener('mousedown', onDocMouseDown);
+    return () => document.removeEventListener('mousedown', onDocMouseDown);
+  }, [open, setActiveDropdown]);
+
   const toggle = (id: number) => {
     if (selected.includes(id)) onChange(selected.filter((x) => x !== id));
     else onChange([...selected, id]);
   };
   return (
-    <div className="relative">
+    <div
+      ref={rootRef}
+      className="relative"
+      onMouseLeave={() => {
+        if (open) setActiveDropdown(null);
+      }}
+    >
       <button
         type="button"
-        onClick={() => setOpen((o) => !o)}
+        onClick={() => setActiveDropdown((cur) => (cur === dropdownKey ? null : dropdownKey))}
         className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-left text-sm"
       >
         <span className="mr-2 text-gray-500">{label}</span>
         <span className="text-gray-900">{selected.length ? `${selected.length} selected` : 'All'}</span>
       </button>
-      {open && (
-        <div className="absolute z-40 mt-1 max-h-52 w-full overflow-auto rounded-lg border border-gray-200 bg-white p-2 shadow-lg">
+      <div
+        className={['absolute left-0 right-0 top-full z-40 pt-1', open ? '' : 'pointer-events-none'].join(' ')}
+      >
+        <div
+          className={[
+            'w-full rounded-lg border border-gray-200 bg-white p-2 shadow-lg max-h-52 overflow-auto',
+            'origin-top transition-all duration-150 ease-out',
+            open ? 'pointer-events-auto opacity-100 scale-100' : 'opacity-0 scale-95'
+          ].join(' ')}
+        >
           {options.map((o) => (
             <label key={o.id} className="flex cursor-pointer items-center gap-2 py-1 text-sm">
               <input type="checkbox" checked={selected.includes(o.id)} onChange={() => toggle(o.id)} />
@@ -81,7 +114,7 @@ const MultiSelect: React.FC<{
           ))}
           {!options.length && <div className="text-xs text-gray-500">No options</div>}
         </div>
-      )}
+      </div>
     </div>
   );
 };
@@ -101,6 +134,164 @@ function mergeTrendLines(lines: TrendLine[], maxSeries = 8): { rows: Record<stri
     return row;
   });
   return { rows, keys };
+}
+
+type DistributionPieDatum = {
+  name: string;
+  value: number;
+  color: string;
+  tooltipBg: string;
+  pct: number;
+};
+
+const DIST_STACK_COLORS = {
+  high: '#26B9B1',
+  average: '#62D2F9',
+  belowAvg: '#8ECAE6',
+  low: '#E6E6E6'
+} as const;
+
+const DIST_LEGEND_ITEMS = [
+  { name: '80–100%', color: DIST_STACK_COLORS.high },
+  { name: '60–80%', color: DIST_STACK_COLORS.average },
+  { name: '40–60%', color: DIST_STACK_COLORS.belowAvg },
+  { name: '0–40%', color: DIST_STACK_COLORS.low }
+] as const;
+
+function buildDistributionPieData(rows: DistRow[]): DistributionPieDatum[] {
+  if (!rows.length) return [];
+
+  const bandDefs: {
+    name: string;
+    color: string;
+    tooltipBg: string;
+  }[] = [
+    { name: '80–100%', color: DIST_STACK_COLORS.high, tooltipBg: '#E0F7F6' },
+    { name: '60–80%', color: DIST_STACK_COLORS.average, tooltipBg: '#E3F5FE' },
+    { name: '40–60%', color: DIST_STACK_COLORS.belowAvg, tooltipBg: '#E8F4FA' },
+    { name: '0–40%', color: DIST_STACK_COLORS.low, tooltipBg: '#F2F2F2' }
+  ];
+
+  let nHigh = 0;
+  let nAvg = 0;
+  let nBelow = 0;
+  let nLow = 0;
+  let totalAttempts = 0;
+  for (const r of rows) {
+    const n = r.totalN;
+    if (n == null || n <= 0) continue;
+    totalAttempts += n;
+    nHigh += (Number(r.high) / 100) * n;
+    nAvg += (Number(r.average) / 100) * n;
+    nBelow += (Number(r.belowAvg) / 100) * n;
+    nLow += (Number(r.low) / 100) * n;
+  }
+
+  const counts = [nHigh, nAvg, nBelow, nLow];
+
+  if (totalAttempts > 0) {
+    return bandDefs
+      .map((b, i) => {
+        const value = counts[i];
+        return {
+          name: b.name,
+          value,
+          color: b.color,
+          tooltipBg: b.tooltipBg,
+          pct: (value / totalAttempts) * 100
+        };
+      })
+      .filter((d) => d.value > 0.0001);
+  }
+
+  const m = rows.length;
+  const meanPct = (key: keyof Pick<DistRow, 'high' | 'average' | 'belowAvg' | 'low'>) =>
+    rows.reduce((s, r) => s + Number(r[key]), 0) / m;
+  const pHigh = meanPct('high');
+  const pAvg = meanPct('average');
+  const pBelow = meanPct('belowAvg');
+  const pLow = meanPct('low');
+  const synth = [pHigh, pAvg, pBelow, pLow];
+
+  return bandDefs
+    .map((b, i) => ({
+      name: b.name,
+      value: synth[i],
+      color: b.color,
+      tooltipBg: b.tooltipBg,
+      pct: synth[i]
+    }))
+    .filter((d) => d.value > 0.0001);
+}
+
+function formatDistributionCount(n: number): string {
+  return Math.round(n).toLocaleString('en-US');
+}
+
+function distRowForSchoolOrEmpty(id: number, displayName: string, apiRows: DistRow[]): DistRow {
+  const found = apiRows.find((r) => r.id === id);
+  if (found) return found;
+  return { id, name: displayName, low: 0, belowAvg: 0, average: 0, high: 0, totalN: 0 };
+}
+
+function DistributionPieTooltip({
+  active,
+  payload
+}: {
+  active?: boolean;
+  payload?: { payload?: DistributionPieDatum; value?: number }[];
+}) {
+  if (!active || !payload?.length) return null;
+  const item = payload[0].payload;
+  if (!item) return null;
+  const val = typeof item.value === 'number' ? item.value : Number(payload[0].value ?? 0);
+  const bg = item.tooltipBg;
+  return (
+    <div className="pointer-events-none flex flex-col items-center">
+      <div
+        className="rounded-lg px-3 py-2 text-sm font-semibold text-gray-800 shadow-sm"
+        style={{ backgroundColor: bg }}
+      >
+        {formatDistributionCount(val)}
+        <div className="mt-0.5 text-center text-xs font-normal text-gray-600">{item.pct.toFixed(1)}%</div>
+      </div>
+      <div
+        className="h-0 w-0 border-x-[7px] border-t-[8px] border-x-transparent"
+        style={{ borderTopColor: bg }}
+      />
+    </div>
+  );
+}
+
+function DistributionPieChartView({ pieData, heightPx = 288 }: { pieData: DistributionPieDatum[]; heightPx?: number }) {
+  if (!pieData.length) {
+    return (
+      <div className="flex h-full min-h-[180px] items-center justify-center text-xs text-gray-500">No band data for this school.</div>
+    );
+  }
+  return (
+    <ResponsiveContainer width="100%" height={heightPx} minWidth={0}>
+      <PieChart margin={{ top: 8, right: 8, bottom: 8, left: 8 }}>
+        <Pie
+          data={pieData}
+          dataKey="value"
+          nameKey="name"
+          cx="50%"
+          cy="50%"
+          innerRadius={0}
+          outerRadius="78%"
+          paddingAngle={2}
+          stroke="#ffffff"
+          strokeWidth={2}
+        >
+          {pieData.map((d) => (
+            <Cell key={d.name} fill={d.color} stroke="#ffffff" />
+          ))}
+        </Pie>
+        <Tooltip content={<DistributionPieTooltip />} />
+      </PieChart>
+    </ResponsiveContainer>
+  );
 }
 
 function mergeGrowthLines(
@@ -149,10 +340,13 @@ const SuperintendentStudentPerformanceTab: React.FC = () => {
   const [assignmentId, setAssignmentId] = useState('');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
+  const [activeDropdown, setActiveDropdown] = useState<ActiveDropdown>(null);
 
   const [trendMode, setTrendMode] = useState<'region' | 'school'>('region');
   const [comparisonDimension, setComparisonDimension] = useState<'region' | 'school' | 'grade' | 'subject'>('region');
   const [distributionMode, setDistributionMode] = useState<'region' | 'school'>('region');
+  const [distCompareSchoolAId, setDistCompareSchoolAId] = useState<number | null>(null);
+  const [distCompareSchoolBId, setDistCompareSchoolBId] = useState<number | null>(null);
   const [growthMode, setGrowthMode] = useState<'region' | 'school'>('region');
 
   const [customDim1, setCustomDim1] = useState<'region' | 'school' | 'grade' | 'subject'>('region');
@@ -249,8 +443,61 @@ const SuperintendentStudentPerformanceTab: React.FC = () => {
   const trendMerged = useMemo(() => mergeTrendLines(trendLines, 8), [trendLines]);
 
   const comparisonRows = data?.performanceComparison[comparisonDimension] ?? [];
+  const comparisonChartId = useId().replace(/:/g, '');
 
   const distRows = distributionMode === 'region' ? data?.distribution.byRegion ?? [] : data?.distribution.bySchool ?? [];
+  const distributionPieData = useMemo(() => buildDistributionPieData(distRows), [distRows]);
+
+  const schoolDistRows = data?.distribution.bySchool ?? [];
+  const distSchoolResolvedA = useMemo(() => {
+    if (distCompareSchoolAId != null && schoolOptions.some((s) => s.id === distCompareSchoolAId)) {
+      return distCompareSchoolAId;
+    }
+    return schoolOptions[0]?.id ?? null;
+  }, [distCompareSchoolAId, schoolOptions]);
+
+  const distSchoolResolvedB = useMemo(() => {
+    if (distCompareSchoolBId != null && schoolOptions.some((s) => s.id === distCompareSchoolBId)) {
+      return distCompareSchoolBId;
+    }
+    const first = schoolOptions[0]?.id ?? null;
+    const second = schoolOptions.find((s) => s.id !== first)?.id ?? first;
+    return second;
+  }, [distCompareSchoolBId, schoolOptions]);
+
+  const distRowA = useMemo(() => {
+    if (distSchoolResolvedA == null) return undefined;
+    const label = schoolOptions.find((s) => s.id === distSchoolResolvedA)?.name ?? `School ${distSchoolResolvedA}`;
+    return distRowForSchoolOrEmpty(distSchoolResolvedA, label, schoolDistRows);
+  }, [distSchoolResolvedA, schoolOptions, schoolDistRows]);
+
+  const distRowB = useMemo(() => {
+    if (distSchoolResolvedB == null) return undefined;
+    const label = schoolOptions.find((s) => s.id === distSchoolResolvedB)?.name ?? `School ${distSchoolResolvedB}`;
+    return distRowForSchoolOrEmpty(distSchoolResolvedB, label, schoolDistRows);
+  }, [distSchoolResolvedB, schoolOptions, schoolDistRows]);
+
+  const distSchoolStackA = useMemo(
+    () => (distRowA ? [{ name: distRowA.name, high: distRowA.high, average: distRowA.average, belowAvg: distRowA.belowAvg, low: distRowA.low }] : []),
+    [distRowA]
+  );
+  const distSchoolStackB = useMemo(
+    () => (distRowB ? [{ name: distRowB.name, high: distRowB.high, average: distRowB.average, belowAvg: distRowB.belowAvg, low: distRowB.low }] : []),
+    [distRowB]
+  );
+
+  const distTwoSchoolCompareRows = useMemo(() => {
+    if (!distRowA || !distRowB) return [];
+    return [
+      { band: '80–100%', s1: distRowA.high, s2: distRowB.high },
+      { band: '60–80%', s1: distRowA.average, s2: distRowB.average },
+      { band: '40–60%', s1: distRowA.belowAvg, s2: distRowB.belowAvg },
+      { band: '0–40%', s1: distRowA.low, s2: distRowB.low }
+    ];
+  }, [distRowA, distRowB]);
+
+  const distributionPieDataA = useMemo(() => (distRowA ? buildDistributionPieData([distRowA]) : []), [distRowA]);
+  const distributionPieDataB = useMemo(() => (distRowB ? buildDistributionPieData([distRowB]) : []), [distRowB]);
 
   const growthSeries = growthMode === 'region' ? data?.growthComparison.byRegion ?? [] : data?.growthComparison.bySchool ?? [];
   const growthMerged = useMemo(() => mergeGrowthLines(growthSeries, 8), [growthSeries]);
@@ -308,8 +555,6 @@ const SuperintendentStudentPerformanceTab: React.FC = () => {
     setComparisonDimension('grade');
   };
 
-  const segColors = { low: '#94a3b8', belowAvg: '#fbbf24', average: '#3b82f6', high: '#10b981' };
-
   return (
     <div className="min-w-0 space-y-6 print:block">
         <div className="su-surface no-print flex flex-wrap items-center justify-between gap-3 p-4">
@@ -344,15 +589,52 @@ const SuperintendentStudentPerformanceTab: React.FC = () => {
         </div>
 
         <div className="su-surface grid gap-3 p-4 lg:grid-cols-2 xl:grid-cols-3">
-          <MultiSelect label="Regions" options={regionOptions} selected={regionIds} onChange={setRegionIds} />
-          <MultiSelect label="Schools" options={schoolOptions} selected={schoolIds} onChange={setSchoolIds} />
-          <MultiSelect label="Grades" options={gradeOptions} selected={gradeIds} onChange={setGradeIds} />
-          <MultiSelect label="Subjects" options={subjectOptions} selected={subjectIds} onChange={setSubjectIds} />
+          <MultiSelect
+            dropdownKey="regions"
+            activeDropdown={activeDropdown}
+            setActiveDropdown={setActiveDropdown}
+            label="Regions"
+            options={regionOptions}
+            selected={regionIds}
+            onChange={(ids) => {
+              setRegionIds(ids);
+              setSchoolIds([]);
+            }}
+          />
+          <MultiSelect
+            dropdownKey="schools"
+            activeDropdown={activeDropdown}
+            setActiveDropdown={setActiveDropdown}
+            label="Schools"
+            options={schoolOptions}
+            selected={schoolIds}
+            onChange={setSchoolIds}
+          />
+          <MultiSelect
+            dropdownKey="grades"
+            activeDropdown={activeDropdown}
+            setActiveDropdown={setActiveDropdown}
+            label="Grades"
+            options={gradeOptions}
+            selected={gradeIds}
+            onChange={setGradeIds}
+          />
+          <MultiSelect
+            dropdownKey="subjects"
+            activeDropdown={activeDropdown}
+            setActiveDropdown={setActiveDropdown}
+            label="Subjects"
+            options={subjectOptions}
+            selected={subjectIds}
+            onChange={setSubjectIds}
+          />
           <div>
             <div className="mb-1 text-[11px] text-gray-500">Assessment</div>
             <select
               className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
               value={assignmentId}
+              onFocus={() => setActiveDropdown(null)}
+              onMouseDown={() => setActiveDropdown(null)}
               onChange={(e) => setAssignmentId(e.target.value)}
             >
               <option value="">All assessments</option>
@@ -370,6 +652,8 @@ const SuperintendentStudentPerformanceTab: React.FC = () => {
                 type="date"
                 className="w-full rounded-lg border border-gray-300 px-2 py-2 text-sm"
                 value={startDate}
+                onFocus={() => setActiveDropdown(null)}
+                onMouseDown={() => setActiveDropdown(null)}
                 onChange={(e) => setStartDate(e.target.value)}
               />
             </div>
@@ -379,6 +663,8 @@ const SuperintendentStudentPerformanceTab: React.FC = () => {
                 type="date"
                 className="w-full rounded-lg border border-gray-300 px-2 py-2 text-sm"
                 value={endDate}
+                onFocus={() => setActiveDropdown(null)}
+                onMouseDown={() => setActiveDropdown(null)}
                 onChange={(e) => setEndDate(e.target.value)}
               />
             </div>
@@ -413,9 +699,11 @@ const SuperintendentStudentPerformanceTab: React.FC = () => {
                   </button>
                 </div>
               </div>
-              <div className="h-80">
+
+              
+              <div className="h-80 min-w-0">
                 {trendMerged.rows.length ? (
-                  <ResponsiveContainer width="100%" height="100%">
+                  <ResponsiveContainer width="100%" height={320} minWidth={0}>
                     <LineChart data={trendMerged.rows} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
                       <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
                       <XAxis dataKey="dateLabel" tick={{ fontSize: 10 }} />
@@ -455,12 +743,18 @@ const SuperintendentStudentPerformanceTab: React.FC = () => {
                   <option value="subject">Subject-wise</option>
                 </select>
               </div>
-              <div className="h-80">
+              <div
+                className="relative h-80 min-w-0 overflow-hidden rounded-xl bg-gradient-to-b from-sky-50/90 via-white to-slate-50/70 ring-1 ring-slate-200/80"
+                style={{
+                  backgroundImage:
+                    'radial-gradient(ellipse 85% 55% at 50% 88%, rgba(56, 189, 248, 0.12) 0%, transparent 52%), radial-gradient(circle at 50% 42%, rgba(148, 163, 184, 0.07) 0%, transparent 45%)'
+                }}
+              >
                 {comparisonRows.length ? (
-                  <ResponsiveContainer width="100%" height="100%">
+                  <ResponsiveContainer width="100%" height={320} minWidth={0}>
                     <BarChart
                       data={comparisonRows.slice(0, 24)}
-                      margin={{ bottom: comparisonDimension === 'school' ? 64 : 32 }}
+                      margin={{ top: 14, right: 14, left: 0, bottom: comparisonDimension === 'school' ? 64 : 32 }}
                       onClick={(state: any) => {
                         const p = state?.activePayload?.[0]?.payload;
                         if (!p) return;
@@ -468,22 +762,52 @@ const SuperintendentStudentPerformanceTab: React.FC = () => {
                         if (comparisonDimension === 'school') onBarClickSchool(p.id);
                       }}
                     >
-                      <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
+                      <defs>
+                        <linearGradient id={`perfCmp-bar-${comparisonChartId}`} x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="0%" stopColor="#7dd3fc" stopOpacity={0.95} />
+                          <stop offset="100%" stopColor="#38bdf8" stopOpacity={0.28} />
+                        </linearGradient>
+                      </defs>
+                      <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
                       <XAxis
                         dataKey="name"
-                        tick={{ fontSize: 10 }}
+                        tick={{ fontSize: 10, fill: '#64748b' }}
+                        axisLine={{ stroke: '#cbd5e1' }}
+                        tickLine={{ stroke: '#cbd5e1' }}
                         interval={0}
                         angle={comparisonDimension === 'school' ? -35 : 0}
                         textAnchor={comparisonDimension === 'school' ? 'end' : 'middle'}
                         height={comparisonDimension === 'school' ? 70 : 36}
                       />
-                      <YAxis domain={[0, 100]} tick={{ fontSize: 11 }} />
-                      <Tooltip formatter={(v: number) => [`${Number(v).toFixed(1)}%`, 'Avg']} />
-                      <Bar dataKey="avgScorePct" radius={[4, 4, 0, 0]} cursor="pointer">
-                        {comparisonRows.slice(0, 24).map((_, i) => (
-                          <Cell key={i} fill={COLORS[i % COLORS.length]} />
-                        ))}
-                      </Bar>
+                      <YAxis
+                        domain={[0, 100]}
+                        tick={{ fontSize: 11, fill: '#64748b' }}
+                        axisLine={{ stroke: '#cbd5e1' }}
+                        tickLine={{ stroke: '#cbd5e1' }}
+                      />
+                      <Tooltip
+                        content={({ active, payload, label }) => {
+                          if (!active || !payload?.[0]) return null;
+                          const row = payload[0].payload as CmpRow;
+                          const v = row?.avgScorePct;
+                          return (
+                            <div className="rounded-lg border border-slate-200 bg-white/95 px-2.5 py-2 text-xs shadow-md backdrop-blur-sm">
+                              <div className="font-semibold text-slate-900">{label}</div>
+                              <div className="mt-0.5 text-slate-600">
+                                {v != null ? `${Number(v).toFixed(1)}%` : '—'}{' '}
+                                <span className="text-slate-400">Avg</span>
+                              </div>
+                            </div>
+                          );
+                        }}
+                      />
+                      <Bar
+                        dataKey="avgScorePct"
+                        fill={`url(#perfCmp-bar-${comparisonChartId})`}
+                        radius={[10, 10, 0, 0]}
+                        maxBarSize={48}
+                        cursor="pointer"
+                      />
                     </BarChart>
                   </ResponsiveContainer>
                 ) : (
@@ -496,56 +820,208 @@ const SuperintendentStudentPerformanceTab: React.FC = () => {
             </section>
 
             <div className="grid gap-4 lg:grid-cols-2">
-              <section className="su-chart-card p-4">
-                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="text-sm font-semibold text-gray-900">Performance Distribution by Segment</h3>
-                  <div className="flex gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setDistributionMode('region')}
-                      className={`rounded-md px-2 py-1 text-xs ${
-                        distributionMode === 'region' ? 'bg-indigo-600 text-white' : 'bg-gray-100'
-                      }`}
-                    >
-                      Region
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setDistributionMode('school')}
-                      className={`rounded-md px-2 py-1 text-xs ${
-                        distributionMode === 'school' ? 'bg-indigo-600 text-white' : 'bg-gray-100'
-                      }`}
-                    >
-                      School
-                    </button>
+              <section className={`su-chart-card p-4 ${distributionMode === 'school' ? 'lg:col-span-2' : ''}`}>
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+                  <h3 className="text-xs font-bold uppercase tracking-wide text-indigo-900">Performance distribution</h3>
+                  <div className="flex flex-wrap items-center justify-end gap-x-4 gap-y-2">
+                    {(distributionMode === 'region' ? distributionPieData.length > 0 : schoolOptions.length > 0) && (
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                        {(distributionMode === 'region' ? distributionPieData : [...DIST_LEGEND_ITEMS]).map((d) => (
+                          <span key={d.name} className="inline-flex items-center gap-1.5 text-xs text-gray-700">
+                            <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: d.color }} />
+                            {d.name}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setDistributionMode('region')}
+                        className={`rounded-md px-2 py-1 text-xs ${
+                          distributionMode === 'region' ? 'bg-indigo-600 text-white' : 'bg-gray-100'
+                        }`}
+                      >
+                        Region
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDistributionMode('school')}
+                        className={`rounded-md border px-2 py-1 text-xs ${
+                          distributionMode === 'school' ? 'border-indigo-700 bg-indigo-600 text-white' : 'border-transparent bg-gray-100'
+                        }`}
+                      >
+                        School
+                      </button>
+                    </div>
                   </div>
                 </div>
-                <div className="h-72">
-                  {distRows.length ? (
-                    <ResponsiveContainer width="100%" height="100%">
-                      <BarChart data={distRows.slice(0, 16)} layout="vertical" margin={{ left: 8, right: 8 }}>
-                        <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#e5e7eb" />
-                        <XAxis type="number" domain={[0, 100]} tick={{ fontSize: 10 }} />
-                        <YAxis type="category" dataKey="name" width={100} tick={{ fontSize: 9 }} />
-                        <Tooltip />
-                        <Bar dataKey="high" stackId="a" fill={segColors.high} name="80–100%" />
-                        <Bar dataKey="average" stackId="a" fill={segColors.average} name="60–80%" />
-                        <Bar dataKey="belowAvg" stackId="a" fill={segColors.belowAvg} name="40–60%" />
-                        <Bar dataKey="low" stackId="a" fill={segColors.low} name="0–40%" />
-                      </BarChart>
-                    </ResponsiveContainer>
-                  ) : (
-                    <div className="flex h-full items-center justify-center text-sm text-gray-500">No distribution data.</div>
-                  )}
-                </div>
-                <p className="mt-1 text-xs text-gray-500">Stacked segments show % of scored attempts in each band (RIT → % scale).</p>
+
+                {distributionMode === 'school' ? (
+                  <div className="space-y-5">
+                    {schoolOptions.length ? (
+                      <>
+                        <div className="flex flex-wrap items-end gap-4">
+                          <label className="flex min-w-[10rem] flex-col gap-1 text-xs font-medium text-gray-600">
+                            School A
+                            <select
+                              className="rounded-md border border-gray-300 bg-white px-2 py-1.5 text-sm text-gray-900"
+                              value={distSchoolResolvedA ?? ''}
+                              onChange={(e) => setDistCompareSchoolAId(Number(e.target.value))}
+                            >
+                              {schoolOptions.map((s) => (
+                                <option key={s.id} value={s.id}>
+                                  {s.name}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                          <label className="flex min-w-[10rem] flex-col gap-1 text-xs font-medium text-gray-600">
+                            School B
+                            <select
+                              className="rounded-md border border-gray-300 bg-white px-2 py-1.5 text-sm text-gray-900"
+                              value={distSchoolResolvedB ?? ''}
+                              onChange={(e) => setDistCompareSchoolBId(Number(e.target.value))}
+                            >
+                              {schoolOptions.map((s) => (
+                                <option key={s.id} value={s.id}>
+                                  {s.name}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                        </div>
+
+                        <div className="grid gap-4 md:grid-cols-2">
+                          <div className="rounded-lg border border-gray-100 bg-gray-50/50 p-2">
+                            <p className="mb-1 text-center text-xs font-semibold text-gray-800">{distRowA?.name ?? 'School A'}</p>
+                            <div className="h-52 min-w-0">
+                              {distSchoolStackA.length ? (
+                                <ResponsiveContainer width="100%" height={208} minWidth={0}>
+                                  <BarChart data={distSchoolStackA} layout="vertical" margin={{ left: 4, right: 12, top: 4, bottom: 4 }}>
+                                    <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#e5e7eb" />
+                                    <XAxis type="number" domain={[0, 100]} tick={{ fontSize: 10 }} />
+                                    <YAxis type="category" dataKey="name" width={88} tick={{ fontSize: 9 }} />
+                                    <Tooltip formatter={(v) => [`${Number(v ?? 0).toFixed(1)}%`, '']} />
+                                    <Bar dataKey="high" stackId="a" fill={DIST_STACK_COLORS.high} name="80–100%" />
+                                    <Bar dataKey="average" stackId="a" fill={DIST_STACK_COLORS.average} name="60–80%" />
+                                    <Bar dataKey="belowAvg" stackId="a" fill={DIST_STACK_COLORS.belowAvg} name="40–60%" />
+                                    <Bar dataKey="low" stackId="a" fill={DIST_STACK_COLORS.low} name="0–40%" />
+                                  </BarChart>
+                                </ResponsiveContainer>
+                              ) : (
+                                <div className="flex h-full items-center justify-center text-xs text-gray-500">No data.</div>
+                              )}
+                            </div>
+                          </div>
+                          <div className="rounded-lg border border-gray-100 bg-gray-50/50 p-2">
+                            <p className="mb-1 text-center text-xs font-semibold text-gray-800">{distRowB?.name ?? 'School B'}</p>
+                            <div className="h-52 min-w-0">
+                              {distSchoolStackB.length ? (
+                                <ResponsiveContainer width="100%" height={208} minWidth={0}>
+                                  <BarChart data={distSchoolStackB} layout="vertical" margin={{ left: 4, right: 12, top: 4, bottom: 4 }}>
+                                    <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#e5e7eb" />
+                                    <XAxis type="number" domain={[0, 100]} tick={{ fontSize: 10 }} />
+                                    <YAxis type="category" dataKey="name" width={88} tick={{ fontSize: 9 }} />
+                                    <Tooltip formatter={(v) => [`${Number(v ?? 0).toFixed(1)}%`, '']} />
+                                    <Bar dataKey="high" stackId="a" fill={DIST_STACK_COLORS.high} name="80–100%" />
+                                    <Bar dataKey="average" stackId="a" fill={DIST_STACK_COLORS.average} name="60–80%" />
+                                    <Bar dataKey="belowAvg" stackId="a" fill={DIST_STACK_COLORS.belowAvg} name="40–60%" />
+                                    <Bar dataKey="low" stackId="a" fill={DIST_STACK_COLORS.low} name="0–40%" />
+                                  </BarChart>
+                                </ResponsiveContainer>
+                              ) : (
+                                <div className="flex h-full items-center justify-center text-xs text-gray-500">No data.</div>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="rounded-lg border border-gray-100 p-2">
+                          <h4 className="mb-2 text-xs font-bold uppercase tracking-wide text-gray-600">Compare two schools</h4>
+                          <div className="h-64 min-w-0">
+                            {distTwoSchoolCompareRows.length ? (
+                              <ResponsiveContainer width="100%" height={256} minWidth={0}>
+                                <BarChart data={distTwoSchoolCompareRows} margin={{ bottom: 8, top: 8 }}>
+                                  <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
+                                  <XAxis dataKey="band" tick={{ fontSize: 10 }} />
+                                  <YAxis domain={[0, 100]} tick={{ fontSize: 10 }} />
+                                  <Tooltip formatter={(v) => [`${Number(v ?? 0).toFixed(1)}%`, 'Share']} />
+                                  <Legend wrapperStyle={{ fontSize: 11 }} />
+                                  <Bar
+                                    dataKey="s1"
+                                    name={distRowA?.name ?? 'School A'}
+                                    fill="#4f46e5"
+                                    radius={[4, 4, 0, 0]}
+                                    maxBarSize={36}
+                                  />
+                                  <Bar
+                                    dataKey="s2"
+                                    name={distRowB?.name ?? 'School B'}
+                                    fill="#0891b2"
+                                    radius={[4, 4, 0, 0]}
+                                    maxBarSize={36}
+                                  />
+                                </BarChart>
+                              </ResponsiveContainer>
+                            ) : (
+                              <div className="flex h-full items-center justify-center text-sm text-gray-500">Select two schools to compare.</div>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="grid gap-4 md:grid-cols-2">
+                          <div className="rounded-lg border border-gray-100 p-2">
+                            <p className="mb-2 text-center text-xs font-semibold text-gray-800">{distRowA?.name ?? 'School A'}</p>
+                            <div className="h-56 min-w-0">
+                              <DistributionPieChartView pieData={distributionPieDataA} heightPx={224} />
+                            </div>
+                          </div>
+                          <div className="rounded-lg border border-gray-100 p-2">
+                            <p className="mb-2 text-center text-xs font-semibold text-gray-800">{distRowB?.name ?? 'School B'}</p>
+                            <div className="h-56 min-w-0">
+                              <DistributionPieChartView pieData={distributionPieDataB} heightPx={224} />
+                            </div>
+                          </div>
+                        </div>
+                      </>
+                    ) : (
+                      <div className="flex min-h-[200px] items-center justify-center text-sm text-gray-500">
+                        No schools in your scope. Adjust region filters or permissions.
+                      </div>
+                    )}
+                    <p className="text-xs text-gray-500">
+                      School lists come from your region scope (same as filters above). If a school has no scored attempts for the current
+                      filters, charts show empty bands. Stacked bars and pies use each school&apos;s band mix; comparison uses % of scored
+                      attempts per band.
+                    </p>
+                  </div>
+                ) : (
+                  <>
+                    <div className="h-72 min-w-0">
+                      {distributionPieData.length ? (
+                        <DistributionPieChartView pieData={distributionPieData} heightPx={288} />
+                      ) : distRows.length ? (
+                        <div className="flex h-full items-center justify-center text-sm text-gray-500">
+                          No scored attempts in distribution bands for this view.
+                        </div>
+                      ) : (
+                        <div className="flex h-full items-center justify-center text-sm text-gray-500">No distribution data.</div>
+                      )}
+                    </div>
+                    <p className="mt-1 text-xs text-gray-500">
+                      Pie shows estimated scored attempts per band (weighted by sample size per region); tooltip shows count and share of
+                      total.
+                    </p>
+                  </>
+                )}
               </section>
 
               <section className="su-chart-card p-4">
                 <h3 className="mb-3 text-sm font-semibold text-gray-900">Grade-wise Performance Analysis</h3>
-                <div className="h-72">
+                <div className="h-72 min-w-0">
                   {(data.gradeWise || []).length ? (
-                    <ResponsiveContainer width="100%" height="100%">
+                    <ResponsiveContainer width="100%" height={288} minWidth={0}>
                       <BarChart data={data.gradeWise} margin={{ bottom: 8 }}>
                         <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
                         <XAxis dataKey="gradeName" tick={{ fontSize: 10 }} />
@@ -630,9 +1106,9 @@ const SuperintendentStudentPerformanceTab: React.FC = () => {
                 </div>
               </div>
               <p className="mb-2 text-xs text-gray-500">Month-over-month % change in average score (first month = 0).</p>
-              <div className="h-72">
+              <div className="h-72 min-w-0">
                 {growthMerged.rows.length ? (
-                  <ResponsiveContainer width="100%" height="100%">
+                  <ResponsiveContainer width="100%" height={288} minWidth={0}>
                     <LineChart data={growthMerged.rows}>
                       <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
                       <XAxis dataKey="label" tick={{ fontSize: 10 }} />
@@ -681,9 +1157,9 @@ const SuperintendentStudentPerformanceTab: React.FC = () => {
                   </select>
                 </div>
               </div>
-              <div className="h-64">
+              <div className="h-64 min-w-0">
                 {data.customComparison?.length ? (
-                  <ResponsiveContainer width="100%" height="100%">
+                  <ResponsiveContainer width="100%" height={256} minWidth={0}>
                     <BarChart
                       data={data.customComparison.slice(0, 30).map((r) => ({
                         label: r.dim2Label ? `${r.dim1Label} / ${r.dim2Label}` : r.dim1Label,

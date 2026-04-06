@@ -42,25 +42,29 @@ function StudentDistBarShape(props: any) {
   return <Rectangle x={x} y={y} width={w} height={height} fill={fill} radius={[0, r, r, 0]} />;
 }
 
+type OpenMultiFilter = 'region' | 'school' | 'grade' | null;
+
 const MultiSelectFilter: React.FC<{
+  dropdownKey: Exclude<OpenMultiFilter, null>;
+  activeDropdown: OpenMultiFilter;
+  setActiveDropdown: React.Dispatch<React.SetStateAction<OpenMultiFilter>>;
   label: string;
   options: Option[];
   selected: number[];
   onChange: (ids: number[]) => void;
-  open: boolean;
-  onToggle: () => void;
-  onClose: () => void;
-}> = ({ label, options, selected, onChange, open, onToggle, onClose }) => {
-  const wrapperRef = useRef<HTMLDivElement>(null);
+}> = ({ dropdownKey, activeDropdown, setActiveDropdown, label, options, selected, onChange }) => {
+  const open = activeDropdown === dropdownKey;
+  const rootRef = useRef<HTMLDivElement>(null);
+
   useEffect(() => {
     if (!open) return;
-    const onDoc = (e: MouseEvent) => {
-      const target = e.target as Node;
-      if (wrapperRef.current && !wrapperRef.current.contains(target)) onClose();
+    const onDocMouseDown = (e: MouseEvent) => {
+      const el = rootRef.current;
+      if (el && !el.contains(e.target as Node)) setActiveDropdown(null);
     };
-    document.addEventListener('mousedown', onDoc);
-    return () => document.removeEventListener('mousedown', onDoc);
-  }, [open, onClose]);
+    document.addEventListener('mousedown', onDocMouseDown);
+    return () => document.removeEventListener('mousedown', onDocMouseDown);
+  }, [open, setActiveDropdown]);
 
   const toggle = (id: number) => {
     if (selected.includes(id)) onChange(selected.filter((v) => v !== id));
@@ -68,22 +72,39 @@ const MultiSelectFilter: React.FC<{
   };
 
   return (
-    <div className="relative" ref={wrapperRef}>
-      <button type="button" onClick={onToggle} className="w-full text-left rounded-lg border border-gray-300 px-3 py-2 text-sm bg-white">
+    <div
+      ref={rootRef}
+      className="relative"
+      onMouseLeave={() => {
+        if (open) setActiveDropdown(null);
+      }}
+    >
+      <button
+        type="button"
+        onClick={() => setActiveDropdown((cur) => (cur === dropdownKey ? null : dropdownKey))}
+        className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-left text-sm"
+      >
         <span className="text-gray-500 mr-2">{label}</span>
         <span className="text-gray-800">{selected.length ? `${selected.length} selected` : 'All'}</span>
       </button>
-      {open && (
-        <div className="absolute z-20 mt-1 w-full rounded-lg border border-gray-300 bg-white shadow-lg p-2 max-h-56 overflow-auto">
+      {/* pt-1 keeps pointer inside root while moving from button to panel (mt-1 gap was outside hit target). */}
+      <div className={['absolute left-0 right-0 top-full z-20 pt-1', open ? '' : 'pointer-events-none'].join(' ')}>
+        <div
+          className={[
+            'w-full rounded-lg border border-gray-300 bg-white p-2 shadow-lg max-h-56 overflow-auto',
+            'origin-top transition-all duration-150 ease-out',
+            open ? 'pointer-events-auto opacity-100 scale-100' : 'opacity-0 scale-95'
+          ].join(' ')}
+        >
           {options.map((o) => (
-            <label key={o.id} className="flex items-center gap-2 text-sm py-1 cursor-pointer">
+            <label key={o.id} className="flex cursor-pointer items-center gap-2 py-1 text-sm">
               <input type="checkbox" checked={selected.includes(o.id)} onChange={() => toggle(o.id)} />
               <span>{o.name}</span>
             </label>
           ))}
           {!options.length && <div className="text-xs text-gray-500">No options</div>}
         </div>
-      )}
+      </div>
     </div>
   );
 };
@@ -108,7 +129,7 @@ const SuperintendentSchoolsPage: React.FC = () => {
   const navigate = useNavigate();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [openFilter, setOpenFilter] = useState<'region' | 'school' | 'grade' | null>(null);
+  const [openMultiFilter, setOpenMultiFilter] = useState<OpenMultiFilter>(null);
 
   const [regions, setRegions] = useState<any[]>([]);
   const [schools, setSchools] = useState<any[]>([]);
@@ -369,6 +390,11 @@ const SuperintendentSchoolsPage: React.FC = () => {
     });
   }, [schoolMetrics]);
 
+  const studentDistributionChartHeight = useMemo(
+    () => Math.min(520, Math.max(280, studentDistributionChartData.length * 36 + 48)),
+    [studentDistributionChartData]
+  );
+
   const topSchools = useMemo(() => [...schoolMetrics].sort((a, b) => b.avg - a.avg).slice(0, 5), [schoolMetrics]);
   const lowSchools = useMemo(() => [...schoolMetrics].sort((a, b) => a.avg - b.avg).slice(0, 5), [schoolMetrics]);
 
@@ -402,43 +428,69 @@ const SuperintendentSchoolsPage: React.FC = () => {
       <div className="su-surface p-3 mb-3">
         <div className="grid gap-2 md:grid-cols-3 xl:grid-cols-6">
           <MultiSelectFilter
+            dropdownKey="region"
+            activeDropdown={openMultiFilter}
+            setActiveDropdown={setOpenMultiFilter}
             label="Region"
             options={regionOptions}
             selected={filters.regionIds}
             onChange={(ids) => setFilters((p) => ({ ...p, regionIds: ids, schoolIds: [] }))}
-            open={openFilter === 'region'}
-            onToggle={() => setOpenFilter((x) => (x === 'region' ? null : 'region'))}
-            onClose={() => setOpenFilter(null)}
           />
           <MultiSelectFilter
+            dropdownKey="school"
+            activeDropdown={openMultiFilter}
+            setActiveDropdown={setOpenMultiFilter}
             label="School"
             options={schoolOptions}
             selected={filters.schoolIds}
             onChange={(ids) => setFilters((p) => ({ ...p, schoolIds: ids }))}
-            open={openFilter === 'school'}
-            onToggle={() => setOpenFilter((x) => (x === 'school' ? null : 'school'))}
-            onClose={() => setOpenFilter(null)}
           />
           <MultiSelectFilter
+            dropdownKey="grade"
+            activeDropdown={openMultiFilter}
+            setActiveDropdown={setOpenMultiFilter}
             label="Grade"
             options={gradeOptions}
             selected={filters.gradeIds}
             onChange={(ids) => setFilters((p) => ({ ...p, gradeIds: ids }))}
-            open={openFilter === 'grade'}
-            onToggle={() => setOpenFilter((x) => (x === 'grade' ? null : 'grade'))}
-            onClose={() => setOpenFilter(null)}
           />
-          <select className="rounded-lg border border-gray-300 px-3 py-2 text-sm" value={filters.subjectId} onChange={(e) => setFilters((p) => ({ ...p, subjectId: e.target.value }))}>
+          <select
+            className="rounded-lg border border-gray-300 px-3 py-2 text-sm"
+            value={filters.subjectId}
+            onMouseDown={() => setOpenMultiFilter(null)}
+            onFocus={() => setOpenMultiFilter(null)}
+            onChange={(e) => setFilters((p) => ({ ...p, subjectId: e.target.value }))}
+          >
             <option value="">All Subjects</option>
             {subjects.map((s) => <option key={s.id} value={String(s.id)}>{s.name}</option>)}
           </select>
-          <select className="rounded-lg border border-gray-300 px-3 py-2 text-sm" value={filters.assessmentId} onChange={(e) => setFilters((p) => ({ ...p, assessmentId: e.target.value }))}>
+          <select
+            className="rounded-lg border border-gray-300 px-3 py-2 text-sm"
+            value={filters.assessmentId}
+            onMouseDown={() => setOpenMultiFilter(null)}
+            onFocus={() => setOpenMultiFilter(null)}
+            onChange={(e) => setFilters((p) => ({ ...p, assessmentId: e.target.value }))}
+          >
             <option value="">All Assessments</option>
             {assignments.map((a) => <option key={a.id} value={String(a.id)}>{a.name || `Assessment ${a.id}`}</option>)}
           </select>
           <div className="grid grid-cols-2 gap-1">
-            <input type="date" className="rounded-lg border border-gray-300 px-2 py-2 text-sm" value={filters.startDate} onChange={(e) => setFilters((p) => ({ ...p, startDate: e.target.value }))} />
-            <input type="date" className="rounded-lg border border-gray-300 px-2 py-2 text-sm" value={filters.endDate} onChange={(e) => setFilters((p) => ({ ...p, endDate: e.target.value }))} />
+            <input
+              type="date"
+              className="rounded-lg border border-gray-300 px-2 py-2 text-sm"
+              value={filters.startDate}
+              onMouseDown={() => setOpenMultiFilter(null)}
+              onFocus={() => setOpenMultiFilter(null)}
+              onChange={(e) => setFilters((p) => ({ ...p, startDate: e.target.value }))}
+            />
+            <input
+              type="date"
+              className="rounded-lg border border-gray-300 px-2 py-2 text-sm"
+              value={filters.endDate}
+              onMouseDown={() => setOpenMultiFilter(null)}
+              onFocus={() => setOpenMultiFilter(null)}
+              onChange={(e) => setFilters((p) => ({ ...p, endDate: e.target.value }))}
+            />
           </div>
         </div>
       </div>
@@ -446,8 +498,8 @@ const SuperintendentSchoolsPage: React.FC = () => {
       <div className="grid gap-3 xl:grid-cols-4 mb-3">
         <div className="su-chart-card p-4 xl:col-span-2">
           <div className="text-sm font-semibold mb-2">School Performance Comparison</div>
-          <div className="h-64">
-            <ResponsiveContainer width="100%" height="100%">
+          <div className="h-64 min-w-0">
+            <ResponsiveContainer width="100%" height={256} minWidth={0}>
               <BarChart data={schoolPerformance}>
                 <CartesianGrid strokeDasharray="3 3" />
                 <XAxis dataKey="school" />
@@ -467,8 +519,8 @@ const SuperintendentSchoolsPage: React.FC = () => {
         </div>
         <div className="su-chart-card p-4 xl:col-span-2">
           <div className="text-sm font-semibold mb-2">School Growth Trend</div>
-          <div className="h-64">
-            <ResponsiveContainer width="100%" height="100%">
+          <div className="h-64 min-w-0">
+            <ResponsiveContainer width="100%" height={256} minWidth={0}>
               <LineChart data={schoolGrowthTrend}>
                 <CartesianGrid strokeDasharray="3 3" />
                 <XAxis dataKey="x" />
@@ -487,8 +539,8 @@ const SuperintendentSchoolsPage: React.FC = () => {
       <div className="grid gap-3 mb-3">
         <div className="su-chart-card p-4">
           <div className="text-sm font-semibold mb-2">Subject-wise Performance by School</div>
-          <div className="h-64">
-            <ResponsiveContainer width="100%" height="100%">
+          <div className="h-64 min-w-0">
+            <ResponsiveContainer width="100%" height={256} minWidth={0}>
               <BarChart data={subjectBySchool}>
                 <CartesianGrid strokeDasharray="3 3" />
                 <XAxis dataKey="subject" />
@@ -507,13 +559,8 @@ const SuperintendentSchoolsPage: React.FC = () => {
           <p className="text-[11px] text-gray-500 mb-3 leading-snug">
             Bar length = % of students in this view (tooltip shows full school name and headcount). All schools in the table are included.
           </p>
-          <div
-            className="w-full"
-            style={{
-              height: Math.min(520, Math.max(280, studentDistributionChartData.length * 36 + 48))
-            }}
-          >
-            <ResponsiveContainer width="100%" height="100%">
+          <div className="min-w-0 w-full" style={{ height: studentDistributionChartHeight }}>
+            <ResponsiveContainer width="100%" height={studentDistributionChartHeight} minWidth={0}>
               <BarChart
                 layout="vertical"
                 data={studentDistributionChartData}

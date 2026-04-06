@@ -262,9 +262,9 @@ const SuperintendentLexileAnalysisTab: React.FC = () => {
               </div>
             </div>
             <p className="mb-2 text-xs text-gray-500">Average Lexile (L) over time — {trendMode === 'region' ? 'one line per region' : `up to ${data.trendBySchool?.length || 0} schools`}</p>
-            <div className="h-80">
+            <div className="h-80 min-w-0">
               {trendMerged.rows.length ? (
-                <ResponsiveContainer width="100%" height="100%">
+                <ResponsiveContainer width="100%" height={320} minWidth={0}>
                   <LineChart data={trendMerged.rows} isAnimationActive={false}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
                     <XAxis dataKey="dateLabel" tick={{ fontSize: 9 }} tickFormatter={(v) => formatTrendDateTick(String(v))} />
@@ -287,9 +287,9 @@ const SuperintendentLexileAnalysisTab: React.FC = () => {
             <div className="su-chart-card p-4">
               <h3 className="mb-2 text-sm font-semibold text-gray-900">Lexile Distribution</h3>
               <p className="mb-2 text-xs text-gray-500">Students by latest Lexile band (one count per student)</p>
-              <div className="h-72">
+              <div className="h-72 min-w-0">
                 {(data.lexileHistogram || []).length ? (
-                  <ResponsiveContainer width="100%" height="100%">
+                  <ResponsiveContainer width="100%" height={288} minWidth={0}>
                     <BarChart data={data.lexileHistogram} margin={{ bottom: 28 }}>
                       <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
                       <XAxis dataKey="label" tick={{ fontSize: 10 }} angle={-15} textAnchor="end" height={48} />
@@ -306,9 +306,9 @@ const SuperintendentLexileAnalysisTab: React.FC = () => {
             <div className="su-chart-card p-4">
               <h3 className="mb-2 text-sm font-semibold text-gray-900">Reading Level Categories</h3>
               <p className="mb-2 text-xs text-gray-500">&lt;600L Below Basic · 600–799 Basic · 800–999 Proficient · 1000L+ Advanced</p>
-              <div className="h-72">
+              <div className="h-72 min-w-0">
                 {readingPieData.length ? (
-                  <ResponsiveContainer width="100%" height="100%">
+                  <ResponsiveContainer width="100%" height={288} minWidth={0}>
                     <PieChart>
                       <Pie data={readingPieData} dataKey="value" nameKey="name" cx="50%" cy="50%" innerRadius={50} outerRadius={90} paddingAngle={2} label={({ name, percent }) => `${name} ${((percent ?? 0) * 100).toFixed(0)}%`}>
                         {readingPieData.map((entry: any, i: number) => (
@@ -454,9 +454,9 @@ const SuperintendentLexileAnalysisTab: React.FC = () => {
 
           <section className="su-chart-card p-4">
             <h3 className="mb-2 text-sm font-semibold text-gray-900">Grade-wise Lexile Analysis</h3>
-            <div className="h-80">
+            <div className="h-80 min-w-0">
               {(data.gradeAvgs || []).length ? (
-                <ResponsiveContainer width="100%" height="100%">
+                <ResponsiveContainer width="100%" height={320} minWidth={0}>
                   <BarChart data={data.gradeAvgs} margin={{ bottom: 8 }}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
                     <XAxis dataKey="name" tick={{ fontSize: 10 }} />
@@ -484,9 +484,9 @@ const SuperintendentLexileAnalysisTab: React.FC = () => {
           <section className="su-chart-card p-4">
             <h3 className="mb-2 text-sm font-semibold text-gray-900">Lexile Growth Distribution</h3>
             <p className="mb-2 text-xs text-gray-500">Latest vs previous Lexile per student: &lt;−10 declined · −10 to 10 no change · 10–75 moderate · 75+ high</p>
-            <div className="h-64">
+            <div className="h-64 min-w-0">
               {growthStackData.some((x) => x.v > 0) ? (
-                <ResponsiveContainer width="100%" height="100%">
+                <ResponsiveContainer width="100%" height={256} minWidth={0}>
                   <BarChart data={growthStackData} margin={{ bottom: 8 }}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
                     <XAxis dataKey="name" tick={{ fontSize: 10 }} angle={-12} textAnchor="end" height={56} />

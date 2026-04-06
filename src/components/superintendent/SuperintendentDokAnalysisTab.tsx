@@ -805,9 +805,9 @@ const SuperintendentDokAnalysisTab: React.FC = () => {
           <section className="su-chart-card p-4">
             <h3 className="mb-2 text-sm font-semibold text-gray-900">DOK Growth Trend</h3>
             <p className="mb-2 text-[11px] text-gray-500">Daily accuracy by DOK level</p>
-            <div className="h-80">
+            <div className="h-80 min-w-0">
               {trendMerged.rows.length ? (
-                <ResponsiveContainer width="100%" height="100%">
+                <ResponsiveContainer width="100%" height={320} minWidth={0}>
                   <LineChart data={trendMerged.rows} isAnimationActive={false}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
                     <XAxis dataKey="dateLabel" tick={{ fontSize: 9 }} tickFormatter={(v) => formatTrendDateTick(String(v))} />
@@ -874,9 +874,9 @@ const SuperintendentDokAnalysisTab: React.FC = () => {
           <section className="su-chart-card p-4">
             <h3 className="mb-1 text-sm font-semibold text-gray-900">MoM growth by DOK</h3>
             <p className="mb-2 text-[11px] text-gray-500">Month-over-month % change in accuracy</p>
-            <div className="h-72">
+            <div className="h-72 min-w-0">
               {growthMerged.rows.length ? (
-                <ResponsiveContainer width="100%" height="100%">
+                <ResponsiveContainer width="100%" height={288} minWidth={0}>
                   <LineChart data={growthMerged.rows} isAnimationActive={false}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
                     <XAxis dataKey="label" tick={{ fontSize: 9 }} />
