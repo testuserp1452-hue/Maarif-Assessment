@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import {
   ResponsiveContainer,
@@ -19,6 +20,7 @@ import {
 import {
   Download,
   FileSpreadsheet,
+  Loader2,
   Search,
   TrendingUp,
   AlertTriangle,
@@ -71,6 +73,10 @@ type OverviewData = {
 };
 
 type ActiveDropdown = 'regions' | 'schools' | 'grades' | 'subjects' | null;
+
+type StudentTableRow = OverviewData['students'][number];
+
+const STUDENTS_PDF_PAGE_LIMIT = 100;
 
 const MultiSelect: React.FC<{
   dropdownKey: Exclude<ActiveDropdown, null>;
@@ -164,6 +170,11 @@ const SuperintendentStudentsPage: React.FC = () => {
   const [regionTrendData, setRegionTrendData] = useState<any[]>([]);
   const [activeDropdown, setActiveDropdown] = useState<ActiveDropdown>(null);
 
+  const studentsPdfRef = useRef<HTMLDivElement>(null);
+  const [pdfExporting, setPdfExporting] = useState(false);
+  const [pdfMode, setPdfMode] = useState(false);
+  const [pdfExportTableRows, setPdfExportTableRows] = useState<StudentTableRow[] | null>(null);
+
   useEffect(() => {
     const t = setTimeout(() => setDebouncedSearch(search), 320);
     return () => clearTimeout(t);
@@ -238,6 +249,42 @@ const SuperintendentStudentsPage: React.FC = () => {
     }
   }, [regionIds, schoolIds, gradeIds, selectedSubjectId, startDate, endDate, page, sortKey, sortDir, debouncedSearch]);
 
+  const fetchAllStudentsForPdf = useCallback(async (): Promise<StudentTableRow[]> => {
+    const total = data?.pagination.total ?? 0;
+    if (total <= 0) return [];
+    const limit = STUDENTS_PDF_PAGE_LIMIT;
+    const totalPages = Math.ceil(total / limit);
+    const all: StudentTableRow[] = [];
+    for (let p = 1; p <= totalPages; p++) {
+      const res = (await regionsAPI.getMyRegionStudentsOverview({
+        regionIds: regionIds.length ? regionIds : undefined,
+        schoolIds: schoolIds.length ? schoolIds : undefined,
+        gradeIds: gradeIds.length ? gradeIds : undefined,
+        subjectId: selectedSubjectId,
+        startDate: startDate || undefined,
+        endDate: endDate || undefined,
+        page: p,
+        limit,
+        sortKey,
+        sortDir,
+        search: debouncedSearch || undefined
+      })) as OverviewData;
+      all.push(...(res.students ?? []));
+    }
+    return all;
+  }, [
+    data?.pagination.total,
+    regionIds,
+    schoolIds,
+    gradeIds,
+    selectedSubjectId,
+    startDate,
+    endDate,
+    sortKey,
+    sortDir,
+    debouncedSearch
+  ]);
+
   useEffect(() => {
     loadOverview();
   }, [loadOverview]);
@@ -303,6 +350,11 @@ const SuperintendentStudentsPage: React.FC = () => {
     ].filter((x) => x.value > 0);
   }, [data]);
 
+  const studentsTableRows = useMemo(() => {
+    if (pdfMode && pdfExportTableRows != null) return pdfExportTableRows;
+    return data?.students ?? [];
+  }, [pdfMode, pdfExportTableRows, data?.students]);
+
   const exportCsv = () => {
     if (!data?.students?.length) return;
     const cols = ['Student Name', 'School', 'Region', 'Grade', 'Average Score', 'Growth %', 'Completion %'];
@@ -316,6 +368,73 @@ const SuperintendentStudentsPage: React.FC = () => {
     a.download = `students-export-${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
     URL.revokeObjectURL(url);
+  };
+
+  const downloadStudentsPdf = async () => {
+    const el = studentsPdfRef.current;
+    if (!data || !el) return;
+    setPdfExporting(true);
+    try {
+      const allRows = await fetchAllStudentsForPdf();
+      flushSync(() => {
+        setPdfExportTableRows(allRows);
+        setPdfMode(true);
+      });
+      await new Promise<void>((r) => setTimeout(r, 600));
+      el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      await new Promise<void>((r) => requestAnimationFrame(() => r()));
+      await new Promise<void>((r) => setTimeout(r, 500));
+      window.dispatchEvent(new Event('resize'));
+      await new Promise<void>((r) => setTimeout(r, 400));
+      const html2pdf = (await import('html2pdf.js')).default;
+      const filename = `students-analytics-${new Date().toISOString().slice(0, 10)}.pdf`;
+      const captureW = Math.max(el.scrollWidth, 780);
+      await html2pdf()
+        .set({
+          margin: [8, 8, 8, 8],
+          filename,
+          pagebreak: {
+            mode: ['css', 'legacy'],
+            avoid: [
+              '.students-pdf-root .su-chart-card',
+              '.students-pdf-root .su-surface',
+              '.students-pdf-root .su-kpi',
+              '.students-pdf-root .pdf-all-students-block'
+            ]
+          },
+          image: { type: 'jpeg', quality: 0.92 },
+          html2canvas: {
+            scale: 2,
+            useCORS: true,
+            logging: false,
+            scrollX: 0,
+            scrollY: 0,
+            backgroundColor: '#ffffff',
+            windowWidth: captureW,
+            windowHeight: Math.max(document.documentElement.scrollHeight, document.body.scrollHeight),
+            onclone: (doc: Document) => {
+              doc.querySelectorAll('[data-pdf-hide]').forEach((node) => {
+                (node as HTMLElement).style.setProperty('display', 'none', 'important');
+              });
+              const root = doc.querySelector('.students-pdf-root');
+              if (root) {
+                const r = root as HTMLElement;
+                r.style.width = '780px';
+                r.style.maxWidth = '780px';
+                r.style.minWidth = '780px';
+                r.classList.add('students-pdf-capture-active');
+              }
+            }
+          },
+          jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }
+        } as Record<string, unknown>)
+        .from(el)
+        .save();
+    } finally {
+      setPdfMode(false);
+      setPdfExportTableRows(null);
+      setPdfExporting(false);
+    }
   };
 
   const onSort = (key: typeof sortKey) => {
@@ -350,11 +469,16 @@ const SuperintendentStudentsPage: React.FC = () => {
           </button>
           <button
             type="button"
-            onClick={() => window.print()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-3 py-2 text-xs font-medium text-gray-800 hover:bg-gray-50"
+            onClick={() => void downloadStudentsPdf()}
+            disabled={!data || pdfExporting}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-3 py-2 text-xs font-medium text-gray-800 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40"
           >
-            <Download className="h-3.5 w-3.5" />
-            Print / PDF
+            {pdfExporting ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Download className="h-3.5 w-3.5" />
+            )}
+            {pdfExporting ? 'Preparing PDF…' : 'Download PDF'}
           </button>
         </div>
       }
@@ -421,9 +545,12 @@ const SuperintendentStudentsPage: React.FC = () => {
       {error && <div className="mb-4 text-sm text-rose-600">{error}</div>}
 
       {data && (
-        <>
+        <div
+          ref={studentsPdfRef}
+          className={['students-pdf-root w-full min-w-0 space-y-4', pdfMode ? 'students-pdf-capture-active' : ''].filter(Boolean).join(' ')}
+        >
           {/* KPIs */}
-          <div className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+          <div className="pdf-students-kpi-row mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
             {kpiCard('Total Students', data.kpis.totalStudents)}
             {kpiCard('Average Score', `${data.kpis.averageScore.toFixed(1)}%`)}
             {kpiCard('Average Growth', `${data.kpis.averageGrowth.toFixed(1)}%`, 'RIT spread–based estimate')}
@@ -435,7 +562,7 @@ const SuperintendentStudentsPage: React.FC = () => {
               <div className="su-chart-card p-4">
                 <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                   <div className="text-sm font-semibold text-gray-900">Student Performance Trend</div>
-                  <div className="flex items-center gap-2 text-xs">
+                  <div className="flex items-center gap-2 text-xs" data-pdf-hide>
                     <span className="text-gray-500">View:</span>
                     <button
                       type="button"
@@ -482,7 +609,7 @@ const SuperintendentStudentsPage: React.FC = () => {
                 </div>
               </div>
 
-              <div className="grid gap-4 md:grid-cols-2">
+              <div className="pdf-students-chart-pair grid gap-4 md:grid-cols-2">
                 <div className="su-chart-card p-4">
                   <div className="mb-2 text-sm font-semibold text-gray-900">Score Distribution</div>
                   <div className="h-64 min-w-0">
@@ -517,7 +644,7 @@ const SuperintendentStudentsPage: React.FC = () => {
                 </div>
               </div>
 
-              <div className="grid gap-4 md:grid-cols-2">
+              <div className="pdf-students-chart-pair grid gap-4 md:grid-cols-2">
                 <div className="su-chart-card p-4">
                   <div className="mb-2 text-sm font-semibold text-gray-900">Subject-wise Student Performance</div>
                   <div className="h-64 min-w-0">
@@ -559,7 +686,7 @@ const SuperintendentStudentsPage: React.FC = () => {
               </div>
 
               {/* Top / Low */}
-              <div className="grid gap-4 md:grid-cols-2">
+              <div className="pdf-students-chart-pair grid gap-4 md:grid-cols-2">
                 <div className="su-surface p-4">
                   <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-gray-900">
                     <TrendingUp className="h-4 w-4 text-emerald-600" />
@@ -614,10 +741,10 @@ const SuperintendentStudentsPage: React.FC = () => {
               </div>
 
               {/* Table */}
-              <div className="su-surface overflow-hidden p-4">
+              <div className="pdf-all-students-block su-surface overflow-hidden p-4">
                 <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
                   <div className="text-sm font-semibold text-gray-900">All students</div>
-                  <div className="relative">
+                  <div className="relative" data-pdf-hide>
                     <Search className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
                     <input
                       value={search}
@@ -627,8 +754,8 @@ const SuperintendentStudentsPage: React.FC = () => {
                     />
                   </div>
                 </div>
-                <div className="overflow-x-auto">
-                  <table className="w-full min-w-[800px] text-sm">
+                <div className="pdf-students-table-scroll overflow-x-auto">
+                  <table className="pdf-students-table w-full min-w-[800px] text-sm">
                     <thead>
                       <tr className="border-b border-gray-200 bg-gray-50 text-left text-xs font-semibold uppercase text-gray-600">
                         <th className="cursor-pointer px-3 py-2" onClick={() => onSort('name')}>
@@ -649,7 +776,7 @@ const SuperintendentStudentsPage: React.FC = () => {
                       </tr>
                     </thead>
                     <tbody>
-                      {data.students.map((r) => (
+                      {studentsTableRows.map((r) => (
                         <tr
                           key={r.studentId}
                           className="cursor-pointer border-b border-gray-100 hover:bg-indigo-50/40"
@@ -669,9 +796,17 @@ const SuperintendentStudentsPage: React.FC = () => {
                 </div>
                 <div className="mt-3 flex items-center justify-between text-xs text-gray-600">
                   <span>
-                    Page {data.pagination.page} of {data.pagination.totalPages} · {data.pagination.total} students
+                    {pdfMode && pdfExportTableRows != null ? (
+                      <>
+                        {pdfExportTableRows.length} student{pdfExportTableRows.length === 1 ? '' : 's'} (all) · {data.pagination.total} total
+                      </>
+                    ) : (
+                      <>
+                        Page {data.pagination.page} of {data.pagination.totalPages} · {data.pagination.total} students
+                      </>
+                    )}
                   </span>
-                  <div className="flex gap-2">
+                  <div className="flex gap-2" data-pdf-hide>
                     <button
                       type="button"
                       disabled={page <= 1}
@@ -692,7 +827,7 @@ const SuperintendentStudentsPage: React.FC = () => {
                 </div>
               </div>
           </div>
-        </>
+        </div>
       )}
     </SuperintendentLayout>
   );

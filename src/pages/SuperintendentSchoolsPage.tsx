@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import {
   Bar,
@@ -14,7 +15,7 @@ import {
   XAxis,
   YAxis
 } from 'recharts';
-import { Search } from 'lucide-react';
+import { Download, FileSpreadsheet, Loader2, Search } from 'lucide-react';
 import SuperintendentLayout from '../components/SuperintendentLayout';
 import { gradesAPI, regionsAPI, subjectsAPI } from '../services/api';
 
@@ -25,6 +26,14 @@ type Option = { id: number; name: string };
 const CANDLE_BAR_PALETTE = ['#2563eb', '#16a34a', '#ea580c', '#9333ea', '#dc2626'] as const;
 
 const Y_TICK_MAX_CHARS = 26;
+
+/** Match `.schools-pdf-root.schools-pdf-capture-active` width; fixed charts avoid html2canvas/Recharts legend glitches */
+const PDF_SCHOOLS_ROOT_PX = 700;
+const PDF_SCHOOLS_CARD_PAD_X = 32;
+const PDF_SCHOOLS_CHART_W = PDF_SCHOOLS_ROOT_PX - PDF_SCHOOLS_CARD_PAD_X;
+const PDF_SCHOOLS_BAR_H = 260;
+const PDF_SCHOOLS_LINE_H = 300;
+const PDF_SCHOOLS_SUBJECT_H = 280;
 
 function truncateSchoolTick(label: string) {
   if (!label) return '';
@@ -125,6 +134,29 @@ const SmallTooltip: React.FC<any> = ({ active, payload, label }) => {
   );
 };
 
+/** HTML legend below chart — Recharts SVG legend mis-renders in html2pdf (oversized icons, overlapping labels). */
+const PdfSchoolSeriesLegend: React.FC<{
+  schools: { id: number; name: string }[];
+  palette: string[];
+  variant: 'line' | 'bar';
+}> = ({ schools, palette, variant }) => (
+  <div
+    className="mt-2 flex flex-wrap gap-x-3 gap-y-1.5 border-t border-gray-100 pt-2 text-[9px] leading-snug text-gray-800"
+    style={{ maxWidth: PDF_SCHOOLS_CHART_W }}
+  >
+    {schools.map((s, idx) => (
+      <span key={s.id} className="inline-flex max-w-[min(100%,16rem)] items-center gap-1.5">
+        {variant === 'line' ? (
+          <span className="inline-block h-0.5 w-3 shrink-0 rounded-sm" style={{ backgroundColor: palette[idx % palette.length] }} />
+        ) : (
+          <span className="h-2 w-2 shrink-0 rounded-[2px]" style={{ backgroundColor: palette[idx % palette.length] }} />
+        )}
+        <span className="min-w-0 break-words">{s.name}</span>
+      </span>
+    ))}
+  </div>
+);
+
 const SuperintendentSchoolsPage: React.FC = () => {
   const navigate = useNavigate();
   const [loading, setLoading] = useState(true);
@@ -150,7 +182,7 @@ const SuperintendentSchoolsPage: React.FC = () => {
     endDate: ''
   });
   const [search, setSearch] = useState('');
-  const [sortKey, setSortKey] = useState<SortKey>('avg_score');
+  const [sortKey, setSortKey] = useState<SortKey>('avg');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
 
   useEffect(() => {
@@ -413,19 +445,135 @@ const SuperintendentSchoolsPage: React.FC = () => {
     }
   };
 
+  const schoolsPdfRef = useRef<HTMLDivElement>(null);
+  const [pdfExporting, setPdfExporting] = useState(false);
+  const [pdfMode, setPdfMode] = useState(false);
+
+  const exportCsv = () => {
+    if (!sortedRows.length) return;
+    const cols = ['School Name', 'Region', 'Students', 'Average Score %', 'Growth %', 'Completion Rate %'];
+    const rows = sortedRows.map((s) =>
+      [s.name, s.region, s.students, s.avg.toFixed(1), s.growth.toFixed(1), s.completion.toFixed(1)].join(',')
+    );
+    const blob = new Blob([[cols.join(','), ...rows].join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `schools-export-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const downloadSchoolsPdf = async () => {
+    const el = schoolsPdfRef.current;
+    if (!el || loading) return;
+    setPdfExporting(true);
+    try {
+      flushSync(() => setPdfMode(true));
+      await new Promise<void>((r) => setTimeout(r, 600));
+      el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      await new Promise<void>((r) => requestAnimationFrame(() => r()));
+      await new Promise<void>((r) => setTimeout(r, 500));
+      window.dispatchEvent(new Event('resize'));
+      await new Promise<void>((r) => setTimeout(r, 400));
+      const html2pdf = (await import('html2pdf.js')).default;
+      const filename = `schools-analytics-${new Date().toISOString().slice(0, 10)}.pdf`;
+      const captureW = Math.max(el.scrollWidth, PDF_SCHOOLS_ROOT_PX);
+      await html2pdf()
+        .set({
+          margin: [8, 8, 8, 8],
+          filename,
+          pagebreak: {
+            mode: ['css', 'legacy'],
+            avoid: [
+              '.schools-pdf-root .su-chart-card',
+              '.schools-pdf-root .su-surface',
+              '.schools-pdf-root .su-kpi',
+              '.schools-pdf-root .pdf-schools-table-block',
+              '.schools-pdf-root .pdf-schools-subject-chart',
+              '.schools-pdf-root .pdf-schools-subject-chart-inner'
+            ]
+          },
+          image: { type: 'jpeg', quality: 0.92 },
+          html2canvas: {
+            scale: 2,
+            useCORS: true,
+            logging: false,
+            scrollX: 0,
+            scrollY: 0,
+            backgroundColor: '#ffffff',
+            windowWidth: captureW,
+            windowHeight: Math.max(document.documentElement.scrollHeight, document.body.scrollHeight),
+            onclone: (doc: Document) => {
+              doc.querySelectorAll('[data-pdf-hide]').forEach((node) => {
+                (node as HTMLElement).style.setProperty('display', 'none', 'important');
+              });
+              const root = doc.querySelector('.schools-pdf-root');
+              if (root) {
+                const r = root as HTMLElement;
+                r.style.width = `${PDF_SCHOOLS_ROOT_PX}px`;
+                r.style.maxWidth = `${PDF_SCHOOLS_ROOT_PX}px`;
+                r.style.minWidth = `${PDF_SCHOOLS_ROOT_PX}px`;
+                r.classList.add('schools-pdf-capture-active');
+              }
+            }
+          },
+          jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }
+        } as Record<string, unknown>)
+        .from(el)
+        .save();
+    } finally {
+      setPdfMode(false);
+      setPdfExporting(false);
+    }
+  };
+
   const colors = ['#2563eb', '#10b981', '#f59e0b', '#8b5cf6', '#ef4444', '#0ea5e9'];
 
   return (
-    <SuperintendentLayout title="Schools" subtitle="Comparison-driven view across regions with performance, growth, and completion insights.">
-      <div className="mb-3 grid gap-3 md:grid-cols-5">
-        <div className="su-kpi p-4"><div className="su-kpi-label">Total Schools</div><div className="su-kpi-value">{kpis.totalSchools}</div></div>
-        <div className="su-kpi p-4"><div className="su-kpi-label">Total Students</div><div className="su-kpi-value">{kpis.totalStudents}</div></div>
-        <div className="su-kpi p-4"><div className="su-kpi-label">Average Score</div><div className="su-kpi-value">{kpis.averageScore.toFixed(1)}%</div></div>
-        <div className="su-kpi p-4"><div className="su-kpi-label">Average Growth</div><div className="su-kpi-value">{kpis.averageGrowth.toFixed(1)}%</div></div>
-        <div className="su-kpi p-4"><div className="su-kpi-label">Completion Rate</div><div className="su-kpi-value">{kpis.completionRate.toFixed(1)}%</div></div>
-      </div>
+    <SuperintendentLayout
+      title="Schools"
+      subtitle="Comparison-driven view across regions with performance, growth, and completion insights."
+      actions={
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={exportCsv}
+            disabled={!sortedRows.length}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-3 py-2 text-xs font-medium text-gray-800 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <FileSpreadsheet className="h-3.5 w-3.5" />
+            Export CSV
+          </button>
+          <button
+            type="button"
+            onClick={() => void downloadSchoolsPdf()}
+            disabled={loading || pdfExporting}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-3 py-2 text-xs font-medium text-gray-800 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            {pdfExporting ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Download className="h-3.5 w-3.5" />
+            )}
+            {pdfExporting ? 'Preparing PDF…' : 'Download PDF'}
+          </button>
+        </div>
+      }
+    >
+      <div
+        ref={schoolsPdfRef}
+        className={['schools-pdf-root w-full min-w-0 space-y-4', pdfMode ? 'schools-pdf-capture-active' : ''].filter(Boolean).join(' ')}
+      >
+        <div className="pdf-schools-kpi-row mb-3 grid gap-3 md:grid-cols-5">
+          <div className="su-kpi p-4"><div className="su-kpi-label">Total Schools</div><div className="su-kpi-value">{kpis.totalSchools}</div></div>
+          <div className="su-kpi p-4"><div className="su-kpi-label">Total Students</div><div className="su-kpi-value">{kpis.totalStudents}</div></div>
+          <div className="su-kpi p-4"><div className="su-kpi-label">Average Score</div><div className="su-kpi-value">{kpis.averageScore.toFixed(1)}%</div></div>
+          <div className="su-kpi p-4"><div className="su-kpi-label">Average Growth</div><div className="su-kpi-value">{kpis.averageGrowth.toFixed(1)}%</div></div>
+          <div className="su-kpi p-4"><div className="su-kpi-label">Completion Rate</div><div className="su-kpi-value">{kpis.completionRate.toFixed(1)}%</div></div>
+        </div>
 
-      <div className="su-surface p-3 mb-3">
+        <div className="su-surface p-3 mb-3" data-pdf-hide>
         <div className="grid gap-2 md:grid-cols-3 xl:grid-cols-6">
           <MultiSelectFilter
             dropdownKey="region"
@@ -495,63 +643,157 @@ const SuperintendentSchoolsPage: React.FC = () => {
         </div>
       </div>
 
-      <div className="grid gap-3 xl:grid-cols-4 mb-3">
-        <div className="su-chart-card p-4 xl:col-span-2">
+      <div className={['grid gap-3 mb-3', pdfMode ? 'grid-cols-1' : 'xl:grid-cols-4'].join(' ')}>
+        <div className={['su-chart-card p-4', pdfMode ? '' : 'xl:col-span-2'].filter(Boolean).join(' ')}>
           <div className="text-sm font-semibold mb-2">School Performance Comparison</div>
-          <div className="h-64 min-w-0">
-            <ResponsiveContainer width="100%" height={256} minWidth={0}>
-              <BarChart data={schoolPerformance}>
-                <CartesianGrid strokeDasharray="3 3" />
-                <XAxis dataKey="school" />
-                <YAxis />
-                <Tooltip content={<SmallTooltip />} />
-                <Bar dataKey="avg" onClick={(d: any) => navigate(`/superintendent/schools/${d.schoolId}`)}>
-                  {schoolPerformance.map((entry, idx) => {
-                    const max = Math.max(...schoolPerformance.map((r) => r.avg), 0);
-                    const min = Math.min(...schoolPerformance.map((r) => r.avg), 0);
-                    const fill = entry.avg === max ? '#16a34a' : entry.avg === min ? '#dc2626' : '#2563eb';
-                    return <Cell key={`sc-${idx}`} fill={fill} />;
-                  })}
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
+          <div className={pdfMode ? 'min-w-0' : 'h-64 min-w-0'}>
+            {pdfMode ? (
+              <div style={{ width: PDF_SCHOOLS_CHART_W, height: PDF_SCHOOLS_BAR_H }}>
+                <BarChart
+                  width={PDF_SCHOOLS_CHART_W}
+                  height={PDF_SCHOOLS_BAR_H}
+                  data={schoolPerformance}
+                  margin={{ top: 8, right: 12, left: 4, bottom: 68 }}
+                  barCategoryGap="12%"
+                >
+                  <CartesianGrid strokeDasharray="3 3" />
+                  <XAxis
+                    dataKey="school"
+                    tick={{ fontSize: 10, fill: '#64748b' }}
+                    interval={0}
+                    angle={-28}
+                    textAnchor="end"
+                    height={70}
+                  />
+                  <YAxis tick={{ fontSize: 10, fill: '#64748b' }} width={36} />
+                  <Tooltip content={<SmallTooltip />} />
+                  <Bar dataKey="avg" isAnimationActive={false} onClick={(d: any) => navigate(`/superintendent/schools/${d.schoolId}`)}>
+                    {schoolPerformance.map((entry, idx) => {
+                      const max = Math.max(...schoolPerformance.map((r) => r.avg), 0);
+                      const min = Math.min(...schoolPerformance.map((r) => r.avg), 0);
+                      const fill = entry.avg === max ? '#16a34a' : entry.avg === min ? '#dc2626' : '#2563eb';
+                      return <Cell key={`sc-${idx}`} fill={fill} />;
+                    })}
+                  </Bar>
+                </BarChart>
+              </div>
+            ) : (
+              <ResponsiveContainer width="100%" height={256} minWidth={0}>
+                <BarChart data={schoolPerformance}>
+                  <CartesianGrid strokeDasharray="3 3" />
+                  <XAxis dataKey="school" />
+                  <YAxis />
+                  <Tooltip content={<SmallTooltip />} />
+                  <Bar dataKey="avg" onClick={(d: any) => navigate(`/superintendent/schools/${d.schoolId}`)}>
+                    {schoolPerformance.map((entry, idx) => {
+                      const max = Math.max(...schoolPerformance.map((r) => r.avg), 0);
+                      const min = Math.min(...schoolPerformance.map((r) => r.avg), 0);
+                      const fill = entry.avg === max ? '#16a34a' : entry.avg === min ? '#dc2626' : '#2563eb';
+                      return <Cell key={`sc-${idx}`} fill={fill} />;
+                    })}
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+            )}
           </div>
         </div>
-        <div className="su-chart-card p-4 xl:col-span-2">
+        <div className={['su-chart-card p-4', pdfMode ? '' : 'xl:col-span-2'].filter(Boolean).join(' ')}>
           <div className="text-sm font-semibold mb-2">School Growth Trend</div>
-          <div className="h-64 min-w-0">
-            <ResponsiveContainer width="100%" height={256} minWidth={0}>
-              <LineChart data={schoolGrowthTrend}>
-                <CartesianGrid strokeDasharray="3 3" />
-                <XAxis dataKey="x" />
-                <YAxis />
-                <Tooltip content={<SmallTooltip />} />
-                <Legend />
-                {schoolMetrics.slice(0, 6).map((s, idx) => (
-                  <Line key={s.id} type="monotone" dataKey={s.name} stroke={colors[idx % colors.length]} strokeWidth={2} dot={{ r: 2.5 }} />
-                ))}
-              </LineChart>
-            </ResponsiveContainer>
+          <div className={pdfMode ? 'min-w-0' : 'h-64 min-w-0'}>
+            {pdfMode ? (
+              <div>
+                <div style={{ width: PDF_SCHOOLS_CHART_W, height: PDF_SCHOOLS_LINE_H }}>
+                  <LineChart
+                    width={PDF_SCHOOLS_CHART_W}
+                    height={PDF_SCHOOLS_LINE_H}
+                    data={schoolGrowthTrend}
+                    margin={{ top: 12, right: 16, left: 44, bottom: 36 }}
+                  >
+                    <CartesianGrid strokeDasharray="3 3" />
+                    <XAxis dataKey="x" tick={{ fontSize: 10, fill: '#64748b' }} />
+                    <YAxis tick={{ fontSize: 10, fill: '#64748b' }} width={40} domain={[0, 100]} />
+                    <Tooltip content={<SmallTooltip />} />
+                    {schoolMetrics.slice(0, 6).map((s, idx) => (
+                      <Line
+                        key={s.id}
+                        type="monotone"
+                        dataKey={s.name}
+                        stroke={colors[idx % colors.length]}
+                        strokeWidth={2}
+                        dot={{ r: 2.5 }}
+                        isAnimationActive={false}
+                      />
+                    ))}
+                  </LineChart>
+                </div>
+                <PdfSchoolSeriesLegend schools={schoolMetrics.slice(0, 6)} palette={colors} variant="line" />
+              </div>
+            ) : (
+              <ResponsiveContainer width="100%" height={256} minWidth={0}>
+                <LineChart data={schoolGrowthTrend}>
+                  <CartesianGrid strokeDasharray="3 3" />
+                  <XAxis dataKey="x" />
+                  <YAxis />
+                  <Tooltip content={<SmallTooltip />} />
+                  <Legend />
+                  {schoolMetrics.slice(0, 6).map((s, idx) => (
+                    <Line key={s.id} type="monotone" dataKey={s.name} stroke={colors[idx % colors.length]} strokeWidth={2} dot={{ r: 2.5 }} />
+                  ))}
+                </LineChart>
+              </ResponsiveContainer>
+            )}
           </div>
         </div>
       </div>
 
       <div className="grid gap-3 mb-3">
-        <div className="su-chart-card p-4">
-          <div className="text-sm font-semibold mb-2">Subject-wise Performance by School</div>
-          <div className="h-64 min-w-0">
-            <ResponsiveContainer width="100%" height={256} minWidth={0}>
-              <BarChart data={subjectBySchool}>
-                <CartesianGrid strokeDasharray="3 3" />
-                <XAxis dataKey="subject" />
-                <YAxis />
-                <Tooltip content={<SmallTooltip />} />
-                <Legend />
-                {schoolMetrics.slice(0, 6).map((s, idx) => (
-                  <Bar key={s.id} dataKey={s.name} fill={colors[idx % colors.length]} />
-                ))}
-              </BarChart>
-            </ResponsiveContainer>
+        <div className="su-chart-card pdf-schools-subject-chart p-4">
+          <div className="pdf-schools-subject-chart-inner">
+            <div className="text-sm font-semibold mb-2">Subject-wise Performance by School</div>
+            <div className={pdfMode ? 'min-w-0' : 'h-64 min-w-0'}>
+            {pdfMode ? (
+              <div>
+                <div style={{ width: PDF_SCHOOLS_CHART_W, height: PDF_SCHOOLS_SUBJECT_H }}>
+                  <BarChart
+                    width={PDF_SCHOOLS_CHART_W}
+                    height={PDF_SCHOOLS_SUBJECT_H}
+                    data={subjectBySchool}
+                    margin={{ top: 8, right: 12, left: 8, bottom: 56 }}
+                    barCategoryGap="18%"
+                  >
+                    <CartesianGrid strokeDasharray="3 3" />
+                    <XAxis
+                      dataKey="subject"
+                      tick={{ fontSize: 10, fill: '#64748b' }}
+                      interval={0}
+                      angle={-22}
+                      textAnchor="end"
+                      height={58}
+                    />
+                    <YAxis tick={{ fontSize: 10, fill: '#64748b' }} width={32} domain={[0, 100]} />
+                    <Tooltip content={<SmallTooltip />} />
+                    {schoolMetrics.slice(0, 6).map((s, idx) => (
+                      <Bar key={s.id} dataKey={s.name} fill={colors[idx % colors.length]} isAnimationActive={false} />
+                    ))}
+                  </BarChart>
+                </div>
+                <PdfSchoolSeriesLegend schools={schoolMetrics.slice(0, 6)} palette={colors} variant="bar" />
+              </div>
+            ) : (
+              <ResponsiveContainer width="100%" height={256} minWidth={0}>
+                <BarChart data={subjectBySchool}>
+                  <CartesianGrid strokeDasharray="3 3" />
+                  <XAxis dataKey="subject" />
+                  <YAxis />
+                  <Tooltip content={<SmallTooltip />} />
+                  <Legend />
+                  {schoolMetrics.slice(0, 6).map((s, idx) => (
+                    <Bar key={s.id} dataKey={s.name} fill={colors[idx % colors.length]} />
+                  ))}
+                </BarChart>
+              </ResponsiveContainer>
+            )}
+            </div>
           </div>
         </div>
         <div className="su-chart-card p-4">
@@ -560,61 +802,121 @@ const SuperintendentSchoolsPage: React.FC = () => {
             Bar length = % of students in this view (tooltip shows full school name and headcount). All schools in the table are included.
           </p>
           <div className="min-w-0 w-full" style={{ height: studentDistributionChartHeight }}>
-            <ResponsiveContainer width="100%" height={studentDistributionChartHeight} minWidth={0}>
-              <BarChart
-                layout="vertical"
-                data={studentDistributionChartData}
-                margin={{ top: 4, right: 16, left: 8, bottom: 8 }}
-                barCategoryGap={10}
-                barGap={4}
-              >
-                <CartesianGrid stroke="#cbd5e1" strokeOpacity={0.55} horizontal={false} vertical />
-                <XAxis
-                  type="number"
-                  domain={[0, 100]}
-                  ticks={[0, 25, 50, 75, 100]}
-                  tick={{ fontSize: 10, fill: '#64748b' }}
-                  tickFormatter={(v) => `${v}%`}
-                  axisLine={{ stroke: '#e2e8f0' }}
-                />
-                <YAxis
-                  type="category"
-                  dataKey="schoolLabel"
-                  width={168}
-                  interval={0}
-                  tickLine={false}
-                  axisLine={{ stroke: '#e2e8f0' }}
-                  tick={{ fontSize: 11, fill: '#334155' }}
-                  tickFormatter={truncateSchoolTick}
-                />
-                <Tooltip
-                  cursor={{ fill: 'rgba(148, 163, 184, 0.12)' }}
-                  content={({ active, payload }: any) => {
-                    if (!active || !payload?.length) return null;
-                    const p = payload[0].payload as { schoolLabel?: string; students?: number; pctShare?: number };
-                    return (
-                      <div className="max-w-xs rounded-lg border border-gray-200 bg-white px-3 py-2 text-[11px] shadow-md">
-                        <div className="font-semibold text-gray-900 break-words">{p.schoolLabel}</div>
-                        <div className="text-gray-700 mt-1">Students: {p.students ?? 0}</div>
-                        <div className="text-gray-600">Share of cohort: {(p.pctShare ?? 0).toFixed(1)}%</div>
-                      </div>
-                    );
-                  }}
-                />
-                <Bar
-                  dataKey="pctShare"
-                  name="Share %"
-                  maxBarSize={26}
-                  isAnimationActive={false}
-                  background={false}
-                  shape={StudentDistBarShape}
+            {pdfMode ? (
+              <div style={{ width: PDF_SCHOOLS_CHART_W, height: studentDistributionChartHeight }}>
+                <BarChart
+                  layout="vertical"
+                  width={PDF_SCHOOLS_CHART_W}
+                  height={studentDistributionChartHeight}
+                  data={studentDistributionChartData}
+                  margin={{ top: 4, right: 12, left: 8, bottom: 8 }}
+                  barCategoryGap={10}
+                  barGap={4}
                 >
-                  {studentDistributionChartData.map((row, idx) => (
-                    <Cell key={`sd-${row.id}`} fill={CANDLE_BAR_PALETTE[idx % CANDLE_BAR_PALETTE.length]} />
-                  ))}
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
+                  <CartesianGrid stroke="#cbd5e1" strokeOpacity={0.55} horizontal={false} vertical />
+                  <XAxis
+                    type="number"
+                    domain={[0, 100]}
+                    ticks={[0, 25, 50, 75, 100]}
+                    tick={{ fontSize: 10, fill: '#64748b' }}
+                    tickFormatter={(v) => `${v}%`}
+                    axisLine={{ stroke: '#e2e8f0' }}
+                  />
+                  <YAxis
+                    type="category"
+                    dataKey="schoolLabel"
+                    width={160}
+                    interval={0}
+                    tickLine={false}
+                    axisLine={{ stroke: '#e2e8f0' }}
+                    tick={{ fontSize: 10, fill: '#334155' }}
+                    tickFormatter={truncateSchoolTick}
+                  />
+                  <Tooltip
+                    cursor={{ fill: 'rgba(148, 163, 184, 0.12)' }}
+                    content={({ active, payload }: any) => {
+                      if (!active || !payload?.length) return null;
+                      const p = payload[0].payload as { schoolLabel?: string; students?: number; pctShare?: number };
+                      return (
+                        <div className="max-w-xs rounded-lg border border-gray-200 bg-white px-3 py-2 text-[11px] shadow-md">
+                          <div className="font-semibold text-gray-900 break-words">{p.schoolLabel}</div>
+                          <div className="text-gray-700 mt-1">Students: {p.students ?? 0}</div>
+                          <div className="text-gray-600">Share of cohort: {(p.pctShare ?? 0).toFixed(1)}%</div>
+                        </div>
+                      );
+                    }}
+                  />
+                  <Bar
+                    dataKey="pctShare"
+                    name="Share %"
+                    maxBarSize={26}
+                    isAnimationActive={false}
+                    background={false}
+                    shape={StudentDistBarShape}
+                  >
+                    {studentDistributionChartData.map((row, idx) => (
+                      <Cell key={`sd-${row.id}`} fill={CANDLE_BAR_PALETTE[idx % CANDLE_BAR_PALETTE.length]} />
+                    ))}
+                  </Bar>
+                </BarChart>
+              </div>
+            ) : (
+              <ResponsiveContainer width="100%" height={studentDistributionChartHeight} minWidth={0}>
+                <BarChart
+                  layout="vertical"
+                  data={studentDistributionChartData}
+                  margin={{ top: 4, right: 16, left: 8, bottom: 8 }}
+                  barCategoryGap={10}
+                  barGap={4}
+                >
+                  <CartesianGrid stroke="#cbd5e1" strokeOpacity={0.55} horizontal={false} vertical />
+                  <XAxis
+                    type="number"
+                    domain={[0, 100]}
+                    ticks={[0, 25, 50, 75, 100]}
+                    tick={{ fontSize: 10, fill: '#64748b' }}
+                    tickFormatter={(v) => `${v}%`}
+                    axisLine={{ stroke: '#e2e8f0' }}
+                  />
+                  <YAxis
+                    type="category"
+                    dataKey="schoolLabel"
+                    width={168}
+                    interval={0}
+                    tickLine={false}
+                    axisLine={{ stroke: '#e2e8f0' }}
+                    tick={{ fontSize: 11, fill: '#334155' }}
+                    tickFormatter={truncateSchoolTick}
+                  />
+                  <Tooltip
+                    cursor={{ fill: 'rgba(148, 163, 184, 0.12)' }}
+                    content={({ active, payload }: any) => {
+                      if (!active || !payload?.length) return null;
+                      const p = payload[0].payload as { schoolLabel?: string; students?: number; pctShare?: number };
+                      return (
+                        <div className="max-w-xs rounded-lg border border-gray-200 bg-white px-3 py-2 text-[11px] shadow-md">
+                          <div className="font-semibold text-gray-900 break-words">{p.schoolLabel}</div>
+                          <div className="text-gray-700 mt-1">Students: {p.students ?? 0}</div>
+                          <div className="text-gray-600">Share of cohort: {(p.pctShare ?? 0).toFixed(1)}%</div>
+                        </div>
+                      );
+                    }}
+                  />
+                  <Bar
+                    dataKey="pctShare"
+                    name="Share %"
+                    maxBarSize={26}
+                    isAnimationActive={false}
+                    background={false}
+                    shape={StudentDistBarShape}
+                  >
+                    {studentDistributionChartData.map((row, idx) => (
+                      <Cell key={`sd-${row.id}`} fill={CANDLE_BAR_PALETTE[idx % CANDLE_BAR_PALETTE.length]} />
+                    ))}
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+            )}
           </div>
         </div>
       </div>
@@ -644,16 +946,16 @@ const SuperintendentSchoolsPage: React.FC = () => {
         </div>
       </div>
 
-      <div className="su-surface p-4">
+      <div className="su-surface p-4 pdf-schools-table-block">
         <div className="flex items-center justify-between mb-2">
           <div className="text-sm font-semibold">Schools Detailed View</div>
-          <div className="relative">
+          <div className="relative" data-pdf-hide>
             <Search className="h-3.5 w-3.5 absolute left-2 top-1/2 -translate-y-1/2 text-gray-400" />
             <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search schools..." className="pl-7 pr-2 py-1.5 text-xs border border-gray-300 rounded-md" />
           </div>
         </div>
-        <div className="overflow-x-auto">
-          <table className="su-table text-sm">
+        <div className="overflow-x-auto pdf-schools-table-scroll">
+          <table className="su-table text-sm pdf-schools-table">
             <thead>
               <tr>
                 <th className="px-3 py-2 text-left">School Name</th>
@@ -681,6 +983,7 @@ const SuperintendentSchoolsPage: React.FC = () => {
             </tbody>
           </table>
         </div>
+      </div>
       </div>
 
       {loading && <div className="mt-3 text-sm text-gray-500">Loading schools analytics...</div>}

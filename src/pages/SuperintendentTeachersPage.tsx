@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 
 
@@ -13,9 +14,7 @@ import {
   CartesianGrid,
   Tooltip,
   Cell,
-  Legend,
-  AreaChart,
-  Area
+  Legend
 } from 'recharts';
 import {
   Download,
@@ -24,7 +23,8 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronDown,
-  TrendingUp
+  TrendingUp,
+  Loader2
 } from 'lucide-react';
 import SuperintendentLayout from '../components/SuperintendentLayout';
 import { regionsAPI, gradesAPI, subjectsAPI } from '../services/api';
@@ -91,6 +91,81 @@ function formatMetricsRelativeTime(ts: number) {
   if (s < 86400) return `${Math.max(1, Math.floor(s / 3600))}h ago`;
   return `${Math.max(1, Math.floor(s / 86400))}d ago`;
 }
+
+const PERFORMANCE_SNAPSHOT_TOP_N = 10;
+const PARTICIPATION_CHART_TOP_N = 8;
+
+function formatAssessmentLabelShort(name: string): string {
+  return name
+    .replace(/Maths Standard Assessment/gi, 'Maths')
+    .replace(/English Standard Assessment/gi, 'Eng')
+    .replace(/Science Standard Assessment/gi, 'Sci')
+    .replace(/Grade\s*(\d+)/gi, 'G$1')
+    .trim();
+}
+
+function formatParticipationDisplayLabel(name: string): string {
+  return name
+    .replace(/Maths Standard Assessment/gi, 'Maths')
+    .replace(/English Standard Assessment/gi, 'Eng')
+    .replace(/Science Standard Assessment/gi, 'Sci')
+    .replace(/Sample Standard Assessment/gi, 'Sample')
+    .replace(/\bAssessment\b/gi, '')
+    .replace(/\bGrade\b/gi, 'G')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+type ParticipationCategoryKey = 'maths' | 'english' | 'science' | 'general';
+
+function participationCategoryKey(name: string): ParticipationCategoryKey {
+  const n = name.toLowerCase();
+  if (n.includes('math')) return 'maths';
+  if (n.includes('english')) return 'english';
+  if (n.includes('science')) return 'science';
+  return 'general';
+}
+
+type ParticipationBarRow = {
+  assignmentId: number;
+  name: string;
+  participationPct: number;
+  shortName: string;
+};
+
+function disambiguateParticipationShortNames(rows: ParticipationBarRow[]): ParticipationBarRow[] {
+  const byShort = new Map<string, ParticipationBarRow[]>();
+  for (const row of rows) {
+    const k = row.shortName;
+    if (!byShort.has(k)) byShort.set(k, []);
+    byShort.get(k)!.push(row);
+  }
+  for (const group of byShort.values()) {
+    group.sort((a, b) => a.assignmentId - b.assignmentId);
+  }
+  return rows.map((row) => {
+    const group = byShort.get(row.shortName)!;
+    if (group.length <= 1) return row;
+    const idx = group.findIndex((x) => x.assignmentId === row.assignmentId);
+    return { ...row, shortName: `${row.shortName} (${idx + 1})` };
+  });
+}
+
+/** Horizontal bar chart height; `pdfMode` uses taller bars so PDF capture stays readable. */
+function participationCategoryChartHeightPx(barCount: number, pdfMode?: boolean): number {
+  if (!barCount) return pdfMode ? 168 : 140;
+  if (pdfMode) {
+    return Math.min(400, Math.max(220, barCount * 40 + 88));
+  }
+  return Math.min(380, Math.max(168, barCount * 30 + 64));
+}
+
+const PARTICIPATION_CATEGORY_SECTIONS: { key: ParticipationCategoryKey; title: string }[] = [
+  { key: 'maths', title: 'Maths' },
+  { key: 'english', title: 'English' },
+  { key: 'science', title: 'Science' },
+  { key: 'general', title: 'General' }
+];
 
 const MultiSelect: React.FC<{
   dropdownKey: Exclude<ActiveDropdown, null>;
@@ -163,7 +238,9 @@ const STEP_ACCENT = '#059669';
 
 const RegionTeachersStepChart: React.FC<{
   data: Array<{ name: string; label: string; count: number }>;
-}> = ({ data }) => {
+  /** Solid colors / no SVG gradients — better html2canvas PDF capture */
+  pdfMode?: boolean;
+}> = ({ data, pdfMode }) => {
   const uid = useId().replace(/:/g, '');
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
 
@@ -295,17 +372,19 @@ const RegionTeachersStepChart: React.FC<{
         role="img"
         aria-label="Teachers per region step chart"
       >
-        <defs>
-          <linearGradient id={`${uid}-fill`} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor={STEP_ACCENT} stopOpacity={0.2} />
-            <stop offset="55%" stopColor={STEP_ACCENT} stopOpacity={0.06} />
-            <stop offset="100%" stopColor={STEP_ACCENT} stopOpacity={0} />
-          </linearGradient>
-          <linearGradient id={`${uid}-stroke`} x1="0" y1="0" x2="1" y2="0">
-            <stop offset="0%" stopColor={STEP_MUTED} stopOpacity={0.85} />
-            <stop offset="100%" stopColor={STEP_ACCENT} stopOpacity={1} />
-          </linearGradient>
-        </defs>
+        {!pdfMode ? (
+          <defs>
+            <linearGradient id={`${uid}-fill`} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor={STEP_ACCENT} stopOpacity={0.2} />
+              <stop offset="55%" stopColor={STEP_ACCENT} stopOpacity={0.06} />
+              <stop offset="100%" stopColor={STEP_ACCENT} stopOpacity={0} />
+            </linearGradient>
+            <linearGradient id={`${uid}-stroke`} x1="0" y1="0" x2="1" y2="0">
+              <stop offset="0%" stopColor={STEP_MUTED} stopOpacity={0.85} />
+              <stop offset="100%" stopColor={STEP_ACCENT} stopOpacity={1} />
+            </linearGradient>
+          </defs>
+        ) : null}
 
         {xs.map((x, i) => (
           <line
@@ -322,18 +401,25 @@ const RegionTeachersStepChart: React.FC<{
         ))}
 
         {fillD ? (
-          <path d={fillD} fill={`url(#${uid}-fill)`} className="transition-opacity duration-200" opacity={0.95} />
+          <path
+            d={fillD}
+            fill={pdfMode ? 'rgba(5, 150, 105, 0.14)' : `url(#${uid}-fill)`}
+            className={pdfMode ? '' : 'transition-opacity duration-200'}
+            opacity={pdfMode ? 1 : 0.95}
+          />
         ) : null}
 
         {lineD ? (
           <path
             d={lineD}
             fill="none"
-            stroke={`url(#${uid}-stroke)`}
-            strokeWidth={3.25}
+            stroke={pdfMode ? STEP_ACCENT : `url(#${uid}-stroke)`}
+            strokeWidth={pdfMode ? 3 : 3.25}
             strokeLinecap="round"
             strokeLinejoin="round"
-            className={['transition-[filter] duration-200', hoverIdx != null ? 'su-step-line--glow' : ''].join(' ')}
+            className={
+              pdfMode ? '' : ['transition-[filter] duration-200', hoverIdx != null ? 'su-step-line--glow' : ''].join(' ')
+            }
           />
         ) : null}
 
@@ -477,7 +563,33 @@ const SuperintendentTeachersPage: React.FC = () => {
   const [schoolDistOrder, setSchoolDistOrder] = useState<'by_count' | 'alphabetical'>('by_count');
   const [teacherMetricsUpdatedAt, setTeacherMetricsUpdatedAt] = useState<number | null>(null);
   const schoolLineGlowUid = useId().replace(/:/g, '');
-  const regionGradeStepUid = useId().replace(/:/g, '');
+  const teachersPdfRef = useRef<HTMLDivElement>(null);
+  const [pdfExporting, setPdfExporting] = useState(false);
+  const [pdfMode, setPdfMode] = useState(false);
+  /** Full teacher list for PDF/html2canvas (table UI is paginated at TEACHERS_TABLE_PAGE_SIZE). */
+  const [pdfExportTableRows, setPdfExportTableRows] = useState<
+    NonNullable<NonNullable<typeof teacherMetrics>['tableRows']> | null
+  >(null);
+
+  const CHART_FIXED_PX = 300;
+  /** Stacked bar chart height for html2pdf capture (fixed Recharts box). */
+  const PDF_REGION_GRADE_CHART_PX = 320;
+  /** Fixed Recharts outer box for html2canvas (avoids ResponsiveContainer measurement races). */
+  const PDF_RECHARTS_WIDTH = 650;
+  /** Fits two Participation Analysis columns inside 780px PDF capture width (root padding + grid + card padding). */
+  const PDF_PARTICIPATION_CHART_WIDTH = 344;
+  const PDF_LINE_CHART_HEIGHT = 300;
+  const PDF_PERFORMANCE_SNAPSHOT_HEIGHT = 320;
+  const TEACHERS_TABLE_PAGE_SIZE = 10;
+  /** Matches backend cap in superintendentTeachersMetricsController (max 100 per request). */
+  const TEACHERS_METRICS_API_MAX_LIMIT = 100;
+
+  type TeacherMetricsTableRow = NonNullable<NonNullable<typeof teacherMetrics>['tableRows']>[number];
+
+  const tableRowsForDisplay = useMemo(() => {
+    if (pdfMode && pdfExportTableRows != null) return pdfExportTableRows;
+    return teacherMetrics?.tableRows ?? [];
+  }, [pdfMode, pdfExportTableRows, teacherMetrics?.tableRows]);
 
   useEffect(() => {
     const t = setTimeout(() => setDebouncedSearch(search), 320);
@@ -536,6 +648,42 @@ const SuperintendentTeachersPage: React.FC = () => {
     [regionIds, schoolIds, gradeIds]
   );
 
+  const fetchAllTeacherTableRowsForExport = useCallback(async (): Promise<TeacherMetricsTableRow[]> => {
+    const total = teacherMetrics?.pagination?.total ?? 0;
+    if (total <= 0) return [];
+    const limit = TEACHERS_METRICS_API_MAX_LIMIT;
+    const totalPages = Math.ceil(total / limit);
+    const all: TeacherMetricsTableRow[] = [];
+    for (let p = 1; p <= totalPages; p++) {
+      const res = await regionsAPI.getMyRegionTeachersMetrics({
+        regionIds: filters.regionIds,
+        schoolIds: filters.schoolIds,
+        gradeIds: filters.gradeIds,
+        subjectId: selectedSubjectId,
+        startDate: startDate || undefined,
+        endDate: endDate || undefined,
+        page: p,
+        limit,
+        sortKey,
+        sortDir,
+        search: debouncedSearch || undefined
+      });
+      all.push(...(res.tableRows ?? []));
+    }
+    return all;
+  }, [
+    teacherMetrics?.pagination?.total,
+    filters.regionIds,
+    filters.schoolIds,
+    filters.gradeIds,
+    selectedSubjectId,
+    startDate,
+    endDate,
+    sortKey,
+    sortDir,
+    debouncedSearch
+  ]);
+
   useEffect(() => {
     const fetchTeachers = async () => {
       try {
@@ -549,7 +697,7 @@ const SuperintendentTeachersPage: React.FC = () => {
           startDate: startDate || undefined,
           endDate: endDate || undefined,
           page,
-          limit: 25,
+          limit: TEACHERS_TABLE_PAGE_SIZE,
           sortKey,
           sortDir,
           search: debouncedSearch || undefined
@@ -629,6 +777,81 @@ const SuperintendentTeachersPage: React.FC = () => {
     const withScore = pc.filter((x) => x.avgScorePct != null);
     if (!withScore.length) return null;
     return [...withScore].sort((a, b) => a.avgScorePct - b.avgScorePct)[0];
+  }, [dashData]);
+
+  const performanceSnapshotChartRows = useMemo(() => {
+    const pc = dashData?.performanceComparison || [];
+    const withScore = pc.filter((x) => x.avgScorePct != null) as Array<{
+      assignmentId: number;
+      name: string;
+      avgScorePct: number;
+    }>;
+    const formatted = withScore.map((d) => ({
+      ...d,
+      shortName: formatAssessmentLabelShort(d.name)
+    }));
+    const sorted = [...formatted].sort((a, b) => b.avgScorePct - a.avgScorePct);
+    const top = sorted.slice(0, PERFORMANCE_SNAPSHOT_TOP_N);
+    // Recharts lists the first row at the bottom of the Y-axis; reverse so highest score is at the top.
+    return top.reverse();
+  }, [dashData]);
+
+  const performanceSnapshotChartHeight = useMemo(() => {
+    const n = performanceSnapshotChartRows.length;
+    if (!n) return CHART_FIXED_PX;
+    return Math.min(520, Math.max(280, n * 36 + 72));
+  }, [performanceSnapshotChartRows]);
+
+  const performanceSnapshotTotalCount = useMemo(() => {
+    const pc = dashData?.performanceComparison || [];
+    return pc.filter((x) => x.avgScorePct != null).length;
+  }, [dashData]);
+
+  const participationByCategoryCharts = useMemo(() => {
+    const raw = dashData?.participationByAssessment || [];
+    const buckets: Record<ParticipationCategoryKey, typeof raw> = {
+      maths: [],
+      english: [],
+      science: [],
+      general: []
+    };
+    for (const d of raw) {
+      buckets[participationCategoryKey(d.name)].push(d);
+    }
+
+    const buildCategory = (
+      items: typeof raw
+    ): { rows: ParticipationBarRow[]; totalInCategory: number } => {
+      const totalInCategory = items.length;
+      const base: ParticipationBarRow[] = items.map((d) => ({
+        assignmentId: d.assignmentId,
+        name: d.name,
+        participationPct: d.participationPct,
+        shortName: formatParticipationDisplayLabel(d.name)
+      }));
+      const unique = disambiguateParticipationShortNames(base);
+      const sorted = [...unique].sort((a, b) => b.participationPct - a.participationPct);
+      const top = sorted.slice(0, PARTICIPATION_CHART_TOP_N);
+      return { rows: top.reverse(), totalInCategory };
+    };
+
+    return {
+      maths: buildCategory(buckets.maths),
+      english: buildCategory(buckets.english),
+      science: buildCategory(buckets.science),
+      general: buildCategory(buckets.general)
+    };
+  }, [dashData]);
+
+  const participationInsights = useMemo(() => {
+    const raw = dashData?.participationByAssessment || [];
+    if (!raw.length) return null;
+    const sorted = [...raw].sort((a, b) => b.participationPct - a.participationPct);
+    return {
+      highest: sorted[0],
+      lowest: sorted[sorted.length - 1],
+      total: raw.length
+    };
   }, [dashData]);
 
   const teachersByRegionGradeChart = useMemo(() => {
@@ -724,9 +947,9 @@ const SuperintendentTeachersPage: React.FC = () => {
   const lineGlowFilterId = `sut-lg-${schoolLineGlowUid}`;
   const dotGlowFilterId = `sut-dg-${schoolLineGlowUid}`;
 
-  const exportCsv = () => {
-    const rowsData = teacherMetrics?.tableRows;
-    if (!rowsData?.length) return;
+  const exportCsv = async () => {
+    const rowsData = await fetchAllTeacherTableRowsForExport();
+    if (!rowsData.length) return;
     const cols = [
       'Teacher',
       'Region',
@@ -758,6 +981,76 @@ const SuperintendentTeachersPage: React.FC = () => {
     a.download = `teachers-analytics-export-${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
     URL.revokeObjectURL(url);
+  };
+
+  const downloadTeachersPdf = async () => {
+    const el = teachersPdfRef.current;
+    if (!dashData || !el) return;
+    setPdfExporting(true);
+    try {
+      const allRows = await fetchAllTeacherTableRowsForExport();
+      if (!allRows.length) return;
+      flushSync(() => {
+        setPdfExportTableRows(allRows);
+        setPdfMode(true);
+      });
+      await new Promise<void>((r) => setTimeout(r, 600));
+      el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      await new Promise<void>((r) => requestAnimationFrame(() => r()));
+      await new Promise<void>((r) => setTimeout(r, 500));
+      window.dispatchEvent(new Event('resize'));
+      await new Promise<void>((r) => setTimeout(r, 400));
+      const html2pdf = (await import('html2pdf.js')).default;
+      const filename = `teachers-analytics-${new Date().toISOString().slice(0, 10)}.pdf`;
+      const captureW = Math.max(el.scrollWidth, 780);
+      await html2pdf()
+        .set({
+          margin: [8, 8, 8, 8],
+          filename,
+          /* html2pdf.js supports pagebreak; typings omit it */
+          pagebreak: {
+            mode: ['css', 'legacy'],
+            avoid: [
+              '.teachers-pdf-root .su-chart-card',
+              '.teachers-pdf-root .pdf-neon-chart',
+              '.teachers-pdf-root .pdf-participation-analysis-root',
+              '.teachers-pdf-root .pdf-participation-category-chart',
+              '.teachers-pdf-root .pdf-all-teachers-block',
+            ],
+          },
+          image: { type: 'jpeg', quality: 0.92 },
+          html2canvas: {
+            scale: 2,
+            useCORS: true,
+            logging: false,
+            scrollX: 0,
+            scrollY: 0,
+            backgroundColor: '#ffffff',
+            windowWidth: captureW,
+            windowHeight: Math.max(document.documentElement.scrollHeight, document.body.scrollHeight),
+            onclone: (doc: Document) => {
+              doc.querySelectorAll('[data-pdf-hide]').forEach((node) => {
+                (node as HTMLElement).style.setProperty('display', 'none', 'important');
+              });
+              const root = doc.querySelector('.teachers-pdf-root');
+              if (root) {
+                const r = root as HTMLElement;
+                r.style.width = '780px';
+                r.style.maxWidth = '780px';
+                r.style.minWidth = '780px';
+                r.classList.add('teachers-pdf-capture-active');
+              }
+            }
+          },
+          jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
+        } as Record<string, unknown>)
+        .from(el)
+        .save();
+    } finally {
+      setPdfMode(false);
+      setPdfExportTableRows(null);
+      setPdfExporting(false);
+    }
   };
 
   const onSort = (key: typeof sortKey) => {
@@ -795,11 +1088,16 @@ const SuperintendentTeachersPage: React.FC = () => {
           </button>
           <button
             type="button"
-            onClick={() => window.print()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-3 py-2 text-xs font-medium text-gray-800 hover:bg-gray-50"
+            onClick={() => void downloadTeachersPdf()}
+            disabled={!dashData || pdfExporting}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-3 py-2 text-xs font-medium text-gray-800 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40"
           >
-            <Download className="h-3.5 w-3.5" />
-            Print / PDF
+            {pdfExporting ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Download className="h-3.5 w-3.5" />
+            )}
+            {pdfExporting ? 'Preparing PDF…' : 'Download PDF'}
           </button>
         </div>
       }
@@ -874,8 +1172,19 @@ const SuperintendentTeachersPage: React.FC = () => {
       {teachersMetricsError && <div className="mb-4 text-sm text-rose-600">{teachersMetricsError}</div>}
 
       {data && (
-        <>
-          <div className="cards-container mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div
+          ref={teachersPdfRef}
+          className={['teachers-pdf-root w-full min-w-0 space-y-4', pdfMode ? 'teachers-pdf-capture-active' : ''].join(' ')}
+        >
+          <div className="su-surface p-4">
+            <div className="text-sm font-semibold text-gray-900">Teachers — analytics export</div>
+            <p className="mt-1 text-xs text-gray-600">
+              {startDate && endDate ? `Date range: ${startDate} to ${endDate}` : 'All dates in filter scope'}
+              {' · '}
+              Generated {new Date().toLocaleString()}
+            </p>
+          </div>
+          <div className="pdf-kpi-row cards-container mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             {kpiCard(
               'Total Teachers',
               teacherMetrics ? teacherMetrics.totalTeachers : '0'
@@ -886,13 +1195,13 @@ const SuperintendentTeachersPage: React.FC = () => {
           </div>
 
           <div className="space-y-4">
-            <div className="su-neon-chart-card h-[450px]">
+            <div className="pdf-neon-chart su-neon-chart-card h-[450px]">
               <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
                 <p className="text-xs text-slate-400">
                   Data updated{' '}
                   {teacherMetricsUpdatedAt != null ? formatMetricsRelativeTime(teacherMetricsUpdatedAt) : '—'}
                 </p>
-                <div className="relative">
+                <div className="relative" data-pdf-hide>
                   <select
                     aria-label="Order schools on chart"
                     value={schoolDistOrder}
@@ -918,144 +1227,212 @@ const SuperintendentTeachersPage: React.FC = () => {
                 you select above.
               </p>
               <div
-                className="relative h-72 min-h-[18rem] w-full min-w-0 overflow-x-auto overflow-y-hidden rounded-xl border border-cyan-500/10 bg-[linear-gradient(rgba(56,189,248,0.07)_1px,transparent_1px),linear-gradient(90deg,rgba(56,189,248,0.07)_1px,transparent_1px)] bg-[length:22px_22px] bg-center"
+                className="pdf-school-chart-inner relative min-h-[300px] w-full min-w-0 overflow-x-auto overflow-y-visible rounded-xl border border-cyan-500/10 bg-[linear-gradient(rgba(56,189,248,0.07)_1px,transparent_1px),linear-gradient(90deg,rgba(56,189,248,0.07)_1px,transparent_1px)] bg-[length:22px_22px] bg-center"
               >
                 {teacherLineChartData.length ? (
-                  <ResponsiveContainer width="100%" height={288} minWidth={320}>
-                    <LineChart
-                      data={teacherLineChartData}
-                      margin={{ top: 15, right: 16, left: 36, bottom: 10 }}
+                  pdfMode ? (
+                    <div
+                      className="mx-auto w-full max-w-full"
+                      style={{ width: PDF_RECHARTS_WIDTH, height: PDF_LINE_CHART_HEIGHT }}
                     >
-                      <defs>
-                        <filter
-                          id={lineGlowFilterId}
-                          x="-80%"
-                          y="-80%"
-                          width="260%"
-                          height="260%"
-                        >
-                          <feGaussianBlur stdDeviation="3" result="b" />
-                          <feMerge>
-                            <feMergeNode in="b" />
-                            <feMergeNode in="SourceGraphic" />
-                          </feMerge>
-                        </filter>
-                        <filter
-                          id={dotGlowFilterId}
-                          x="-100%"
-                          y="-100%"
-                          width="300%"
-                          height="300%"
-                        >
-                          <feGaussianBlur stdDeviation="5" result="db" />
-                          <feMerge>
-                            <feMergeNode in="db" />
-                            <feMergeNode in="SourceGraphic" />
-                          </feMerge>
-                        </filter>
-                      </defs>
-                      <CartesianGrid stroke="rgba(56, 189, 248, 0.12)" vertical horizontal />
-                      <XAxis
-                        dataKey="name"
-                        tick={{ fontSize: 10, fill: '#94a3b8' }}
-                        interval={0}
-                        angle={-32}
-                        textAnchor="end"
-                        dy={6}
-                        height={88}
-                        tickMargin={14}
-                      />
-                      <YAxis
-                        allowDecimals={false}
-                        tick={{ fontSize: 11, fill: '#94a3b8' }}
-                        width={44}
-                        tickMargin={8}
-                      />
-                      <Tooltip
-                        cursor={{ stroke: 'rgba(56, 189, 248, 0.35)', strokeWidth: 1 }}
-                        content={({ active, payload }) => {
-                          if (!active || !payload?.length) return null;
-                          const row = payload[0]?.payload as { name?: string; count?: number } | undefined;
-                          const school = row?.name != null ? String(row.name) : '';
-                          const n = Number(row?.count ?? 0);
-                          return (
-                            <div
-                              className="rounded-lg border  px-3 py-2 text-xs shadow-lg"
-                              style={{
-                                background: 'rgba(15, 23, 42, 0.96)',
-                                boxShadow: '0 12px 32px rgba(0,0,0,0.45)'
-                              }}
-                            >
-                              <div className="font-medium text-slate-200">{school}</div>
-                              <div className="mt-1 tabular-nums text-cyan-200">
-                                Teachers: <span className="font-semibold text-white">{n}</span>
+                      <LineChart
+                        width={PDF_RECHARTS_WIDTH}
+                        height={PDF_LINE_CHART_HEIGHT}
+                        data={teacherLineChartData}
+                        margin={{ top: 15, right: 16, left: 36, bottom: 28 }}
+                      >
+                        <CartesianGrid stroke="rgba(56, 189, 248, 0.12)" vertical horizontal />
+                        <XAxis
+                          dataKey="name"
+                          tick={{ fontSize: 10, fill: '#94a3b8' }}
+                          interval={0}
+                          angle={-32}
+                          textAnchor="end"
+                          dy={6}
+                          height={88}
+                          tickMargin={14}
+                        />
+                        <YAxis
+                          allowDecimals={false}
+                          tick={{ fontSize: 11, fill: '#94a3b8' }}
+                          width={44}
+                          tickMargin={8}
+                        />
+                        <Tooltip
+                          cursor={{ stroke: 'rgba(56, 189, 248, 0.35)', strokeWidth: 1 }}
+                          content={({ active, payload }) => {
+                            if (!active || !payload?.length) return null;
+                            const row = payload[0]?.payload as { name?: string; count?: number } | undefined;
+                            const school = row?.name != null ? String(row.name) : '';
+                            const n = Number(row?.count ?? 0);
+                            return (
+                              <div
+                                className="rounded-lg border  px-3 py-2 text-xs shadow-lg"
+                                style={{
+                                  background: 'rgba(15, 23, 42, 0.96)',
+                                  boxShadow: '0 12px 32px rgba(0,0,0,0.45)'
+                                }}
+                              >
+                                <div className="font-medium text-slate-200">{school}</div>
+                                <div className="mt-1 tabular-nums text-cyan-200">
+                                  Teachers: <span className="font-semibold text-white">{n}</span>
+                                </div>
                               </div>
-                            </div>
-                          );
-                        }}
-                      />
-                      <Line
-                        type="monotone"
-                        dataKey="count"
-                        stroke="#22d3ee"
-                        strokeWidth={5}
-                        strokeOpacity={0.22}
-                        dot={false}
-                        isAnimationActive={false}
-                      />
-                      <Line
-                        type="monotone"
-                        dataKey="count"
-                        stroke="#7dd3fc"
-                        strokeWidth={2}
-                        filter={`url(#${lineGlowFilterId})`}
-                        dot={(props) => {
-                          const { cx, cy, payload } = props;
-                          if (!payload?.isPeak || cx == null || cy == null) return null;
-                          return (
-                            <g>
-                              <circle
-                                cx={cx}
-                                cy={cy}
-                                r={12}
-                                fill="#22d3ee"
-                                fillOpacity={0.35}
-                                filter={`url(#${dotGlowFilterId})`}
-                              />
-                              <circle
-                                cx={cx}
-                                cy={cy}
-                                r={5}
-                                fill="#f0f9ff"
-                                stroke="#22d3ee"
-                                strokeWidth={2}
-                              />
-                            </g>
-                          );
-                        }}
-                        activeDot={{ r: 5, fill: '#fff', stroke: '#22d3ee', strokeWidth: 2 }}
-                        isAnimationActive={false}
-                      />
-                    </LineChart>
-                  </ResponsiveContainer>
+                            );
+                          }}
+                        />
+                        <Line
+                          type="monotone"
+                          dataKey="count"
+                          stroke="#22d3ee"
+                          strokeWidth={2}
+                          dot={(props) => {
+                            const { cx, cy, payload } = props;
+                            if (!payload?.isPeak || cx == null || cy == null) return null;
+                            return <circle cx={cx} cy={cy} r={5} fill="#f0f9ff" stroke="#22d3ee" strokeWidth={2} />;
+                          }}
+                          activeDot={{ r: 5, fill: '#fff', stroke: '#22d3ee', strokeWidth: 2 }}
+                          isAnimationActive={false}
+                        />
+                      </LineChart>
+                    </div>
+                  ) : (
+                    <ResponsiveContainer width="100%" height={CHART_FIXED_PX} minWidth={0}>
+                      <LineChart
+                        data={teacherLineChartData}
+                        margin={{ top: 15, right: 16, left: 36, bottom: 28 }}
+                      >
+                        <defs>
+                          <filter
+                            id={lineGlowFilterId}
+                            x="-80%"
+                            y="-80%"
+                            width="260%"
+                            height="260%"
+                          >
+                            <feGaussianBlur stdDeviation="3" result="b" />
+                            <feMerge>
+                              <feMergeNode in="b" />
+                              <feMergeNode in="SourceGraphic" />
+                            </feMerge>
+                          </filter>
+                          <filter
+                            id={dotGlowFilterId}
+                            x="-100%"
+                            y="-100%"
+                            width="300%"
+                            height="300%"
+                          >
+                            <feGaussianBlur stdDeviation="5" result="db" />
+                            <feMerge>
+                              <feMergeNode in="db" />
+                              <feMergeNode in="SourceGraphic" />
+                            </feMerge>
+                          </filter>
+                        </defs>
+                        <CartesianGrid stroke="rgba(56, 189, 248, 0.12)" vertical horizontal />
+                        <XAxis
+                          dataKey="name"
+                          tick={{ fontSize: 10, fill: '#94a3b8' }}
+                          interval={0}
+                          angle={-32}
+                          textAnchor="end"
+                          dy={6}
+                          height={88}
+                          tickMargin={14}
+                        />
+                        <YAxis
+                          allowDecimals={false}
+                          tick={{ fontSize: 11, fill: '#94a3b8' }}
+                          width={44}
+                          tickMargin={8}
+                        />
+                        <Tooltip
+                          cursor={{ stroke: 'rgba(56, 189, 248, 0.35)', strokeWidth: 1 }}
+                          content={({ active, payload }) => {
+                            if (!active || !payload?.length) return null;
+                            const row = payload[0]?.payload as { name?: string; count?: number } | undefined;
+                            const school = row?.name != null ? String(row.name) : '';
+                            const n = Number(row?.count ?? 0);
+                            return (
+                              <div
+                                className="rounded-lg border  px-3 py-2 text-xs shadow-lg"
+                                style={{
+                                  background: 'rgba(15, 23, 42, 0.96)',
+                                  boxShadow: '0 12px 32px rgba(0,0,0,0.45)'
+                                }}
+                              >
+                                <div className="font-medium text-slate-200">{school}</div>
+                                <div className="mt-1 tabular-nums text-cyan-200">
+                                  Teachers: <span className="font-semibold text-white">{n}</span>
+                                </div>
+                              </div>
+                            );
+                          }}
+                        />
+                        <Line
+                          type="monotone"
+                          dataKey="count"
+                          stroke="#22d3ee"
+                          strokeWidth={5}
+                          strokeOpacity={0.22}
+                          dot={false}
+                          isAnimationActive={false}
+                        />
+                        <Line
+                          type="monotone"
+                          dataKey="count"
+                          stroke="#7dd3fc"
+                          strokeWidth={2}
+                          filter={`url(#${lineGlowFilterId})`}
+                          dot={(props) => {
+                            const { cx, cy, payload } = props;
+                            if (!payload?.isPeak || cx == null || cy == null) return null;
+                            return (
+                              <g>
+                                <circle
+                                  cx={cx}
+                                  cy={cy}
+                                  r={12}
+                                  fill="#22d3ee"
+                                  fillOpacity={0.35}
+                                  filter={`url(#${dotGlowFilterId})`}
+                                />
+                                <circle
+                                  cx={cx}
+                                  cy={cy}
+                                  r={5}
+                                  fill="#f0f9ff"
+                                  stroke="#22d3ee"
+                                  strokeWidth={2}
+                                />
+                              </g>
+                            );
+                          }}
+                          activeDot={{ r: 5, fill: '#fff', stroke: '#22d3ee', strokeWidth: 2 }}
+                          isAnimationActive={false}
+                        />
+                      </LineChart>
+                    </ResponsiveContainer>
+                  )
                 ) : (
-                  <div className="flex h-72 items-center justify-center text-sm text-slate-500">
+                  <div className="flex min-h-[300px] items-center justify-center text-sm text-slate-500">
                     No teacher breakdown for the selected filters.
                   </div>
                 )}
               </div>
             </div>
 
-            <div className="grid gap-4 md:grid-cols-2">
+            <div className="pdf-chart-grid-split grid gap-4 md:grid-cols-2">
               <div className="su-chart-card overflow-hidden p-4">
                 <div className="mb-2 text-sm font-semibold text-gray-900">Teachers by region</div>
                 <p className="mb-3 text-xs text-gray-500">
                   Number of teachers in each region for the current filters (same scope as Total Teachers). Hover a
                   point for counts and share of total.
                 </p>
-                <div className="min-h-[17rem] w-full min-w-0">
+                <div className="pdf-region-chart-host min-h-[17rem] w-full min-w-0">
                   {teachersByRegionData.length ? (
-                    <RegionTeachersStepChart data={teachersByRegionData} />
+                    <RegionTeachersStepChart data={teachersByRegionData} pdfMode={pdfMode} />
                   ) : (
                     <div className="flex min-h-[14rem] items-center justify-center rounded-xl border border-dashed border-slate-200 bg-slate-50/80 text-sm text-gray-500">
                       No regional teacher breakdown for the selected filters.
@@ -1070,81 +1447,159 @@ const SuperintendentTeachersPage: React.FC = () => {
                   Teacher counts per region, stacked by assigned grade (same scope as Total Teachers). Teachers with
                   multiple grades appear in each relevant grade.
                 </p>
-                <div className="su-light-stack-chart min-h-[17rem] w-full min-w-0 px-1 pb-1 pt-2">
+                <div
+                  className={[
+                    'pdf-grade-stack-host su-light-stack-chart w-full min-w-0 px-1 pb-1 pt-2',
+                    pdfMode ? 'min-h-0' : 'min-h-[17rem]',
+                  ].join(' ')}
+                >
                   {teachersByRegionGradeChart.stackedRows.length && teachersByRegionGradeChart.gradeStackKeys.length ? (
-                    <ResponsiveContainer width="100%" height={268}>
-                      <AreaChart
-                        data={teachersByRegionGradeChart.stackedRows}
-                        margin={{ top: 10, right: 10, left: 0, bottom: 36 }}
+                    pdfMode ? (
+                      <div
+                        className="mx-auto w-full max-w-full"
+                        style={{ width: PDF_RECHARTS_WIDTH, height: PDF_REGION_GRADE_CHART_PX }}
                       >
-                        <defs>
-                          {teachersByRegionGradeChart.gradeStackKeys.map((gk, idx) => (
-                            <linearGradient key={gk} id={`${regionGradeStepUid}-g-${gk}`} x1="0" y1="0" x2="0" y2="1">
-                              <stop offset="0%" stopColor={BAR_PALETTE[idx % BAR_PALETTE.length]} stopOpacity={0.42} />
-                              <stop offset="100%" stopColor={BAR_PALETTE[idx % BAR_PALETTE.length]} stopOpacity={0.08} />
-                            </linearGradient>
-                          ))}
-                        </defs>
-                        <CartesianGrid stroke="#e8ecf1" vertical={false} />
-                        <XAxis
-                          dataKey="label"
-                          tick={{ fontSize: 10, fill: '#64748b' }}
-                          interval={0}
-                          angle={-18}
-                          textAnchor="end"
-                          height={44}
-                          axisLine={{ stroke: '#e2e8f0' }}
-                          tickLine={{ stroke: '#e2e8f0' }}
-                        />
-                        <YAxis
-                          allowDecimals={false}
-                          tick={{ fontSize: 11, fill: '#64748b' }}
-                          width={36}
-                          axisLine={false}
-                          tickLine={false}
-                        />
-                        <Tooltip
-                          cursor={{ stroke: '#94a3b8', strokeWidth: 1, strokeDasharray: '4 4' }}
-                          content={({ active, payload, label }) => {
-                            if (!active || !payload?.length) return null;
-                            const row = payload[0]?.payload as Record<string, unknown> | undefined;
-                            const region = row?.name != null ? String(row.name) : String(label ?? '');
-                            return (
-                              <div className="rounded-[10px] border border-slate-200/90 bg-white/95 px-3 py-2 text-xs shadow-lg backdrop-blur-sm">
-                                <div className="font-semibold text-slate-800">{region}</div>
-                                <ul className="mt-1.5 space-y-0.5">
-                                  {payload
-                                    .filter((p) => p.name && Number(p.value ?? 0) > 0)
-                                    .map((p) => (
-                                      <li key={String(p.dataKey)} className="flex justify-between gap-4 tabular-nums">
-                                        <span className="text-slate-500">{p.name}</span>
-                                        <span className="font-medium text-slate-800">{Number(p.value ?? 0)}</span>
-                                      </li>
-                                    ))}
-                                </ul>
-                              </div>
-                            );
-                          }}
-                        />
-                        <Legend
-                          wrapperStyle={{ fontSize: 11, paddingTop: 8 }}
-                          formatter={(value) => <span className="text-slate-600">{value}</span>}
-                        />
-                        {teachersByRegionGradeChart.gradeStackKeys.map((gk, idx) => (
-                          <Area
-                            key={gk}
-                            type="stepAfter"
-                            dataKey={gk}
-                            stackId="rg"
-                            name={teachersByRegionGradeChart.gradeLabels.get(gk) ?? gk}
-                            stroke={BAR_PALETTE[idx % BAR_PALETTE.length]}
-                            strokeWidth={2}
-                            fill={`url(#${regionGradeStepUid}-g-${gk})`}
-                            activeDot={{ r: 4, strokeWidth: 2, fill: '#fff' }}
+                        <BarChart
+                          width={PDF_RECHARTS_WIDTH}
+                          height={PDF_REGION_GRADE_CHART_PX}
+                          data={teachersByRegionGradeChart.stackedRows}
+                          margin={{ top: 10, right: 12, left: 2, bottom: 40 }}
+                          barCategoryGap="18%"
+                        >
+                          <CartesianGrid stroke="#e8ecf1" vertical={false} />
+                          <XAxis
+                            dataKey="label"
+                            tick={{ fontSize: 10, fill: '#64748b' }}
+                            interval={0}
+                            angle={-18}
+                            textAnchor="end"
+                            height={48}
+                            axisLine={{ stroke: '#e2e8f0' }}
+                            tickLine={{ stroke: '#e2e8f0' }}
                           />
-                        ))}
-                      </AreaChart>
-                    </ResponsiveContainer>
+                          <YAxis
+                            allowDecimals={false}
+                            tick={{ fontSize: 11, fill: '#64748b' }}
+                            width={38}
+                            axisLine={false}
+                            tickLine={false}
+                          />
+                          <Tooltip
+                            cursor={{ fill: 'rgba(148, 163, 184, 0.12)' }}
+                            content={({ active, payload, label }) => {
+                              if (!active || !payload?.length) return null;
+                              const row = payload[0]?.payload as Record<string, unknown> | undefined;
+                              const region = row?.name != null ? String(row.name) : String(label ?? '');
+                              return (
+                                <div className="rounded-[10px] border border-slate-200/90 bg-white/95 px-3 py-2 text-xs shadow-lg backdrop-blur-sm">
+                                  <div className="font-semibold text-slate-800">{region}</div>
+                                  <ul className="mt-1.5 space-y-0.5">
+                                    {payload
+                                      .filter((p) => p.name && Number(p.value ?? 0) > 0)
+                                      .map((p) => (
+                                        <li key={String(p.dataKey)} className="flex justify-between gap-4 tabular-nums">
+                                          <span className="text-slate-500">{p.name}</span>
+                                          <span className="font-medium text-slate-800">{Number(p.value ?? 0)}</span>
+                                        </li>
+                                      ))}
+                                  </ul>
+                                </div>
+                              );
+                            }}
+                          />
+                          <Legend
+                            wrapperStyle={{ fontSize: 11, paddingTop: 8 }}
+                            formatter={(value) => <span className="text-slate-600">{value}</span>}
+                          />
+                          {teachersByRegionGradeChart.gradeStackKeys.map((gk, idx) => {
+                            const c = BAR_PALETTE[idx % BAR_PALETTE.length];
+                            return (
+                              <Bar
+                                key={gk}
+                                dataKey={gk}
+                                stackId="rg"
+                                name={teachersByRegionGradeChart.gradeLabels.get(gk) ?? gk}
+                                fill={c}
+                                stroke={c}
+                                strokeWidth={0.5}
+                                maxBarSize={56}
+                                isAnimationActive={false}
+                              />
+                            );
+                          })}
+                        </BarChart>
+                      </div>
+                    ) : (
+                      <ResponsiveContainer width="100%" height={CHART_FIXED_PX} minWidth={0}>
+                        <BarChart
+                          data={teachersByRegionGradeChart.stackedRows}
+                          margin={{ top: 10, right: 12, left: 2, bottom: 40 }}
+                          barCategoryGap="18%"
+                        >
+                          <CartesianGrid stroke="#e8ecf1" vertical={false} />
+                          <XAxis
+                            dataKey="label"
+                            tick={{ fontSize: 10, fill: '#64748b' }}
+                            interval={0}
+                            angle={-18}
+                            textAnchor="end"
+                            height={48}
+                            axisLine={{ stroke: '#e2e8f0' }}
+                            tickLine={{ stroke: '#e2e8f0' }}
+                          />
+                          <YAxis
+                            allowDecimals={false}
+                            tick={{ fontSize: 11, fill: '#64748b' }}
+                            width={38}
+                            axisLine={false}
+                            tickLine={false}
+                          />
+                          <Tooltip
+                            cursor={{ fill: 'rgba(148, 163, 184, 0.12)' }}
+                            content={({ active, payload, label }) => {
+                              if (!active || !payload?.length) return null;
+                              const row = payload[0]?.payload as Record<string, unknown> | undefined;
+                              const region = row?.name != null ? String(row.name) : String(label ?? '');
+                              return (
+                                <div className="rounded-[10px] border border-slate-200/90 bg-white/95 px-3 py-2 text-xs shadow-lg backdrop-blur-sm">
+                                  <div className="font-semibold text-slate-800">{region}</div>
+                                  <ul className="mt-1.5 space-y-0.5">
+                                    {payload
+                                      .filter((p) => p.name && Number(p.value ?? 0) > 0)
+                                      .map((p) => (
+                                        <li key={String(p.dataKey)} className="flex justify-between gap-4 tabular-nums">
+                                          <span className="text-slate-500">{p.name}</span>
+                                          <span className="font-medium text-slate-800">{Number(p.value ?? 0)}</span>
+                                        </li>
+                                      ))}
+                                  </ul>
+                                </div>
+                              );
+                            }}
+                          />
+                          <Legend
+                            wrapperStyle={{ fontSize: 11, paddingTop: 8 }}
+                            formatter={(value) => <span className="text-slate-600">{value}</span>}
+                          />
+                          {teachersByRegionGradeChart.gradeStackKeys.map((gk, idx) => {
+                            const c = BAR_PALETTE[idx % BAR_PALETTE.length];
+                            return (
+                              <Bar
+                                key={gk}
+                                dataKey={gk}
+                                stackId="rg"
+                                name={teachersByRegionGradeChart.gradeLabels.get(gk) ?? gk}
+                                fill={c}
+                                stroke={c}
+                                strokeWidth={0.5}
+                                maxBarSize={56}
+                                isAnimationActive={false}
+                              />
+                            );
+                          })}
+                        </BarChart>
+                      </ResponsiveContainer>
+                    )
                   ) : (
                     <div className="flex min-h-[14rem] items-center justify-center text-sm text-gray-500">
                       No grade-by-region teacher data for the selected filters.
@@ -1154,29 +1609,127 @@ const SuperintendentTeachersPage: React.FC = () => {
               </div>
             </div>
 
-            <div className="grid gap-4 md:grid-cols-2">
+            <div className="pdf-chart-grid-split grid gap-4 md:grid-cols-2">
               <div className="su-chart-card p-4">
-                <div className="mb-2 text-sm font-semibold text-gray-900">Assessment performance snapshot</div>
-                <div className="h-64 min-h-[16rem] w-full min-w-0">
-                  <ResponsiveContainer width="100%" height={256}>
-                    <BarChart data={data.performanceComparison} margin={{ top: 8, right: 8, left: 0, bottom: 40 }}>
-                      <CartesianGrid stroke={COLORS.grid} vertical={false} />
-                      <XAxis dataKey="name" angle={-20} textAnchor="end" height={56} tick={{ fontSize: 10 }} interval={0} />
-                      <YAxis domain={[0, 100]} tick={{ fontSize: 11 }} />
-                      <Tooltip formatter={(v) => [`${Number(v || 0).toFixed(1)}%`, 'Avg']} />
-                      <Bar dataKey="avgScorePct" radius={[6, 6, 0, 0]} maxBarSize={40}>
-                        {data.performanceComparison.map((entry, idx) => (
-                          <Cell
-                            key={entry.assignmentId}
-                            fill={
-                              weakestAssessment?.assignmentId === entry.assignmentId ? COLORS.rose : BAR_PALETTE[idx % BAR_PALETTE.length]
-                            }
+                <h3 className="mb-0 text-sm font-semibold text-gray-900">Assessment performance snapshot</h3>
+                {performanceSnapshotTotalCount > PERFORMANCE_SNAPSHOT_TOP_N && (
+                  <p className="chart-subtitle mt-1 text-xs text-gray-500">
+                    Showing top {PERFORMANCE_SNAPSHOT_TOP_N} by average score ({performanceSnapshotTotalCount} in scope).
+                  </p>
+                )}
+                {performanceSnapshotChartRows.length === 0 ? (
+                  <div className="flex min-h-[14rem] items-center justify-center rounded-lg border border-dashed border-gray-200 bg-gray-50/50 text-sm text-gray-500">
+                    No assessment average scores in scope.
+                  </div>
+                ) : (
+                  <div
+                    className="pdf-bar-chart-host w-full min-w-0 overflow-visible"
+                    style={
+                      pdfMode
+                        ? { minHeight: PDF_PERFORMANCE_SNAPSHOT_HEIGHT, height: PDF_PERFORMANCE_SNAPSHOT_HEIGHT }
+                        : { minHeight: performanceSnapshotChartHeight, height: performanceSnapshotChartHeight }
+                    }
+                  >
+                    {pdfMode ? (
+                      <div
+                        className="mx-auto w-full max-w-full"
+                        style={{ width: PDF_RECHARTS_WIDTH, height: PDF_PERFORMANCE_SNAPSHOT_HEIGHT }}
+                      >
+                        <BarChart
+                          width={PDF_RECHARTS_WIDTH}
+                          height={PDF_PERFORMANCE_SNAPSHOT_HEIGHT}
+                          layout="vertical"
+                          data={performanceSnapshotChartRows}
+                          margin={{ top: 30, right: 30, left: 20, bottom: 40 }}
+                        >
+                          <CartesianGrid stroke={COLORS.grid} strokeDasharray="3 3" horizontal={false} />
+                          <XAxis
+                            type="number"
+                            domain={[0, 100]}
+                            tick={{ fontSize: 11 }}
+                            tickFormatter={(v) => `${v}%`}
                           />
-                        ))}
-                      </Bar>
-                    </BarChart>
-                  </ResponsiveContainer>
-                </div>
+                          <YAxis
+                            type="category"
+                            dataKey="shortName"
+                            width={230}
+                            tick={{ fontSize: 10 }}
+                            interval={0}
+                          />
+                          <Tooltip
+                            formatter={(value, _name, item) => {
+                              const row = item?.payload as { name?: string } | undefined;
+                              return [`${Number(value ?? 0).toFixed(1)}%`, row?.name ?? 'Assessment'];
+                            }}
+                          />
+                          <Bar
+                            dataKey="avgScorePct"
+                            radius={[0, 6, 6, 0]}
+                            maxBarSize={28}
+                            isAnimationActive={false}
+                          >
+                            {performanceSnapshotChartRows.map((entry, idx) => (
+                              <Cell
+                                key={entry.assignmentId}
+                                fill={
+                                  weakestAssessment?.assignmentId === entry.assignmentId
+                                    ? COLORS.rose
+                                    : BAR_PALETTE[idx % BAR_PALETTE.length]
+                                }
+                              />
+                            ))}
+                          </Bar>
+                        </BarChart>
+                      </div>
+                    ) : (
+                      <ResponsiveContainer width="100%" height={performanceSnapshotChartHeight} minWidth={0}>
+                        <BarChart
+                          layout="vertical"
+                          data={performanceSnapshotChartRows}
+                          margin={{ top: 30, right: 30, left: 20, bottom: 40 }}
+                        >
+                          <CartesianGrid stroke={COLORS.grid} strokeDasharray="3 3" horizontal={false} />
+                          <XAxis
+                            type="number"
+                            domain={[0, 100]}
+                            tick={{ fontSize: 11 }}
+                            tickFormatter={(v) => `${v}%`}
+                          />
+                          <YAxis
+                            type="category"
+                            dataKey="shortName"
+                            width={200}
+                            tick={{ fontSize: 10 }}
+                            interval={0}
+                          />
+                          <Tooltip
+                            formatter={(value, _name, item) => {
+                              const row = item?.payload as { name?: string } | undefined;
+                              return [`${Number(value ?? 0).toFixed(1)}%`, row?.name ?? 'Assessment'];
+                            }}
+                          />
+                          <Bar
+                            dataKey="avgScorePct"
+                            radius={[0, 6, 6, 0]}
+                            maxBarSize={28}
+                            isAnimationActive={false}
+                          >
+                            {performanceSnapshotChartRows.map((entry, idx) => (
+                              <Cell
+                                key={entry.assignmentId}
+                                fill={
+                                  weakestAssessment?.assignmentId === entry.assignmentId
+                                    ? COLORS.rose
+                                    : BAR_PALETTE[idx % BAR_PALETTE.length]
+                                }
+                              />
+                            ))}
+                          </Bar>
+                        </BarChart>
+                      </ResponsiveContainer>
+                    )}
+                  </div>
+                )}
                 {weakestAssessment && (
                   <p className="mt-2 text-xs text-rose-600">
                     Lowest: {weakestAssessment.name} ({weakestAssessment.avgScorePct.toFixed(1)}%)
@@ -1185,25 +1738,190 @@ const SuperintendentTeachersPage: React.FC = () => {
               </div>
 
               <div className="su-chart-card p-4">
-                <div className="mb-2 text-sm font-semibold text-gray-900">Participation Analysis</div>
-                <div className="h-64 min-h-[16rem] w-full min-w-0">
-                  <ResponsiveContainer width="100%" height={256}>
-                    <LineChart data={data.participationByAssessment}>
-                      <CartesianGrid stroke={COLORS.grid} strokeDasharray="3 3" />
-                      <XAxis dataKey="name" tick={{ fontSize: 9 }} interval={0} angle={-15} textAnchor="end" height={48} />
-                      <YAxis domain={[0, 100]} tick={{ fontSize: 11 }} />
-                      <Tooltip formatter={(v) => [`${Number(v || 0).toFixed(1)}%`, 'Participation']} />
-                      <Line type="monotone" dataKey="participationPct" name="Participation" stroke={COLORS.emerald} strokeWidth={2} dot={{ r: 3 }} />
-                    </LineChart>
-                  </ResponsiveContainer>
-                </div>
+                <div className="mb-2 text-sm font-semibold text-gray-900">Participation overview</div>
+                <p className="mb-3 text-xs leading-relaxed text-gray-600">
+                  Category charts below separate Maths, English, Science, and General (e.g. unit checks, concept checks).
+                  Tooltips show the full assessment title. Top {PARTICIPATION_CHART_TOP_N} per category by participation
+                  rate (listed here and graphed below).
+                </p>
+                {!participationInsights ? (
+                  <p className="text-xs text-gray-500">No participation data for the current filters.</p>
+                ) : (
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    {PARTICIPATION_CATEGORY_SECTIONS.map(({ key, title }) => {
+                      const { rows, totalInCategory } = participationByCategoryCharts[key];
+                      const ordered = [...rows].reverse();
+                      return (
+                        <div key={key} className="min-w-0 rounded-lg border border-gray-100 bg-gray-50/50 p-3">
+                          <div className="mb-2 flex flex-wrap items-baseline justify-between gap-1">
+                            <span className="text-xs font-semibold text-gray-800">{title}</span>
+                            {totalInCategory > PARTICIPATION_CHART_TOP_N ? (
+                              <span className="text-[10px] text-gray-500">
+                                Top {PARTICIPATION_CHART_TOP_N} of {totalInCategory}
+                              </span>
+                            ) : totalInCategory > 0 ? (
+                              <span className="text-[10px] text-gray-500">
+                                {totalInCategory} assessment{totalInCategory !== 1 ? 's' : ''}
+                              </span>
+                            ) : null}
+                          </div>
+                          {ordered.length === 0 ? (
+                            <p className="text-xs text-gray-500">No assessments in this category.</p>
+                          ) : (
+                            <ol className="list-decimal space-y-1 pl-4 text-xs text-gray-700 marker:text-gray-400">
+                              {ordered.map((r) => (
+                                <li key={r.assignmentId} className="pl-0.5" title={r.name}>
+                                  <span className="font-medium text-gray-800">{r.participationPct.toFixed(1)}%</span>
+                                  <span className="text-gray-600"> — {r.shortName}</span>
+                                </li>
+                              ))}
+                            </ol>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             </div>
 
-            <div className="su-surface overflow-hidden p-4">
+            <div
+              className="pdf-participation-analysis-root su-chart-card w-full min-w-0 max-w-full overflow-visible p-4"
+            >
+              <div className="mb-2 text-sm font-semibold text-gray-900">Participation Analysis</div>
+              {participationInsights ? (
+                <p className="mb-3 text-xs leading-relaxed text-gray-600">
+                  <span className="font-medium text-gray-800">Highest:</span>{' '}
+                  {participationInsights.highest.participationPct.toFixed(1)}% — {participationInsights.highest.name}.{' '}
+                  <span className="font-medium text-gray-800">Lowest:</span>{' '}
+                  {participationInsights.lowest.participationPct.toFixed(1)}% — {participationInsights.lowest.name}.{' '}
+                  {participationInsights.total} assessment{participationInsights.total !== 1 ? 's' : ''} in scope.
+                </p>
+              ) : (
+                <p className="mb-3 text-xs text-gray-500">No participation data for the current filters.</p>
+              )}
+              <div
+                className={[
+                  'pdf-participation-category-grid grid md:grid-cols-2',
+                  pdfMode ? 'grid-cols-2 gap-3' : 'gap-4',
+                ].join(' ')}
+              >
+                {PARTICIPATION_CATEGORY_SECTIONS.map(({ key, title }) => {
+                  const { rows, totalInCategory } = participationByCategoryCharts[key];
+                  const h = participationCategoryChartHeightPx(rows.length, pdfMode);
+                  const yAxisW = pdfMode ? 158 : 200;
+                  return (
+                    <div
+                      key={key}
+                      className="pdf-participation-category-chart rounded-lg border border-gray-100 bg-gray-50/40 p-3"
+                    >
+                      <div className="mb-1 flex flex-wrap items-baseline justify-between gap-2">
+                        <div className="text-xs font-semibold text-gray-800">{title}</div>
+                        {totalInCategory > PARTICIPATION_CHART_TOP_N && (
+                          <span className="text-[10px] text-gray-500">
+                            Top {PARTICIPATION_CHART_TOP_N} of {totalInCategory}
+                          </span>
+                        )}
+                      </div>
+                      {rows.length === 0 ? (
+                        <div className="flex min-h-[8rem] items-center justify-center text-xs text-gray-500">
+                          No assessments in this category.
+                        </div>
+                      ) : (
+                        <div
+                          className="pdf-participation-chart-host w-full min-w-0 overflow-visible"
+                          style={{ minHeight: h, height: h }}
+                        >
+                          {pdfMode ? (
+                            <div
+                              className="pdf-participation-chart-fixed mx-auto w-full max-w-full"
+                              style={{ width: PDF_PARTICIPATION_CHART_WIDTH, height: h }}
+                            >
+                              <BarChart
+                                width={PDF_PARTICIPATION_CHART_WIDTH}
+                                height={h}
+                                layout="vertical"
+                                data={rows}
+                                margin={{ top: 10, right: 10, left: 4, bottom: 10 }}
+                              >
+                                <CartesianGrid stroke={COLORS.grid} strokeDasharray="3 3" horizontal={false} />
+                                <XAxis
+                                  type="number"
+                                  domain={[0, 100]}
+                                  tick={{ fontSize: 11 }}
+                                  tickFormatter={(v) => `${v}%`}
+                                />
+                                <YAxis
+                                  type="category"
+                                  dataKey="shortName"
+                                  width={yAxisW}
+                                  tick={{ fontSize: 10 }}
+                                  interval={0}
+                                />
+                                <Tooltip
+                                  formatter={(value, _name, item) => {
+                                    const row = item?.payload as ParticipationBarRow | undefined;
+                                    return [`${Number(value ?? 0).toFixed(1)}%`, row?.name ?? 'Participation'];
+                                  }}
+                                />
+                                <Bar
+                                  dataKey="participationPct"
+                                  fill={COLORS.emerald}
+                                  radius={[0, 4, 4, 0]}
+                                  maxBarSize={32}
+                                  isAnimationActive={false}
+                                />
+                              </BarChart>
+                            </div>
+                          ) : (
+                            <ResponsiveContainer width="100%" height={h} minWidth={0}>
+                              <BarChart
+                                layout="vertical"
+                                data={rows}
+                                margin={{ top: 8, right: 12, left: 4, bottom: 8 }}
+                              >
+                                <CartesianGrid stroke={COLORS.grid} strokeDasharray="3 3" horizontal={false} />
+                                <XAxis
+                                  type="number"
+                                  domain={[0, 100]}
+                                  tick={{ fontSize: 10 }}
+                                  tickFormatter={(v) => `${v}%`}
+                                />
+                                <YAxis
+                                  type="category"
+                                  dataKey="shortName"
+                                  width={yAxisW}
+                                  tick={{ fontSize: 9 }}
+                                  interval={0}
+                                />
+                                <Tooltip
+                                  formatter={(value, _name, item) => {
+                                    const row = item?.payload as ParticipationBarRow | undefined;
+                                    return [`${Number(value ?? 0).toFixed(1)}%`, row?.name ?? 'Participation'];
+                                  }}
+                                />
+                                <Bar
+                                  dataKey="participationPct"
+                                  fill={COLORS.emerald}
+                                  radius={[0, 4, 4, 0]}
+                                  maxBarSize={22}
+                                  isAnimationActive={false}
+                                />
+                              </BarChart>
+                            </ResponsiveContainer>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="pdf-all-teachers-block su-surface overflow-hidden p-4">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
                 <div className="text-sm font-semibold text-gray-900">All teachers</div>
-                <div className="relative">
+                <div className="relative" data-pdf-hide>
                   <Search className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
                   <input
                     value={search}
@@ -1213,8 +1931,8 @@ const SuperintendentTeachersPage: React.FC = () => {
                   />
                 </div>
               </div>
-              <div className="overflow-x-auto">
-                <table className="w-full min-w-[900px] text-sm">
+              <div className="pdf-teachers-table-scroll overflow-x-auto">
+                <table className="pdf-teachers-table w-full min-w-[900px] text-sm">
                   <thead>
                     <tr className="border-b border-gray-200 bg-gray-50 text-left text-xs font-semibold uppercase text-gray-600">
                       <th className="cursor-pointer px-3 py-2" onClick={() => onSort('name')}>
@@ -1246,7 +1964,7 @@ const SuperintendentTeachersPage: React.FC = () => {
                         </td>
                       </tr>
                     ) : (
-                      (teacherMetrics?.tableRows || []).map((r) => (
+                      tableRowsForDisplay.map((r) => (
                         <tr
                           key={r.teacherId}
                           className="cursor-pointer border-b border-gray-100 hover:bg-indigo-50/40"
@@ -1278,7 +1996,7 @@ const SuperintendentTeachersPage: React.FC = () => {
                         </tr>
                       ))
                     )}
-                    {!teachersTableLoading && !(teacherMetrics?.tableRows?.length) && (
+                    {!teachersTableLoading && !tableRowsForDisplay.length && (
                       <tr>
                         <td colSpan={9} className="px-3 py-8 text-center text-gray-500">
                           No teachers match the current filters.
@@ -1290,10 +2008,18 @@ const SuperintendentTeachersPage: React.FC = () => {
               </div>
               <div className="mt-3 flex items-center justify-between text-xs text-gray-600">
                 <span>
-                  Page {teacherMetrics?.pagination?.page ?? page} of {teacherMetrics?.pagination?.totalPages ?? 1} ·{' '}
-                  {teacherMetrics?.pagination?.total ?? 0} teachers
+                  {pdfMode && pdfExportTableRows != null ? (
+                    <>
+                      {pdfExportTableRows.length} teacher{pdfExportTableRows.length === 1 ? '' : 's'} (all)
+                    </>
+                  ) : (
+                    <>
+                      Page {teacherMetrics?.pagination?.page ?? page} of {teacherMetrics?.pagination?.totalPages ?? 1} ·{' '}
+                      {teacherMetrics?.pagination?.total ?? 0} teachers
+                    </>
+                  )}
                 </span>
-                <div className="flex gap-2">
+                <div className="flex gap-2" data-pdf-hide>
                   <button
                     type="button"
                     disabled={page <= 1 || teachersTableLoading}
@@ -1317,7 +2043,7 @@ const SuperintendentTeachersPage: React.FC = () => {
               </div>
             </div>
           </div>
-        </>
+        </div>
       )}
     </SuperintendentLayout>
   );

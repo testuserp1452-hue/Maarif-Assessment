@@ -416,3 +416,481 @@
 .su-neon-chart-card .recharts-tooltip-item-list {
   color: #e2e8f0 !important;
 }
+
+/* --- PDF export (html2pdf.js): temporary layout on .teachers-pdf-root while capturing --- */
+.teachers-pdf-root.teachers-pdf-capture-active {
+  width: 700px !important;
+  max-width: 700px !important;
+  min-width: 700px !important;
+  margin-left: auto !important;
+  margin-right: auto !important;
+  box-sizing: border-box !important;
+}
+
+/* html2pdf.js: keep each chart block on one page (pagebreak plugin + break-inside: avoid) */
+.teachers-pdf-root.teachers-pdf-capture-active .su-chart-card,
+.teachers-pdf-root.teachers-pdf-capture-active .pdf-neon-chart {
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+.teachers-pdf-root.teachers-pdf-capture-active .recharts-wrapper {
+  overflow: visible !important;
+}
+
+.teachers-pdf-root.teachers-pdf-capture-active .recharts-surface {
+  overflow: visible !important;
+  display: block !important;
+}
+
+.teachers-pdf-root.teachers-pdf-capture-active .recharts-responsive-container {
+  width: 100% !important;
+  min-width: 0 !important;
+}
+
+.teachers-pdf-root.teachers-pdf-capture-active .recharts-responsive-container svg {
+  width: 100% !important;
+  height: auto !important;
+  max-width: 100% !important;
+  overflow: visible !important;
+}
+
+.teachers-pdf-root.teachers-pdf-capture-active .su-chart-card {
+  padding-top: 12px !important;
+  padding-bottom: 16px !important;
+  height: auto !important;
+  overflow: visible !important;
+}
+
+.teachers-pdf-root.teachers-pdf-capture-active .chart-subtitle {
+  display: block !important;
+  margin-top: 4px !important;
+  margin-bottom: 10px !important;
+  font-size: 11px !important;
+  color: #666 !important;
+  overflow: visible !important;
+}
+
+.teachers-pdf-root.teachers-pdf-capture-active .pdf-region-chart-host .su-light-step-chart {
+  overflow: visible !important;
+}
+
+.teachers-pdf-root.teachers-pdf-capture-active .pdf-kpi-row {
+  display: grid !important;
+  grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+  gap: 0.65rem !important;
+}
+
+.teachers-pdf-root.teachers-pdf-capture-active .pdf-kpi-row > * {
+  min-width: 0 !important;
+}
+
+/* One chart block per row (full width), not two columns */
+.teachers-pdf-root.teachers-pdf-capture-active .pdf-chart-grid-split {
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 1rem !important;
+}
+
+.teachers-pdf-root.teachers-pdf-capture-active .pdf-chart-grid-split > * {
+  width: 100% !important;
+  max-width: 100% !important;
+  min-width: 0 !important;
+  flex: 0 0 auto !important;
+}
+
+.teachers-pdf-root.teachers-pdf-capture-active .pdf-chart-grid-split .su-chart-card {
+  overflow: visible !important;
+}
+
+.teachers-pdf-root.teachers-pdf-capture-active .pdf-neon-chart {
+  overflow: visible !important;
+
+}
+
+/* School distribution (neon): show full chart, no clipping */
+.teachers-pdf-root.teachers-pdf-capture-active .pdf-neon-chart {
+  height: auto !important;
+  min-height: 460px !important;
+  max-height: none !important;
+  overflow: visible !important;
+  
+}
+
+.teachers-pdf-root.teachers-pdf-capture-active .pdf-neon-chart .pdf-school-chart-inner {
+  overflow: visible !important;
+  min-height: 20rem !important;
+  height: auto !important;
+}
+
+.teachers-pdf-root.teachers-pdf-capture-active .pdf-neon-chart .recharts-responsive-container {
+  min-height: 300px !important;
+  height: 300px !important;
+}
+
+/* Region step chart SVG scales to row width */
+.teachers-pdf-root.teachers-pdf-capture-active .pdf-region-chart-host .su-light-step-chart__svg {
+  width: 100% !important;
+  height: auto !important;
+  max-height: none !important;
+
+  
+}
+
+.teachers-pdf-root.teachers-pdf-capture-active .pdf-region-chart-host {
+  min-height: 20rem !important;
+  padding-bottom: 0.75rem !important;
+  overflow: visible !important;
+}
+
+/* Teachers by region and grade: stacked bars + fixed SVG box (html2canvas mis-draws area/gradients) */
+.teachers-pdf-root.teachers-pdf-capture-active .pdf-grade-stack-host {
+  min-height: 320px !important;
+  height: auto !important;
+  overflow: visible !important;
+  padding-left: 0.6rem !important;
+  padding-right: 0.5rem !important;
+  padding-bottom: 0.25rem !important;
+  box-sizing: border-box !important;
+}
+
+.teachers-pdf-root.teachers-pdf-capture-active .pdf-grade-stack-host .recharts-responsive-container,
+.teachers-pdf-root.teachers-pdf-capture-active .pdf-grade-stack-host .recharts-wrapper {
+  width: 100% !important;
+  height: 320px !important;
+  min-height: 320px !important;
+}
+
+.teachers-pdf-root.teachers-pdf-capture-active .pdf-grade-stack-host .recharts-surface {
+  width: 100% !important;
+  height: 100% !important;
+}
+
+.teachers-pdf-root.teachers-pdf-capture-active .pdf-grade-stack-host .recharts-responsive-container svg {
+  width: 100% !important;
+  height: 100% !important;
+  max-width: 100% !important;
+  overflow: visible !important;
+  display: block !important;
+}
+
+.teachers-pdf-root.teachers-pdf-capture-active .pdf-bar-chart-host {
+  height: 320px !important;
+  min-height: 320px !important;
+  max-height: none !important;
+  overflow: visible !important;
+}
+
+.teachers-pdf-root.teachers-pdf-capture-active .pdf-bar-chart-host .recharts-responsive-container,
+.teachers-pdf-root.teachers-pdf-capture-active .pdf-bar-chart-host .recharts-wrapper {
+  width: 100% !important;
+  min-width: 0 !important;
+}
+
+.teachers-pdf-root.teachers-pdf-capture-active .pdf-bar-chart-host .recharts-responsive-container svg {
+  width: 100% !important;
+  height: 100% !important;
+  max-width: 100% !important;
+  overflow: visible !important;
+  display: block !important;
+}
+
+/* Participation analysis: variable-height horizontal bars (per category) */
+.teachers-pdf-root.teachers-pdf-capture-active .pdf-participation-analysis-root {
+  overflow: visible !important;
+  height: auto !important;
+  min-height: 0 !important;
+  max-width: 100% !important;
+  break-inside: avoid !important;
+  page-break-inside: avoid !important;
+}
+
+.teachers-pdf-root.teachers-pdf-capture-active .pdf-participation-category-chart {
+  break-inside: avoid !important;
+  page-break-inside: avoid !important;
+}
+
+.teachers-pdf-root.teachers-pdf-capture-active .pdf-participation-chart-host {
+  max-height: none !important;
+  overflow: visible !important;
+}
+
+.teachers-pdf-root.teachers-pdf-capture-active .pdf-participation-chart-host .recharts-responsive-container,
+.teachers-pdf-root.teachers-pdf-capture-active .pdf-participation-chart-host .recharts-wrapper {
+  width: 100% !important;
+  min-width: 0 !important;
+}
+
+.teachers-pdf-root.teachers-pdf-capture-active .pdf-participation-chart-host .recharts-responsive-container svg {
+  width: 100% !important;
+  height: 100% !important;
+  max-width: 100% !important;
+  overflow: visible !important;
+  display: block !important;
+}
+
+/* Fixed-size BarChart for PDF: keep explicit pixel box (do not override host height with auto) */
+.teachers-pdf-root.teachers-pdf-capture-active .pdf-participation-chart-fixed .recharts-wrapper {
+  width: 100% !important;
+  height: 100% !important;
+}
+
+.teachers-pdf-root.teachers-pdf-capture-active .pdf-participation-chart-fixed .recharts-surface {
+  width: 100% !important;
+  height: 100% !important;
+}
+
+/* All teachers: start on a fresh page so the block has full height, then keep it unsplit */
+.teachers-pdf-root.teachers-pdf-capture-active .pdf-all-teachers-block {
+  break-before: page !important;
+  page-break-before: always !important;
+  break-inside: avoid !important;
+  page-break-inside: avoid !important;
+  overflow: visible !important;
+}
+
+.teachers-pdf-root.teachers-pdf-capture-active .pdf-teachers-table-scroll {
+  overflow: visible !important;
+  width: 100% !important;
+  break-inside: avoid !important;
+  page-break-inside: avoid !important;
+}
+
+.teachers-pdf-root.teachers-pdf-capture-active .pdf-teachers-table {
+  min-width: 0 !important;
+  width: 100% !important;
+  table-layout: fixed !important;
+  font-size: 7.5px !important;
+  break-inside: avoid !important;
+  page-break-inside: avoid !important;
+}
+
+.teachers-pdf-root.teachers-pdf-capture-active .pdf-teachers-table thead {
+  display: table-header-group !important;
+}
+
+.teachers-pdf-root.teachers-pdf-capture-active .pdf-teachers-table tbody tr {
+  break-inside: avoid !important;
+  page-break-inside: avoid !important;
+}
+
+.teachers-pdf-root.teachers-pdf-capture-active .pdf-teachers-table th,
+.teachers-pdf-root.teachers-pdf-capture-active .pdf-teachers-table td {
+  padding: 0.35rem 0.4rem !important;
+  word-break: break-word !important;
+  overflow-wrap: anywhere !important;
+  hyphens: auto;
+}
+
+/* --- Students PDF export (html2pdf.js): same capture pattern as teachers --- */
+.students-pdf-root.students-pdf-capture-active {
+  width: 700px !important;
+  max-width: 700px !important;
+  min-width: 700px !important;
+  margin-left: auto !important;
+  margin-right: auto !important;
+  box-sizing: border-box !important;
+}
+
+.students-pdf-root.students-pdf-capture-active .su-chart-card,
+.students-pdf-root.students-pdf-capture-active .su-surface,
+.students-pdf-root.students-pdf-capture-active .su-kpi {
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+.students-pdf-root.students-pdf-capture-active .recharts-wrapper {
+  overflow: visible !important;
+}
+
+.students-pdf-root.students-pdf-capture-active .recharts-surface {
+  overflow: visible !important;
+  display: block !important;
+}
+
+.students-pdf-root.students-pdf-capture-active .recharts-responsive-container {
+  width: 100% !important;
+  min-width: 0 !important;
+}
+
+.students-pdf-root.students-pdf-capture-active .recharts-responsive-container svg {
+  width: 100% !important;
+  height: auto !important;
+  max-width: 100% !important;
+  overflow: visible !important;
+}
+
+.students-pdf-root.students-pdf-capture-active .su-chart-card {
+  padding-top: 12px !important;
+  padding-bottom: 16px !important;
+  height: auto !important;
+  overflow: visible !important;
+}
+
+.students-pdf-root.students-pdf-capture-active .pdf-students-kpi-row {
+  display: grid !important;
+  grid-template-columns: repeat(5, minmax(0, 1fr)) !important;
+  gap: 0.5rem !important;
+}
+
+.students-pdf-root.students-pdf-capture-active .pdf-students-kpi-row > * {
+  min-width: 0 !important;
+}
+
+.students-pdf-root.students-pdf-capture-active .pdf-students-chart-pair {
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 1rem !important;
+}
+
+.students-pdf-root.students-pdf-capture-active .pdf-students-chart-pair > * {
+  width: 100% !important;
+  max-width: 100% !important;
+  min-width: 0 !important;
+  flex: 0 0 auto !important;
+}
+
+.students-pdf-root.students-pdf-capture-active .pdf-all-students-block {
+  break-before: page !important;
+  page-break-before: always !important;
+  break-inside: avoid !important;
+  page-break-inside: avoid !important;
+  overflow: visible !important;
+}
+
+.students-pdf-root.students-pdf-capture-active .pdf-students-table-scroll {
+  overflow: visible !important;
+  width: 100% !important;
+  break-inside: avoid !important;
+  page-break-inside: avoid !important;
+}
+
+.students-pdf-root.students-pdf-capture-active .pdf-students-table {
+  min-width: 0 !important;
+  width: 100% !important;
+  table-layout: fixed !important;
+  font-size: 7.5px !important;
+  break-inside: avoid !important;
+  page-break-inside: avoid !important;
+}
+
+.students-pdf-root.students-pdf-capture-active .pdf-students-table thead {
+  display: table-header-group !important;
+}
+
+.students-pdf-root.students-pdf-capture-active .pdf-students-table tbody tr {
+  break-inside: avoid !important;
+  page-break-inside: avoid !important;
+}
+
+.students-pdf-root.students-pdf-capture-active .pdf-students-table th,
+.students-pdf-root.students-pdf-capture-active .pdf-students-table td {
+  padding: 0.35rem 0.4rem !important;
+  word-break: break-word !important;
+  overflow-wrap: anywhere !important;
+  hyphens: auto;
+}
+
+/* --- Schools PDF export (html2pdf.js): same capture pattern as students --- */
+.schools-pdf-root.schools-pdf-capture-active {
+  width: 700px !important;
+  max-width: 700px !important;
+  min-width: 700px !important;
+  margin-left: auto !important;
+  margin-right: auto !important;
+  box-sizing: border-box !important;
+}
+
+.schools-pdf-root.schools-pdf-capture-active .su-chart-card,
+.schools-pdf-root.schools-pdf-capture-active .su-surface,
+.schools-pdf-root.schools-pdf-capture-active .su-kpi {
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+/* Subject-wise Performance by School: start on a fresh page so html2pdf never splits title/chart/legend */
+.schools-pdf-root.schools-pdf-capture-active .pdf-schools-subject-chart {
+  break-before: page !important;
+  page-break-before: always !important;
+  break-inside: avoid !important;
+  page-break-inside: avoid !important;
+}
+
+.schools-pdf-root.schools-pdf-capture-active .pdf-schools-subject-chart-inner {
+  display: flow-root;
+  break-inside: avoid !important;
+  page-break-inside: avoid !important;
+}
+
+.schools-pdf-root.schools-pdf-capture-active .recharts-wrapper {
+  overflow: visible !important;
+}
+
+.schools-pdf-root.schools-pdf-capture-active .recharts-surface {
+  overflow: visible !important;
+  display: block !important;
+}
+
+.schools-pdf-root.schools-pdf-capture-active .recharts-responsive-container {
+  width: 100% !important;
+  min-width: 0 !important;
+}
+
+/* Do not set svg height:auto — it breaks Recharts legend/label layout in html2canvas (oversized icons, stray labels). */
+.schools-pdf-root.schools-pdf-capture-active .recharts-responsive-container svg {
+  width: 100% !important;
+  max-width: 100% !important;
+  overflow: visible !important;
+}
+
+.schools-pdf-root.schools-pdf-capture-active .su-chart-card {
+  padding-top: 12px !important;
+  padding-bottom: 16px !important;
+  height: auto !important;
+  overflow: visible !important;
+}
+
+.schools-pdf-root.schools-pdf-capture-active .pdf-schools-kpi-row {
+  display: grid !important;
+  grid-template-columns: repeat(5, minmax(0, 1fr)) !important;
+  gap: 0.5rem !important;
+}
+
+.schools-pdf-root.schools-pdf-capture-active .pdf-schools-kpi-row > * {
+  min-width: 0 !important;
+}
+
+.schools-pdf-root.schools-pdf-capture-active .pdf-schools-table-block {
+  break-inside: avoid !important;
+  page-break-inside: avoid !important;
+  overflow: visible !important;
+}
+
+.schools-pdf-root.schools-pdf-capture-active .pdf-schools-table-scroll {
+  overflow: visible !important;
+  width: 100% !important;
+}
+
+.schools-pdf-root.schools-pdf-capture-active .pdf-schools-table {
+  min-width: 0 !important;
+  width: 100% !important;
+  table-layout: fixed !important;
+  font-size: 7.5px !important;
+}
+
+.schools-pdf-root.schools-pdf-capture-active .pdf-schools-table thead {
+  display: table-header-group !important;
+}
+
+.schools-pdf-root.schools-pdf-capture-active .pdf-schools-table tbody tr {
+  break-inside: avoid !important;
+  page-break-inside: avoid !important;
+}
+
+.schools-pdf-root.schools-pdf-capture-active .pdf-schools-table th,
+.schools-pdf-root.schools-pdf-capture-active .pdf-schools-table td {
+  padding: 0.35rem 0.4rem !important;
+  word-break: break-word !important;
+  overflow-wrap: anywhere !important;
+  hyphens: auto;
+}
