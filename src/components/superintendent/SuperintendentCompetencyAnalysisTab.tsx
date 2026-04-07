@@ -17,13 +17,16 @@ import {
 import {
   ArrowDownAZ,
   ArrowDownWideNarrow,
+  Download,
   FileSpreadsheet,
+  Loader2,
   Printer,
   Share2,
   AlertTriangle,
   Sparkles
 } from 'lucide-react';
 import { regionsAPI, gradesAPI, subjectsAPI, competenciesAPI } from '../../services/api';
+import { downloadSuperintendentReportsPdf } from '../../utils/superintendentReportsPdf';
 import '../../pages/superintendent.css';
 
 type Payload = {
@@ -69,6 +72,9 @@ const COLORS = ['#2563eb', '#10b981', '#f59e0b', '#ec4899', '#8b5cf6', '#06b6d4'
 const TREND_EMPTY = 0.2;
 const GROWTH_EMPTY = -6;
 const segColors = { low: '#94a3b8', belowAvg: '#fbbf24', average: '#3b82f6', high: '#10b981' };
+
+/** Inner chart width for html2pdf (700px capture root minus `su-chart-card` horizontal padding). */
+const REPORTS_PDF_CHART_WIDTH = 668;
 
 function subKey(id: number) {
   return `c${id}`;
@@ -258,23 +264,26 @@ const SuperintendentCompetencyAnalysisTab: React.FC = () => {
   const [customDim, setCustomDim] = useState<'region' | 'school' | 'grade' | 'subject'>('region');
   const [customCompetencyPick, setCustomCompetencyPick] = useState<number[]>([]);
   const [activeDropdown, setActiveDropdown] = useState<CompetencyFilterActiveDropdown>(null);
+  const [pdfMode, setPdfMode] = useState(false);
+  const [pdfExporting, setPdfExporting] = useState(false);
+  const reportsPdfRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const load = async () => {
       try {
-        const [reg, sch, gr, sub, comp] = await Promise.all([
+        // NOTE: `competenciesAPI.getActive()` is an admin endpoint; superintendents can be forbidden (403).
+        // Competency options are populated from analytics payload below once data loads.
+        const [reg, sch, gr, sub] = await Promise.all([
           regionsAPI.getMyRegion(),
           regionsAPI.getMyRegionSchools(),
           gradesAPI.getActive().catch(() => []),
-          subjectsAPI.getAll().catch(() => []),
-          competenciesAPI.getActive().catch(() => [])
+          subjectsAPI.getAll().catch(() => [])
         ]);
         setRegions(Array.isArray(reg?.regions) ? reg.regions : []);
         const sl = sch?.schools || sch;
         setSchools(Array.isArray(sl) ? sl : []);
         setGrades(Array.isArray(gr) ? gr : []);
         setSubjectList(Array.isArray(sub) ? sub.map((s: any) => ({ id: Number(s.id), name: s.name })) : []);
-        setCompetencyOptions(Array.isArray(comp) ? comp.map((c: any) => ({ id: Number(c.id), name: c.name || c.code || `C${c.id}` })) : []);
       } catch {
         /* ignore */
       }
@@ -498,6 +507,16 @@ const SuperintendentCompetencyAnalysisTab: React.FC = () => {
     }
   };
 
+  const downloadPdf = () => {
+    if (!data) return;
+    void downloadSuperintendentReportsPdf(
+      reportsPdfRef.current,
+      'analytics-competency-analysis',
+      setPdfMode,
+      setPdfExporting
+    );
+  };
+
   const drillCompetency = (cid: number) => setCompetencyIds([cid]);
 
   const insightIcon = (sev: string) => {
@@ -524,11 +543,12 @@ const SuperintendentCompetencyAnalysisTab: React.FC = () => {
           </button>
           <button
             type="button"
-            onClick={() => window.print()}
-            className="inline-flex items-center gap-2 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-700"
+            onClick={downloadPdf}
+            disabled={!data || pdfExporting}
+            className="inline-flex items-center gap-2 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-700 disabled:cursor-not-allowed disabled:opacity-40"
           >
-            <Printer className="h-4 w-4" />
-            Print / PDF
+            {pdfExporting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Printer className="h-4 w-4" />}
+            {pdfExporting ? 'Preparing PDF…' : 'Download PDF'}
           </button>
           <button
             type="button"
@@ -634,11 +654,14 @@ const SuperintendentCompetencyAnalysisTab: React.FC = () => {
       {error && <div className="text-sm text-rose-600">{error}</div>}
 
       {data && (
-        <>
+        <div
+          ref={reportsPdfRef}
+          className={['reports-pdf-root w-full min-w-0 space-y-6', pdfMode ? 'reports-pdf-capture-active' : ''].filter(Boolean).join(' ')}
+        >
           <section className="su-chart-card p-4">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-semibold text-gray-900">Competency Performance Overview</h3>
-              <div className="flex gap-2">
+              <div className="flex gap-2" data-pdf-hide>
                 <button
                   type="button"
                   onClick={() => {
@@ -663,23 +686,22 @@ const SuperintendentCompetencyAnalysisTab: React.FC = () => {
                 </button>
               </div>
             </div>
-            <div className="h-80 overflow-x-auto">
+            <div className={pdfMode ? 'min-w-0' : 'h-80 overflow-x-auto'}>
               {sortedComps.length ? (
-                <div style={{ width: overviewWidth, minWidth: '100%' }}>
-                  <ResponsiveContainer width="100%" height={300}>
+                pdfMode ? (
+                  <div className="reports-pdf-chart-host">
                     <BarChart
+                      width={REPORTS_PDF_CHART_WIDTH}
+                      height={300}
                       data={overviewBarData}
                       margin={{ bottom: sortedComps.length > 6 ? 48 : 28 }}
-                      onClick={(s: { activePayload?: { payload: { id: number } }[] }) => {
-                        const id = s?.activePayload?.[0]?.payload?.id;
-                        if (id != null) drillCompetency(Number(id));
-                      }}
+                      isAnimationActive={false}
                     >
                       <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
-                      <XAxis dataKey="name" tick={{ fontSize: 9 }} angle={-22} textAnchor="end" height={52} />
-                      <YAxis domain={[0, 100]} tickFormatter={(x) => `${x}%`} />
+                      <XAxis dataKey="name" tick={{ fontSize: 8 }} angle={-22} textAnchor="end" height={52} interval={0} />
+                      <YAxis domain={[0, 100]} tickFormatter={(x) => `${x}%`} width={36} />
                       <Tooltip formatter={(v: number) => [`${Number(v).toFixed(1)}%`, 'Accuracy']} />
-                      <Bar dataKey="barValue" radius={[4, 4, 0, 0]} cursor="pointer">
+                      <Bar dataKey="barValue" radius={[4, 4, 0, 0]}>
                         {sortedComps.map((entry) => (
                           <Cell
                             key={entry.id}
@@ -696,8 +718,42 @@ const SuperintendentCompetencyAnalysisTab: React.FC = () => {
                         ))}
                       </Bar>
                     </BarChart>
-                  </ResponsiveContainer>
-                </div>
+                  </div>
+                ) : (
+                  <div style={{ width: overviewWidth, minWidth: '100%' }}>
+                    <ResponsiveContainer width="100%" height={300}>
+                      <BarChart
+                        data={overviewBarData}
+                        margin={{ bottom: sortedComps.length > 6 ? 48 : 28 }}
+                        onClick={(s: { activePayload?: { payload: { id: number } }[] }) => {
+                          const id = s?.activePayload?.[0]?.payload?.id;
+                          if (id != null) drillCompetency(Number(id));
+                        }}
+                      >
+                        <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
+                        <XAxis dataKey="name" tick={{ fontSize: 9 }} angle={-22} textAnchor="end" height={52} />
+                        <YAxis domain={[0, 100]} tickFormatter={(x) => `${x}%`} />
+                        <Tooltip formatter={(v: number) => [`${Number(v).toFixed(1)}%`, 'Accuracy']} />
+                        <Bar dataKey="barValue" radius={[4, 4, 0, 0]} cursor="pointer">
+                          {sortedComps.map((entry) => (
+                            <Cell
+                              key={entry.id}
+                              fill={
+                                entry.accuracyPct == null
+                                  ? '#e2e8f0'
+                                  : entry.id === maxCid
+                                    ? '#10b981'
+                                    : entry.id === minCid
+                                      ? '#f43f5e'
+                                      : '#6366f1'
+                              }
+                            />
+                          ))}
+                        </Bar>
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                )
               ) : (
                 <div className="flex h-full items-center justify-center text-sm text-gray-500">No competency data.</div>
               )}
@@ -705,7 +761,7 @@ const SuperintendentCompetencyAnalysisTab: React.FC = () => {
             <p className="mt-2 text-xs text-gray-500">Click a bar to filter to that competency. Green = highest accuracy, red = lowest.</p>
           </section>
 
-          <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <section className={['grid gap-3', pdfMode ? 'grid-cols-2' : 'sm:grid-cols-2 lg:grid-cols-4'].join(' ')}>
             <div className="su-kpi border border-emerald-200 bg-emerald-50/80 p-4">
               <div className="text-[10px] font-semibold uppercase text-emerald-800">Strongest</div>
               {data.segmentCards.strongest ? (
@@ -756,7 +812,7 @@ const SuperintendentCompetencyAnalysisTab: React.FC = () => {
             </div>
           </section>
 
-          <section className="su-chart-card p-4">
+          <section className="su-chart-card su-chart-card--pdf-splittable p-4">
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-semibold text-gray-900">Competency Heatmap</h3>
               <div className="flex gap-2">
@@ -778,8 +834,8 @@ const SuperintendentCompetencyAnalysisTab: React.FC = () => {
             </div>
             <p className="mb-2 text-xs text-gray-500">Accuracy % — lighter = stronger, red tint = weaker</p>
             {heatmapMode === 'region' && heatmapMatrix?.byRegion?.length && heatmapMatrix.competencies.length ? (
-              <div className="overflow-x-auto">
-                <table className="min-w-full border-collapse text-xs">
+              <div className={['reports-pdf-competency-heatmap-wrap', pdfMode ? '' : 'overflow-x-auto'].filter(Boolean).join(' ')}>
+                <table className="reports-pdf-competency-heatmap-table min-w-full border-collapse text-xs">
                   <thead>
                     <tr>
                       <th className="border border-gray-200 bg-gray-50 px-2 py-2 text-left">Region</th>
@@ -808,8 +864,15 @@ const SuperintendentCompetencyAnalysisTab: React.FC = () => {
                 </table>
               </div>
             ) : heatmapMode === 'school' && heatmapMatrix?.bySchool?.length && heatmapMatrix.competencies.length ? (
-              <div className="overflow-x-auto max-h-[420px] overflow-y-auto">
-                <table className="min-w-full border-collapse text-xs">
+              <div
+                className={[
+                  'reports-pdf-competency-heatmap-wrap',
+                  pdfMode ? '' : 'overflow-x-auto max-h-[420px] overflow-y-auto'
+                ]
+                  .filter(Boolean)
+                  .join(' ')}
+              >
+                <table className="reports-pdf-competency-heatmap-table min-w-full border-collapse text-xs">
                   <thead>
                     <tr>
                       <th className="sticky top-0 border border-gray-200 bg-gray-50 px-2 py-2 text-left">School</th>
@@ -849,29 +912,51 @@ const SuperintendentCompetencyAnalysisTab: React.FC = () => {
           <section className="su-chart-card p-4">
             <h3 className="mb-2 text-sm font-semibold text-gray-900">Competency Distribution</h3>
             <p className="mb-2 text-xs text-gray-500">Share of students by average accuracy band per competency</p>
-            <div className="h-72 overflow-x-auto">
+            <div className={pdfMode ? 'min-w-0' : 'h-72 overflow-x-auto'}>
               {distributionChartData.length ? (
-                <div style={{ width: Math.max(640, distributionChartData.length * 40), minWidth: '100%' }}>
-                  <ResponsiveContainer width="100%" height={260}>
-                    <BarChart data={distributionChartData} margin={{ bottom: 36 }}>
+                pdfMode ? (
+                  <div className="reports-pdf-chart-host">
+                    <BarChart width={REPORTS_PDF_CHART_WIDTH} height={260} data={distributionChartData} margin={{ bottom: 36 }} isAnimationActive={false}>
                       <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
-                      <XAxis dataKey="name" tick={{ fontSize: 8 }} angle={-20} textAnchor="end" height={48} />
-                      <YAxis domain={[0, 100]} tickFormatter={(x) => String(Math.round(Number(x)))} />
+                      <XAxis dataKey="name" tick={{ fontSize: 7 }} angle={-20} textAnchor="end" height={48} interval={0} />
+                      <YAxis domain={[0, 100]} tickFormatter={(x) => String(Math.round(Number(x)))} width={32} />
                       <Tooltip
                         formatter={(v: number, name: string, p: { payload?: { totalN?: number } }) => {
                           if ((p.payload?.totalN ?? 0) === 0) return ['No data', name];
                           return [`${Number(v).toFixed(1)}%`, name];
                         }}
                       />
-                      <Legend />
+                      <Legend wrapperStyle={{ fontSize: 8 }} />
                       <Bar dataKey="noDataStack" stackId="a" fill="#e2e8f0" name="No data" />
                       <Bar dataKey="low" stackId="a" fill={segColors.low} name="0–40%" />
                       <Bar dataKey="belowAvg" stackId="a" fill={segColors.belowAvg} name="40–60%" />
                       <Bar dataKey="average" stackId="a" fill={segColors.average} name="60–80%" />
                       <Bar dataKey="high" stackId="a" fill={segColors.high} name="80–100%" />
                     </BarChart>
-                  </ResponsiveContainer>
-                </div>
+                  </div>
+                ) : (
+                  <div style={{ width: Math.max(640, distributionChartData.length * 40), minWidth: '100%' }}>
+                    <ResponsiveContainer width="100%" height={260}>
+                      <BarChart data={distributionChartData} margin={{ bottom: 36 }}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
+                        <XAxis dataKey="name" tick={{ fontSize: 8 }} angle={-20} textAnchor="end" height={48} />
+                        <YAxis domain={[0, 100]} tickFormatter={(x) => String(Math.round(Number(x)))} />
+                        <Tooltip
+                          formatter={(v: number, name: string, p: { payload?: { totalN?: number } }) => {
+                            if ((p.payload?.totalN ?? 0) === 0) return ['No data', name];
+                            return [`${Number(v).toFixed(1)}%`, name];
+                          }}
+                        />
+                        <Legend />
+                        <Bar dataKey="noDataStack" stackId="a" fill="#e2e8f0" name="No data" />
+                        <Bar dataKey="low" stackId="a" fill={segColors.low} name="0–40%" />
+                        <Bar dataKey="belowAvg" stackId="a" fill={segColors.belowAvg} name="40–60%" />
+                        <Bar dataKey="average" stackId="a" fill={segColors.average} name="60–80%" />
+                        <Bar dataKey="high" stackId="a" fill={segColors.high} name="80–100%" />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                )
               ) : (
                 <div className="text-center text-sm text-gray-500">No distribution.</div>
               )}
@@ -880,22 +965,37 @@ const SuperintendentCompetencyAnalysisTab: React.FC = () => {
 
           <section className="su-chart-card p-4">
             <h3 className="mb-2 text-sm font-semibold text-gray-900">Subject-wise Competency Analysis</h3>
-            <div className="h-96 overflow-x-auto">
+            <div className={pdfMode ? 'min-w-0' : 'h-96 overflow-x-auto'}>
               {subjectCompBars.rows.length ? (
-                <div style={{ minWidth: Math.max(640, (data?.subjectCompetencyGrouped?.competencies?.length || 0) * 56) }}>
-                  <ResponsiveContainer width="100%" height={360}>
-                    <BarChart data={subjectCompBars.rows as any[]} isAnimationActive={false}>
+                pdfMode ? (
+                  <div className="reports-pdf-chart-host">
+                    <BarChart width={REPORTS_PDF_CHART_WIDTH} height={360} data={subjectCompBars.rows as any[]} isAnimationActive={false}>
                       <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
-                      <XAxis dataKey="comp" tick={{ fontSize: 9 }} angle={-18} textAnchor="end" height={56} />
-                      <YAxis domain={[0, 100]} />
+                      <XAxis dataKey="comp" tick={{ fontSize: 8 }} angle={-18} textAnchor="end" height={56} interval={0} />
+                      <YAxis domain={[0, 100]} width={36} />
                       <Tooltip />
-                      <Legend wrapperStyle={{ fontSize: 9 }} />
+                      <Legend wrapperStyle={{ fontSize: 8 }} />
                       {subjectCompBars.keys.map((k, i) => (
                         <Bar key={k.key} dataKey={k.key} name={k.name} fill={COLORS[i % COLORS.length]} radius={[2, 2, 0, 0]} />
                       ))}
                     </BarChart>
-                  </ResponsiveContainer>
-                </div>
+                  </div>
+                ) : (
+                  <div style={{ minWidth: Math.max(640, (data?.subjectCompetencyGrouped?.competencies?.length || 0) * 56) }}>
+                    <ResponsiveContainer width="100%" height={360}>
+                      <BarChart data={subjectCompBars.rows as any[]} isAnimationActive={false}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
+                        <XAxis dataKey="comp" tick={{ fontSize: 9 }} angle={-18} textAnchor="end" height={56} />
+                        <YAxis domain={[0, 100]} />
+                        <Tooltip />
+                        <Legend wrapperStyle={{ fontSize: 9 }} />
+                        {subjectCompBars.keys.map((k, i) => (
+                          <Bar key={k.key} dataKey={k.key} name={k.name} fill={COLORS[i % COLORS.length]} radius={[2, 2, 0, 0]} />
+                        ))}
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                )
               ) : (
                 <div className="flex h-48 items-center justify-center text-sm text-gray-500">No subject–competency rows.</div>
               )}
@@ -904,22 +1004,37 @@ const SuperintendentCompetencyAnalysisTab: React.FC = () => {
 
           <section className="su-chart-card p-4">
             <h3 className="mb-2 text-sm font-semibold text-gray-900">Grade-wise Competency Analysis</h3>
-            <div className="h-96 overflow-x-auto">
+            <div className={pdfMode ? 'min-w-0' : 'h-96 overflow-x-auto'}>
               {gradeCompBars.rows.length ? (
-                <div style={{ minWidth: Math.max(500, (gradeCompBars.keys.length || 1) * 72) }}>
-                  <ResponsiveContainer width="100%" height={360}>
-                    <BarChart data={gradeCompBars.rows as any[]} isAnimationActive={false}>
+                pdfMode ? (
+                  <div className="reports-pdf-chart-host">
+                    <BarChart width={REPORTS_PDF_CHART_WIDTH} height={360} data={gradeCompBars.rows as any[]} isAnimationActive={false}>
                       <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
-                      <XAxis dataKey="grade" tick={{ fontSize: 10 }} />
-                      <YAxis domain={[0, 100]} />
+                      <XAxis dataKey="grade" tick={{ fontSize: 9 }} interval={0} />
+                      <YAxis domain={[0, 100]} width={36} />
                       <Tooltip />
-                      <Legend wrapperStyle={{ fontSize: 9 }} />
+                      <Legend wrapperStyle={{ fontSize: 8 }} />
                       {gradeCompBars.keys.map((k, i) => (
                         <Bar key={k.key} dataKey={k.key} name={k.name} fill={COLORS[i % COLORS.length]} radius={[2, 2, 0, 0]} />
                       ))}
                     </BarChart>
-                  </ResponsiveContainer>
-                </div>
+                  </div>
+                ) : (
+                  <div style={{ minWidth: Math.max(500, (gradeCompBars.keys.length || 1) * 72) }}>
+                    <ResponsiveContainer width="100%" height={360}>
+                      <BarChart data={gradeCompBars.rows as any[]} isAnimationActive={false}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
+                        <XAxis dataKey="grade" tick={{ fontSize: 10 }} />
+                        <YAxis domain={[0, 100]} />
+                        <Tooltip />
+                        <Legend wrapperStyle={{ fontSize: 9 }} />
+                        {gradeCompBars.keys.map((k, i) => (
+                          <Bar key={k.key} dataKey={k.key} name={k.name} fill={COLORS[i % COLORS.length]} radius={[2, 2, 0, 0]} />
+                        ))}
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                )
               ) : (
                 <div className="flex h-48 items-center justify-center text-sm text-gray-500">No grade–competency rows.</div>
               )}
@@ -929,42 +1044,79 @@ const SuperintendentCompetencyAnalysisTab: React.FC = () => {
           <section className="su-chart-card p-4">
             <h3 className="mb-2 text-sm font-semibold text-gray-900">Competency Growth Trend</h3>
             <p className="mb-2 text-[11px] text-gray-500">Accuracy over time (by day)</p>
-            <div className="h-80 min-w-0">
+            <div className={pdfMode ? 'min-w-0' : 'h-80 min-w-0'}>
               {trendMerged.rows.length ? (
-                <ResponsiveContainer width="100%" height={320} minWidth={0}>
-                  <LineChart data={trendMerged.rows} isAnimationActive={false}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
-                    <XAxis dataKey="dateLabel" tick={{ fontSize: 9 }} tickFormatter={(v) => formatTrendDateTick(String(v))} />
-                    <YAxis domain={[0, 100]} />
-                    <Tooltip
-                      formatter={(v: number, name: string, item: { dataKey?: string }) => {
-                        const key = item?.dataKey || '';
-                        if (key && trendMerged.emptyKeys.has(key)) return ['No data', name];
-                        if (v == null || Number.isNaN(Number(v))) return ['—', name];
-                        return [`${Number(v).toFixed(1)}%`, name];
-                      }}
-                    />
-                    <Legend wrapperStyle={{ fontSize: 9, maxHeight: 96, overflowY: 'auto' }} />
-                    {trendMerged.keys.map((k, i) => {
-                      const empty = trendMerged.emptyKeys.has(k);
-                      const id = trendMerged.idOrder[i];
-                      const display = (data.competencyTrend || []).find((x) => x.id === id)?.name || k;
-                      return (
-                        <Line
-                          key={k}
-                          name={display}
-                          type={empty ? 'linear' : 'monotone'}
-                          dataKey={k}
-                          stroke={empty ? '#94a3b8' : COLORS[i % COLORS.length]}
-                          strokeWidth={empty ? 1.5 : 2}
-                          dot={{ r: empty ? 2 : 3 }}
-                          connectNulls
-                          isAnimationActive={false}
-                        />
-                      );
-                    })}
-                  </LineChart>
-                </ResponsiveContainer>
+                pdfMode ? (
+                  <div className="reports-pdf-chart-host">
+                    <LineChart width={REPORTS_PDF_CHART_WIDTH} height={320} data={trendMerged.rows} isAnimationActive={false} margin={{ top: 4, right: 8, left: 0, bottom: 4 }}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
+                      <XAxis dataKey="dateLabel" tick={{ fontSize: 8 }} tickFormatter={(v) => formatTrendDateTick(String(v))} />
+                      <YAxis domain={[0, 100]} width={36} />
+                      <Tooltip
+                        formatter={(v: number, name: string, item: { dataKey?: string }) => {
+                          const key = item?.dataKey || '';
+                          if (key && trendMerged.emptyKeys.has(key)) return ['No data', name];
+                          if (v == null || Number.isNaN(Number(v))) return ['—', name];
+                          return [`${Number(v).toFixed(1)}%`, name];
+                        }}
+                      />
+                      <Legend wrapperStyle={{ fontSize: 8, maxHeight: 72, overflowY: 'auto' }} />
+                      {trendMerged.keys.map((k, i) => {
+                        const empty = trendMerged.emptyKeys.has(k);
+                        const id = trendMerged.idOrder[i];
+                        const display = (data.competencyTrend || []).find((x) => x.id === id)?.name || k;
+                        return (
+                          <Line
+                            key={k}
+                            name={display}
+                            type={empty ? 'linear' : 'monotone'}
+                            dataKey={k}
+                            stroke={empty ? '#94a3b8' : COLORS[i % COLORS.length]}
+                            strokeWidth={empty ? 1.5 : 2}
+                            dot={{ r: empty ? 2 : 3 }}
+                            connectNulls
+                            isAnimationActive={false}
+                          />
+                        );
+                      })}
+                    </LineChart>
+                  </div>
+                ) : (
+                  <ResponsiveContainer width="100%" height={320} minWidth={0}>
+                    <LineChart data={trendMerged.rows} isAnimationActive={false}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
+                      <XAxis dataKey="dateLabel" tick={{ fontSize: 9 }} tickFormatter={(v) => formatTrendDateTick(String(v))} />
+                      <YAxis domain={[0, 100]} />
+                      <Tooltip
+                        formatter={(v: number, name: string, item: { dataKey?: string }) => {
+                          const key = item?.dataKey || '';
+                          if (key && trendMerged.emptyKeys.has(key)) return ['No data', name];
+                          if (v == null || Number.isNaN(Number(v))) return ['—', name];
+                          return [`${Number(v).toFixed(1)}%`, name];
+                        }}
+                      />
+                      <Legend wrapperStyle={{ fontSize: 9, maxHeight: 96, overflowY: 'auto' }} />
+                      {trendMerged.keys.map((k, i) => {
+                        const empty = trendMerged.emptyKeys.has(k);
+                        const id = trendMerged.idOrder[i];
+                        const display = (data.competencyTrend || []).find((x) => x.id === id)?.name || k;
+                        return (
+                          <Line
+                            key={k}
+                            name={display}
+                            type={empty ? 'linear' : 'monotone'}
+                            dataKey={k}
+                            stroke={empty ? '#94a3b8' : COLORS[i % COLORS.length]}
+                            strokeWidth={empty ? 1.5 : 2}
+                            dot={{ r: empty ? 2 : 3 }}
+                            connectNulls
+                            isAnimationActive={false}
+                          />
+                        );
+                      })}
+                    </LineChart>
+                  </ResponsiveContainer>
+                )
               ) : (
                 <div className="flex h-full items-center justify-center text-sm text-gray-500">No trend data.</div>
               )}
@@ -991,22 +1143,37 @@ const SuperintendentCompetencyAnalysisTab: React.FC = () => {
                 </button>
               </div>
             </div>
-            <div className="h-96 overflow-x-auto">
+            <div className={pdfMode ? 'min-w-0' : 'h-96 overflow-x-auto'}>
               {comparisonChartData.length && data ? (
-                <div style={{ width: Math.max(700, comparisonChartData.length * 80), minWidth: '100%' }}>
-                  <ResponsiveContainer width="100%" height={360}>
-                    <BarChart data={comparisonChartData as any[]} isAnimationActive={false}>
+                pdfMode ? (
+                  <div className="reports-pdf-chart-host">
+                    <BarChart width={REPORTS_PDF_CHART_WIDTH} height={360} data={comparisonChartData as any[]} isAnimationActive={false}>
                       <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
-                      <XAxis dataKey="name" tick={{ fontSize: 9 }} angle={-15} textAnchor="end" height={72} />
-                      <YAxis domain={[0, 100]} />
+                      <XAxis dataKey="name" tick={{ fontSize: 8 }} angle={-15} textAnchor="end" height={72} interval={0} />
+                      <YAxis domain={[0, 100]} width={36} />
                       <Tooltip />
-                      <Legend wrapperStyle={{ fontSize: 9 }} />
+                      <Legend wrapperStyle={{ fontSize: 8 }} />
                       {(comparisonMode === 'region' ? data.comparisonByRegion : data.comparisonBySchool).competencies.slice(0, 10).map((c, i) => (
                         <Bar key={c.id} dataKey={`k${c.id}`} name={c.name} fill={COLORS[i % COLORS.length]} radius={[2, 2, 0, 0]} />
                       ))}
                     </BarChart>
-                  </ResponsiveContainer>
-                </div>
+                  </div>
+                ) : (
+                  <div style={{ width: Math.max(700, comparisonChartData.length * 80), minWidth: '100%' }}>
+                    <ResponsiveContainer width="100%" height={360}>
+                      <BarChart data={comparisonChartData as any[]} isAnimationActive={false}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
+                        <XAxis dataKey="name" tick={{ fontSize: 9 }} angle={-15} textAnchor="end" height={72} />
+                        <YAxis domain={[0, 100]} />
+                        <Tooltip />
+                        <Legend wrapperStyle={{ fontSize: 9 }} />
+                        {(comparisonMode === 'region' ? data.comparisonByRegion : data.comparisonBySchool).competencies.slice(0, 10).map((c, i) => (
+                          <Bar key={c.id} dataKey={`k${c.id}`} name={c.name} fill={COLORS[i % COLORS.length]} radius={[2, 2, 0, 0]} />
+                        ))}
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                )
               ) : (
                 <div className="flex h-48 items-center justify-center text-sm text-gray-500">No comparison data.</div>
               )}
@@ -1043,22 +1210,37 @@ const SuperintendentCompetencyAnalysisTab: React.FC = () => {
                 />
               </div>
             </div>
-            <div className="h-80 overflow-x-auto">
+            <div className={pdfMode ? 'min-w-0' : 'h-80 overflow-x-auto'}>
               {customBuilderRows.length ? (
-                <div style={{ width: Math.max(600, customBuilderRows.length * 100), minWidth: '100%' }}>
-                  <ResponsiveContainer width="100%" height={300}>
-                    <BarChart data={customBuilderRows as any[]} isAnimationActive={false}>
+                pdfMode ? (
+                  <div className="reports-pdf-chart-host">
+                    <BarChart width={REPORTS_PDF_CHART_WIDTH} height={300} data={customBuilderRows as any[]} isAnimationActive={false}>
                       <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
-                      <XAxis dataKey="name" tick={{ fontSize: 9 }} angle={-22} textAnchor="end" height={64} />
-                      <YAxis domain={[0, 100]} />
+                      <XAxis dataKey="name" tick={{ fontSize: 8 }} angle={-22} textAnchor="end" height={64} interval={0} />
+                      <YAxis domain={[0, 100]} width={36} />
                       <Tooltip />
-                      <Legend />
+                      <Legend wrapperStyle={{ fontSize: 8 }} />
                       {(data.customBuilder?.competencies || []).map((c, i) => (
                         <Bar key={c.id} dataKey={`c${c.id}`} name={c.name} fill={COLORS[i % COLORS.length]} radius={[2, 2, 0, 0]} />
                       ))}
                     </BarChart>
-                  </ResponsiveContainer>
-                </div>
+                  </div>
+                ) : (
+                  <div style={{ width: Math.max(600, customBuilderRows.length * 100), minWidth: '100%' }}>
+                    <ResponsiveContainer width="100%" height={300}>
+                      <BarChart data={customBuilderRows as any[]} isAnimationActive={false}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
+                        <XAxis dataKey="name" tick={{ fontSize: 9 }} angle={-22} textAnchor="end" height={64} />
+                        <YAxis domain={[0, 100]} />
+                        <Tooltip />
+                        <Legend />
+                        {(data.customBuilder?.competencies || []).map((c, i) => (
+                          <Bar key={c.id} dataKey={`c${c.id}`} name={c.name} fill={COLORS[i % COLORS.length]} radius={[2, 2, 0, 0]} />
+                        ))}
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                )
               ) : (
                 <div className="flex h-full items-center justify-center text-sm text-gray-500">Adjust filters to load builder data.</div>
               )}
@@ -1068,43 +1250,81 @@ const SuperintendentCompetencyAnalysisTab: React.FC = () => {
           <section className="su-chart-card p-4">
             <h3 className="mb-1 text-sm font-semibold text-gray-900">MoM growth by competency</h3>
             <p className="mb-2 text-[11px] text-gray-500">Month-over-month % change in accuracy</p>
-            <div className="h-72 min-w-0">
+            <div className={pdfMode ? 'min-w-0' : 'h-72 min-w-0'}>
               {growthMerged.rows.length ? (
-                <ResponsiveContainer width="100%" height={288} minWidth={0}>
-                  <LineChart data={growthMerged.rows} isAnimationActive={false}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
-                    <XAxis dataKey="label" tick={{ fontSize: 9 }} />
-                    <YAxis tick={{ fontSize: 9 }} />
-                    <ReferenceLine y={0} stroke="#94a3b8" strokeDasharray="4 4" />
-                    <Tooltip
-                      formatter={(v: number, name: string, item: { dataKey?: string }) => {
-                        const key = item?.dataKey || '';
-                        if (key && growthMerged.emptyKeys.has(key)) return ['No MoM data', name];
-                        if (v == null || Number.isNaN(Number(v))) return ['—', name];
-                        return [`${Number(v).toFixed(1)}%`, name];
-                      }}
-                    />
-                    <Legend wrapperStyle={{ fontSize: 9, maxHeight: 80, overflowY: 'auto' }} />
-                    {growthMerged.keys.map((k, i) => {
-                      const empty = growthMerged.emptyKeys.has(k);
-                      const id = growthMerged.idOrder[i];
-                      const display = (data.growthComparison || []).find((x) => x.id === id)?.name || k;
-                      return (
-                        <Line
-                          key={k}
-                          name={display}
-                          type={empty ? 'linear' : 'monotone'}
-                          dataKey={k}
-                          stroke={empty ? '#94a3b8' : COLORS[i % COLORS.length]}
-                          strokeWidth={2}
-                          dot={{ r: 2 }}
-                          connectNulls={!empty}
-                          isAnimationActive={false}
-                        />
-                      );
-                    })}
-                  </LineChart>
-                </ResponsiveContainer>
+                pdfMode ? (
+                  <div className="reports-pdf-chart-host">
+                    <LineChart width={REPORTS_PDF_CHART_WIDTH} height={288} data={growthMerged.rows} isAnimationActive={false} margin={{ top: 4, right: 8, left: 0, bottom: 4 }}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
+                      <XAxis dataKey="label" tick={{ fontSize: 8 }} />
+                      <YAxis tick={{ fontSize: 8 }} width={40} />
+                      <ReferenceLine y={0} stroke="#94a3b8" strokeDasharray="4 4" />
+                      <Tooltip
+                        formatter={(v: number, name: string, item: { dataKey?: string }) => {
+                          const key = item?.dataKey || '';
+                          if (key && growthMerged.emptyKeys.has(key)) return ['No MoM data', name];
+                          if (v == null || Number.isNaN(Number(v))) return ['—', name];
+                          return [`${Number(v).toFixed(1)}%`, name];
+                        }}
+                      />
+                      <Legend wrapperStyle={{ fontSize: 8, maxHeight: 64, overflowY: 'auto' }} />
+                      {growthMerged.keys.map((k, i) => {
+                        const empty = growthMerged.emptyKeys.has(k);
+                        const id = growthMerged.idOrder[i];
+                        const display = (data.growthComparison || []).find((x) => x.id === id)?.name || k;
+                        return (
+                          <Line
+                            key={k}
+                            name={display}
+                            type={empty ? 'linear' : 'monotone'}
+                            dataKey={k}
+                            stroke={empty ? '#94a3b8' : COLORS[i % COLORS.length]}
+                            strokeWidth={2}
+                            dot={{ r: 2 }}
+                            connectNulls={!empty}
+                            isAnimationActive={false}
+                          />
+                        );
+                      })}
+                    </LineChart>
+                  </div>
+                ) : (
+                  <ResponsiveContainer width="100%" height={288} minWidth={0}>
+                    <LineChart data={growthMerged.rows} isAnimationActive={false}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
+                      <XAxis dataKey="label" tick={{ fontSize: 9 }} />
+                      <YAxis tick={{ fontSize: 9 }} />
+                      <ReferenceLine y={0} stroke="#94a3b8" strokeDasharray="4 4" />
+                      <Tooltip
+                        formatter={(v: number, name: string, item: { dataKey?: string }) => {
+                          const key = item?.dataKey || '';
+                          if (key && growthMerged.emptyKeys.has(key)) return ['No MoM data', name];
+                          if (v == null || Number.isNaN(Number(v))) return ['—', name];
+                          return [`${Number(v).toFixed(1)}%`, name];
+                        }}
+                      />
+                      <Legend wrapperStyle={{ fontSize: 9, maxHeight: 80, overflowY: 'auto' }} />
+                      {growthMerged.keys.map((k, i) => {
+                        const empty = growthMerged.emptyKeys.has(k);
+                        const id = growthMerged.idOrder[i];
+                        const display = (data.growthComparison || []).find((x) => x.id === id)?.name || k;
+                        return (
+                          <Line
+                            key={k}
+                            name={display}
+                            type={empty ? 'linear' : 'monotone'}
+                            dataKey={k}
+                            stroke={empty ? '#94a3b8' : COLORS[i % COLORS.length]}
+                            strokeWidth={2}
+                            dot={{ r: 2 }}
+                            connectNulls={!empty}
+                            isAnimationActive={false}
+                          />
+                        );
+                      })}
+                    </LineChart>
+                  </ResponsiveContainer>
+                )
               ) : (
                 <div className="flex h-full items-center justify-center text-sm text-gray-500">No growth series.</div>
               )}
@@ -1116,7 +1336,7 @@ const SuperintendentCompetencyAnalysisTab: React.FC = () => {
               <Sparkles className="h-4 w-4 text-amber-500" />
               Insights &amp; alerts
             </h3>
-            <ul className="mb-3 grid gap-2 sm:grid-cols-2">
+            <ul className={['mb-3 grid gap-2', pdfMode ? 'grid-cols-1' : 'sm:grid-cols-2'].join(' ')}>
               {(data.insights || []).length ? (
                 data.insights.map((ins, i) => (
                   <li
@@ -1141,7 +1361,7 @@ const SuperintendentCompetencyAnalysisTab: React.FC = () => {
               <span className="font-semibold text-gray-700">Records (competency-linked responses):</span> {data.meta?.recordCount ?? 0}
             </p>
           </section>
-        </>
+        </div>
       )}
 
       <style>{`

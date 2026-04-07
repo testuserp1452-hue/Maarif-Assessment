@@ -1,17 +1,24 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import {
   Download,
   FileSpreadsheet,
+  Loader2,
   Search,
   ChevronLeft,
   ChevronRight
 } from 'lucide-react';
 import SuperintendentLayout from '../components/SuperintendentLayout';
 import { regionsAPI, gradesAPI, subjectsAPI } from '../services/api';
-import type { DashboardData, DashboardRow } from './SuperintendentAssessmentsPage.types';
+import type { DashboardData } from './SuperintendentAssessmentsPage.types';
 
 const SuperintendentAssessmentsChartsBlock = lazy(() => import('./SuperintendentAssessmentsChartsBlock'));
+
+/** Match `.assessments-pdf-root.assessments-pdf-capture-active` width for html2canvas/Recharts (~A4 printable width at 96dpi). */
+const PDF_ASSESSMENTS_ROOT_PX = 794;
+/** Horizontal padding inside chart cards (p-4 × 2) for fixed-width PDF charts. */
+const PDF_ASSESSMENTS_CHART_INSET = 32;
 
 /** Single open filter at a time; click to toggle, outside click / leaving the control closes (aligned with Teachers filters). */
 type AssessmentsFilterDropdownKey =
@@ -232,6 +239,10 @@ const SuperintendentAssessmentsPage: React.FC = () => {
 
   const [activeDropdown, setActiveDropdown] = useState<AssessmentsFilterDropdownKey | null>(null);
 
+  const assessmentsPdfRef = useRef<HTMLDivElement>(null);
+  const [pdfExporting, setPdfExporting] = useState(false);
+  const [pdfMode, setPdfMode] = useState(false);
+
   useEffect(() => {
     const t = setTimeout(() => setDebouncedSearch(search), 320);
     return () => clearTimeout(t);
@@ -427,6 +438,68 @@ const SuperintendentAssessmentsPage: React.FC = () => {
     URL.revokeObjectURL(url);
   };
 
+  const downloadAssessmentsPdf = async () => {
+    const el = assessmentsPdfRef.current;
+    if (!el || !data || loading) return;
+    setPdfExporting(true);
+    try {
+      flushSync(() => setPdfMode(true));
+      await new Promise<void>((r) => setTimeout(r, 600));
+      el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      await new Promise<void>((r) => requestAnimationFrame(() => r()));
+      await new Promise<void>((r) => setTimeout(r, 500));
+      window.dispatchEvent(new Event('resize'));
+      await new Promise<void>((r) => setTimeout(r, 400));
+      const html2pdf = (await import('html2pdf.js')).default;
+      const filename = `assessments-analytics-${new Date().toISOString().slice(0, 10)}.pdf`;
+      const captureW = Math.max(el.scrollWidth, PDF_ASSESSMENTS_ROOT_PX);
+      await html2pdf()
+        .set({
+          margin: [8, 8, 8, 8],
+          filename,
+          pagebreak: {
+            mode: ['css', 'legacy'],
+            avoid: [
+              '.assessments-pdf-root .su-chart-card',
+              '.assessments-pdf-root .su-surface',
+              '.assessments-pdf-root .su-kpi',
+              '.assessments-pdf-root .pdf-assessments-table-block'
+            ]
+          },
+          image: { type: 'jpeg', quality: 0.92 },
+          html2canvas: {
+            scale: 2,
+            useCORS: true,
+            logging: false,
+            scrollX: 0,
+            scrollY: 0,
+            backgroundColor: '#ffffff',
+            windowWidth: captureW,
+            windowHeight: Math.max(document.documentElement.scrollHeight, document.body.scrollHeight),
+            onclone: (doc: Document) => {
+              doc.querySelectorAll('[data-pdf-hide]').forEach((node) => {
+                (node as HTMLElement).style.setProperty('display', 'none', 'important');
+              });
+              const root = doc.querySelector('.assessments-pdf-root');
+              if (root) {
+                const r = root as HTMLElement;
+                r.style.width = `${PDF_ASSESSMENTS_ROOT_PX}px`;
+                r.style.maxWidth = `${PDF_ASSESSMENTS_ROOT_PX}px`;
+                r.style.minWidth = `${PDF_ASSESSMENTS_ROOT_PX}px`;
+                r.classList.add('assessments-pdf-capture-active');
+              }
+            }
+          },
+          jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }
+        } as Record<string, unknown>)
+        .from(el)
+        .save();
+    } finally {
+      setPdfMode(false);
+      setPdfExporting(false);
+    }
+  };
+
   const kpiCard = (label: string, value: string | number, hint?: string) => (
     <div className="su-kpi p-4">
       <div className="su-kpi-label">{label}</div>
@@ -501,11 +574,12 @@ const SuperintendentAssessmentsPage: React.FC = () => {
       </button>
       <button
         type="button"
-        onClick={() => window.print()}
-        className="inline-flex items-center gap-2 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-700"
+        onClick={() => void downloadAssessmentsPdf()}
+        disabled={!data || loading || pdfExporting}
+        className="inline-flex items-center gap-2 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-700 disabled:cursor-not-allowed disabled:opacity-40"
       >
-        <Download className="h-4 w-4" />
-        Print / PDF
+        {pdfExporting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
+        {pdfExporting ? 'Preparing PDF…' : 'Download PDF'}
       </button>
     </div>
   );
@@ -597,13 +671,22 @@ const SuperintendentAssessmentsPage: React.FC = () => {
       {error && <div className="mb-4 text-sm text-rose-600">{error}</div>}
 
       {data && (
-        <div className={`space-y-4 ${loading ? 'opacity-75' : ''}`}>
+        <div
+          ref={assessmentsPdfRef}
+          className={[
+            'assessments-pdf-root w-full min-w-0 space-y-4',
+            pdfMode ? 'assessments-pdf-capture-active' : '',
+            loading ? 'opacity-75' : ''
+          ]
+            .filter(Boolean)
+            .join(' ')}
+        >
             {loading && (
               <div className="text-xs text-gray-500" aria-live="polite">
                 Updating…
               </div>
             )}
-            <div className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+            <div className="pdf-assessments-kpi-row mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
               {kpiCard('Total assessments', data.kpis.totalAssessments)}
               {kpiCard('Active assessments', data.kpis.activeAssessments, 'Published & in window')}
               {kpiCard('Fully completed', data.kpis.completedAssignmentsCount, 'All students done')}
@@ -613,14 +696,19 @@ const SuperintendentAssessmentsPage: React.FC = () => {
             </div>
 
             <Suspense fallback={<ChartsBlockFallback />}>
-              <SuperintendentAssessmentsChartsBlock data={data} onOpenAssessment={openAssessment} />
+              <SuperintendentAssessmentsChartsBlock
+                data={data}
+                onOpenAssessment={openAssessment}
+                pdfMode={pdfMode}
+                pdfChartWidth={PDF_ASSESSMENTS_ROOT_PX - PDF_ASSESSMENTS_CHART_INSET}
+              />
             </Suspense>
 
             <div className="su-surface p-4">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
                 <div className="text-sm font-semibold text-gray-900">Assessments</div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2" data-pdf-hide>
                     <label htmlFor="assessments-page-size" className="text-xs text-gray-500 whitespace-nowrap">
                       Rows per page
                     </label>
@@ -636,7 +724,7 @@ const SuperintendentAssessmentsPage: React.FC = () => {
                       <option value={50}>50</option>
                     </select>
                   </div>
-                  <div className="relative">
+                  <div className="relative" data-pdf-hide>
                     <Search className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
                     <input
                       value={search}
@@ -647,8 +735,8 @@ const SuperintendentAssessmentsPage: React.FC = () => {
                   </div>
                 </div>
               </div>
-              <div className="mt-3 overflow-x-auto">
-                <table className="w-full min-w-[900px] text-sm">
+              <div className="pdf-assessments-table-block mt-3 overflow-x-auto">
+                <table className="pdf-assessments-table w-full min-w-[900px] text-sm">
                   <thead>
                     <tr className="border-b border-gray-200 bg-gray-50 text-left text-xs font-semibold uppercase text-gray-600">
                       <th className="cursor-pointer px-3 py-2" onClick={() => onSort('name')}>
@@ -701,7 +789,25 @@ const SuperintendentAssessmentsPage: React.FC = () => {
                   </tbody>
                 </table>
               </div>
-              <div className="mt-3">{renderPaginationBar(data.pagination)}</div>
+              <div className="mt-3">
+                {pdfMode ? (
+                  <div className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2.5 text-sm text-gray-600">
+                    {data.pagination.total === 0 ? (
+                      'No assessments to show'
+                    ) : (
+                      <>
+                        Showing page{' '}
+                        <span className="font-medium text-gray-900">{data.pagination.page}</span> of{' '}
+                        <span className="font-medium text-gray-900">{data.pagination.totalPages}</span>
+                        {' · '}
+                        <span className="font-medium text-gray-900">{data.pagination.total}</span> total (filtered)
+                      </>
+                    )}
+                  </div>
+                ) : (
+                  renderPaginationBar(data.pagination)
+                )}
+              </div>
             </div>
         </div>
       )}

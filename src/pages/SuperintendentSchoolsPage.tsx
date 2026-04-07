@@ -33,7 +33,8 @@ const PDF_SCHOOLS_CARD_PAD_X = 32;
 const PDF_SCHOOLS_CHART_W = PDF_SCHOOLS_ROOT_PX - PDF_SCHOOLS_CARD_PAD_X;
 const PDF_SCHOOLS_BAR_H = 260;
 const PDF_SCHOOLS_LINE_H = 300;
-const PDF_SCHOOLS_SUBJECT_H = 280;
+/** Keep title + chart + HTML legend under one printable page after html2pdf padding (avoid nPages>1 split). */
+const PDF_SCHOOLS_SUBJECT_H = 252;
 
 function truncateSchoolTick(label: string) {
   if (!label) return '';
@@ -490,6 +491,7 @@ const SuperintendentSchoolsPage: React.FC = () => {
               '.schools-pdf-root .su-surface',
               '.schools-pdf-root .su-kpi',
               '.schools-pdf-root .pdf-schools-table-block',
+              '.schools-pdf-root .pdf-schools-subject-section',
               '.schools-pdf-root .pdf-schools-subject-chart',
               '.schools-pdf-root .pdf-schools-subject-chart-inner'
             ]
@@ -746,53 +748,56 @@ const SuperintendentSchoolsPage: React.FC = () => {
         </div>
       </div>
 
-      <div className="grid gap-3 mb-3">
-        <div className="su-chart-card pdf-schools-subject-chart p-4">
-          <div className="pdf-schools-subject-chart-inner">
-            <div className="text-sm font-semibold mb-2">Subject-wise Performance by School</div>
-            <div className={pdfMode ? 'min-w-0' : 'h-64 min-w-0'}>
-            {pdfMode ? (
-              <div>
-                <div style={{ width: PDF_SCHOOLS_CHART_W, height: PDF_SCHOOLS_SUBJECT_H }}>
-                  <BarChart
-                    width={PDF_SCHOOLS_CHART_W}
-                    height={PDF_SCHOOLS_SUBJECT_H}
-                    data={subjectBySchool}
-                    margin={{ top: 8, right: 12, left: 8, bottom: 56 }}
-                    barCategoryGap="18%"
-                  >
-                    <CartesianGrid strokeDasharray="3 3" />
-                    <XAxis
-                      dataKey="subject"
-                      tick={{ fontSize: 10, fill: '#64748b' }}
-                      interval={0}
-                      angle={-22}
-                      textAnchor="end"
-                      height={58}
-                    />
-                    <YAxis tick={{ fontSize: 10, fill: '#64748b' }} width={32} domain={[0, 100]} />
-                    <Tooltip content={<SmallTooltip />} />
-                    {schoolMetrics.slice(0, 6).map((s, idx) => (
-                      <Bar key={s.id} dataKey={s.name} fill={colors[idx % colors.length]} isAnimationActive={false} />
-                    ))}
-                  </BarChart>
-                </div>
-                <PdfSchoolSeriesLegend schools={schoolMetrics.slice(0, 6)} palette={colors} variant="bar" />
+      <div className="flex flex-col gap-3 mb-3">
+        {pdfMode && <div className="html2pdf__page-break" aria-hidden />}
+        <div className="pdf-schools-subject-section min-w-0">
+          <div className="su-chart-card pdf-schools-subject-chart p-4">
+            <div className="pdf-schools-subject-chart-inner">
+              <div className="text-sm font-semibold mb-2">Subject-wise Performance by School</div>
+              <div className={pdfMode ? 'min-w-0' : 'h-64 min-w-0'}>
+                {pdfMode ? (
+                  <div>
+                    <div style={{ width: PDF_SCHOOLS_CHART_W, height: PDF_SCHOOLS_SUBJECT_H }}>
+                      <BarChart
+                        width={PDF_SCHOOLS_CHART_W}
+                        height={PDF_SCHOOLS_SUBJECT_H}
+                        data={subjectBySchool}
+                        margin={{ top: 8, right: 12, left: 8, bottom: 52 }}
+                        barCategoryGap="18%"
+                      >
+                        <CartesianGrid strokeDasharray="3 3" />
+                        <XAxis
+                          dataKey="subject"
+                          tick={{ fontSize: 10, fill: '#64748b' }}
+                          interval={0}
+                          angle={-22}
+                          textAnchor="end"
+                          height={58}
+                        />
+                        <YAxis tick={{ fontSize: 10, fill: '#64748b' }} width={32} domain={[0, 100]} />
+                        <Tooltip content={<SmallTooltip />} />
+                        {schoolMetrics.slice(0, 6).map((s, idx) => (
+                          <Bar key={s.id} dataKey={s.name} fill={colors[idx % colors.length]} isAnimationActive={false} />
+                        ))}
+                      </BarChart>
+                    </div>
+                    <PdfSchoolSeriesLegend schools={schoolMetrics.slice(0, 6)} palette={colors} variant="bar" />
+                  </div>
+                ) : (
+                  <ResponsiveContainer width="100%" height={256} minWidth={0}>
+                    <BarChart data={subjectBySchool}>
+                      <CartesianGrid strokeDasharray="3 3" />
+                      <XAxis dataKey="subject" />
+                      <YAxis />
+                      <Tooltip content={<SmallTooltip />} />
+                      <Legend />
+                      {schoolMetrics.slice(0, 6).map((s, idx) => (
+                        <Bar key={s.id} dataKey={s.name} fill={colors[idx % colors.length]} />
+                      ))}
+                    </BarChart>
+                  </ResponsiveContainer>
+                )}
               </div>
-            ) : (
-              <ResponsiveContainer width="100%" height={256} minWidth={0}>
-                <BarChart data={subjectBySchool}>
-                  <CartesianGrid strokeDasharray="3 3" />
-                  <XAxis dataKey="subject" />
-                  <YAxis />
-                  <Tooltip content={<SmallTooltip />} />
-                  <Legend />
-                  {schoolMetrics.slice(0, 6).map((s, idx) => (
-                    <Bar key={s.id} dataKey={s.name} fill={colors[idx % colors.length]} />
-                  ))}
-                </BarChart>
-              </ResponsiveContainer>
-            )}
             </div>
           </div>
         </div>

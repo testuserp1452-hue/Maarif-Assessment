@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import {
   Bar,
@@ -16,7 +17,16 @@ import {
 } from 'recharts';
 import SuperintendentLayout from '../components/SuperintendentLayout';
 import { regionsAPI } from '../services/api';
-import { ArrowUpRight, Search } from 'lucide-react';
+import { ArrowUpRight, Download, FileSpreadsheet, Loader2, Search } from 'lucide-react';
+
+/** Match `.regions-pdf-root.regions-pdf-capture-active` width for html2canvas/Recharts */
+const PDF_REGIONS_ROOT_PX = 700;
+/** Fixed pixel charts for PDF — ResponsiveContainer + html2canvas often captures empty SVGs (see SuperintendentSchoolsPage). */
+const PDF_REGIONS_CHART_INSET = 32;
+const PDF_REGIONS_CHART_W = PDF_REGIONS_ROOT_PX - PDF_REGIONS_CHART_INSET;
+/** Compact heights for PDF (smaller than on-screen). */
+const PDF_REGIONS_FOCUS_CHART_H = 200;
+const PDF_REGIONS_BAR_BLOCK_H = 190;
 
 type SortKey = 'avg_score' | 'growth_pct' | 'student_count';
 type Option = { id: number; name: string };
@@ -689,11 +699,125 @@ const SuperintendentRegionsOverviewPage: React.FC = () => {
     }
   };
 
+  const regionsPdfRef = useRef<HTMLDivElement>(null);
+  const [pdfExporting, setPdfExporting] = useState(false);
+  const [pdfMode, setPdfMode] = useState(false);
+
+  const exportCsv = () => {
+    if (!sortedTableRows.length) return;
+    const cols = ['Region Name', 'Schools', 'Students', 'Average Score %', 'Growth %', 'Completion Rate %'];
+    const rows = sortedTableRows.map((r) =>
+      [r.name, r.schools, r.students, r.avg.toFixed(1), r.growth.toFixed(1), r.completion.toFixed(1)].join(',')
+    );
+    const blob = new Blob([[cols.join(','), ...rows].join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `regions-export-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const downloadRegionsPdf = async () => {
+    const el = regionsPdfRef.current;
+    if (!el || loading) return;
+    setPdfExporting(true);
+    try {
+      flushSync(() => setPdfMode(true));
+      await new Promise<void>((r) => setTimeout(r, 600));
+      el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      await new Promise<void>((r) => requestAnimationFrame(() => r()));
+      await new Promise<void>((r) => setTimeout(r, 500));
+      window.dispatchEvent(new Event('resize'));
+      await new Promise<void>((r) => setTimeout(r, 400));
+      const html2pdf = (await import('html2pdf.js')).default;
+      const filename = `regions-analytics-${new Date().toISOString().slice(0, 10)}.pdf`;
+      const captureW = Math.max(el.scrollWidth, PDF_REGIONS_ROOT_PX);
+      await html2pdf()
+        .set({
+          margin: [8, 8, 8, 8],
+          filename,
+          pagebreak: {
+            mode: ['css', 'legacy'],
+            avoid: [
+              '.regions-pdf-root .su-chart-card',
+              '.regions-pdf-root .su-surface',
+              '.regions-pdf-root .su-kpi',
+              '.regions-pdf-root .pdf-regions-table-block'
+            ]
+          },
+          image: { type: 'jpeg', quality: 0.92 },
+          html2canvas: {
+            scale: 2,
+            useCORS: true,
+            logging: false,
+            scrollX: 0,
+            scrollY: 0,
+            backgroundColor: '#ffffff',
+            windowWidth: captureW,
+            windowHeight: Math.max(document.documentElement.scrollHeight, document.body.scrollHeight),
+            onclone: (doc: Document) => {
+              doc.querySelectorAll('[data-pdf-hide]').forEach((node) => {
+                (node as HTMLElement).style.setProperty('display', 'none', 'important');
+              });
+              const root = doc.querySelector('.regions-pdf-root');
+              if (root) {
+                const r = root as HTMLElement;
+                r.style.width = `${PDF_REGIONS_ROOT_PX}px`;
+                r.style.maxWidth = `${PDF_REGIONS_ROOT_PX}px`;
+                r.style.minWidth = `${PDF_REGIONS_ROOT_PX}px`;
+                r.classList.add('regions-pdf-capture-active');
+              }
+            }
+          },
+          jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }
+        } as Record<string, unknown>)
+        .from(el)
+        .save();
+    } finally {
+      setPdfMode(false);
+      setPdfExporting(false);
+    }
+  };
+
   const regionColors = ['#2563eb', '#10b981', '#f59e0b', '#8b5cf6', '#ef4444', '#0ea5e9'];
 
   return (
-    <SuperintendentLayout title="Regions Page" subtitle="Comparison dashboard for region-level performance and decision support.">
-      <div className="mb-3 grid gap-3 md:grid-cols-5">
+    <SuperintendentLayout
+      title="Regions Page"
+      subtitle="Comparison dashboard for region-level performance and decision support."
+      actions={
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={exportCsv}
+            disabled={!sortedTableRows.length}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-3 py-2 text-xs font-medium text-gray-800 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <FileSpreadsheet className="h-3.5 w-3.5" />
+            Export CSV
+          </button>
+          <button
+            type="button"
+            onClick={() => void downloadRegionsPdf()}
+            disabled={loading || pdfExporting}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-3 py-2 text-xs font-medium text-gray-800 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            {pdfExporting ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Download className="h-3.5 w-3.5" />
+            )}
+            {pdfExporting ? 'Preparing PDF…' : 'Download PDF'}
+          </button>
+        </div>
+      }
+    >
+      <div
+        ref={regionsPdfRef}
+        className={['regions-pdf-root w-full min-w-0 space-y-4', pdfMode ? 'regions-pdf-capture-active' : ''].filter(Boolean).join(' ')}
+      >
+      <div className="mb-3 grid gap-3 md:grid-cols-5 pdf-regions-kpi-row">
         <div className="su-kpi p-4"><div className="su-kpi-label">Total Regions</div><div className="su-kpi-value">{kpis.totalRegions}</div></div>
         <div className="su-kpi p-4"><div className="su-kpi-label">Total Schools</div><div className="su-kpi-value">{kpis.totalSchools}</div></div>
         <div className="su-kpi p-4"><div className="su-kpi-label">Total Students</div><div className="su-kpi-value">{kpis.totalStudents}</div></div>
@@ -701,7 +825,7 @@ const SuperintendentRegionsOverviewPage: React.FC = () => {
         <div className="su-kpi p-4"><div className="su-kpi-label">Average Growth</div><div className="su-kpi-value">{kpis.averageGrowth.toFixed(1)}%</div></div>
       </div>
 
-      <div className="su-surface p-3 mb-3">
+      <div className="su-surface p-3 mb-3" data-pdf-hide>
         <div className="grid gap-2 md:grid-cols-3">
           <MultiSelectFilter
             label="Select Region"
@@ -733,187 +857,455 @@ const SuperintendentRegionsOverviewPage: React.FC = () => {
         </div>
       </div>
 
-      <div className="grid gap-3 xl:grid-cols-4 mb-3">
-        <div className="su-chart-card su-region-focus-card xl:col-span-2">
+      <div className={['grid gap-3 mb-3 pdf-regions-charts-top', pdfMode ? 'grid-cols-1' : 'xl:grid-cols-4'].join(' ')}>
+        <div className={['su-chart-card su-region-focus-card', pdfMode ? '' : 'xl:col-span-2'].filter(Boolean).join(' ')}>
           <div className="su-region-focus-head">
             <div className="su-region-focus-title">Region Performance Comparison</div>
           </div>
           <div className="su-region-focus-body min-w-0">
-            <ResponsiveContainer width="100%" height={260} minWidth={0}>
-              <BarChart data={regionPerformance}>
-                <CartesianGrid strokeDasharray="3 3" />
-                <XAxis dataKey="region" />
-                <YAxis />
-                <Tooltip />
-                <Bar dataKey="avg" onClick={(d: any) => navigate(`/superintendent/regions/${d.regionId}`)}>
-                  {regionPerformance.map((entry, idx) => {
-                    const max = Math.max(...regionPerformance.map((r) => r.avg), 0);
-                    const min = Math.min(...regionPerformance.map((r) => r.avg), 0);
-                    const fill = entry.avg === max ? '#16a34a' : entry.avg === min ? '#dc2626' : '#2563eb';
-                    return <Cell key={`rp-${idx}`} fill={fill} />;
-                  })}
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
+            {pdfMode ? (
+              <div className="mx-auto w-full max-w-full" style={{ width: PDF_REGIONS_CHART_W, height: PDF_REGIONS_FOCUS_CHART_H }}>
+                <BarChart
+                  width={PDF_REGIONS_CHART_W}
+                  height={PDF_REGIONS_FOCUS_CHART_H}
+                  data={regionPerformance}
+                  margin={{ top: 10, right: 16, left: 8, bottom: 8 }}
+                >
+                  <CartesianGrid strokeDasharray="3 3" />
+                  <XAxis dataKey="region" tick={{ fontSize: 10, fill: '#64748b' }} />
+                  <YAxis tick={{ fontSize: 10, fill: '#64748b' }} width={36} />
+                  <Tooltip />
+                  <Bar dataKey="avg" isAnimationActive={false} onClick={(d: any) => navigate(`/superintendent/regions/${d.regionId}`)}>
+                    {regionPerformance.map((entry, idx) => {
+                      const max = Math.max(...regionPerformance.map((r) => r.avg), 0);
+                      const min = Math.min(...regionPerformance.map((r) => r.avg), 0);
+                      const fill = entry.avg === max ? '#16a34a' : entry.avg === min ? '#dc2626' : '#2563eb';
+                      return <Cell key={`rp-${idx}`} fill={fill} />;
+                    })}
+                  </Bar>
+                </BarChart>
+              </div>
+            ) : (
+              <ResponsiveContainer width="100%" height={260} minWidth={0}>
+                <BarChart data={regionPerformance} margin={{ top: 10, right: 16, left: 8, bottom: 8 }}>
+                  <CartesianGrid strokeDasharray="3 3" />
+                  <XAxis dataKey="region" />
+                  <YAxis />
+                  <Tooltip />
+                  <Bar dataKey="avg" onClick={(d: any) => navigate(`/superintendent/regions/${d.regionId}`)}>
+                    {regionPerformance.map((entry, idx) => {
+                      const max = Math.max(...regionPerformance.map((r) => r.avg), 0);
+                      const min = Math.min(...regionPerformance.map((r) => r.avg), 0);
+                      const fill = entry.avg === max ? '#16a34a' : entry.avg === min ? '#dc2626' : '#2563eb';
+                      return <Cell key={`rp-${idx}`} fill={fill} />;
+                    })}
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+            )}
           </div>
         </div>
-        <div className="su-chart-card su-region-focus-card xl:col-span-2">
+        <div className={['su-chart-card su-region-focus-card', pdfMode ? '' : 'xl:col-span-2'].filter(Boolean).join(' ')}>
           <div className="su-region-focus-head">
             <div className="su-region-focus-title">Region Growth Trend</div>
           </div>
-          <div className="su-region-focus-body min-w-0">
-            <ResponsiveContainer width="100%" height={260} minWidth={0}>
-              <LineChart data={regionGrowthTrend}>
-                <CartesianGrid strokeDasharray="3 3" />
-                <XAxis dataKey="x" />
-                <YAxis />
-                <Tooltip content={<SmallGrowthTooltip />} />
-                <Legend />
-                {filteredRegions.map((r, idx) => {
-                  const key = r.name || r.region_name;
-                  return <Line key={key} type="monotone" dataKey={key} stroke={regionColors[idx % regionColors.length]} strokeWidth={2} dot={{ r: 2.5 }} />;
-                })}
-              </LineChart>
-            </ResponsiveContainer>
+          <div className="su-region-focus-body su-region-growth-chart min-w-0">
+            {pdfMode ? (
+              <div className="mx-auto w-full max-w-full" style={{ width: PDF_REGIONS_CHART_W, height: PDF_REGIONS_FOCUS_CHART_H }}>
+                <LineChart
+                  width={PDF_REGIONS_CHART_W}
+                  height={PDF_REGIONS_FOCUS_CHART_H}
+                  data={regionGrowthTrend}
+                  margin={{ top: 10, right: 20, left: 8, bottom: 22 }}
+                >
+                  <CartesianGrid strokeDasharray="3 3" stroke="#e8eef6" />
+                  <XAxis
+                    dataKey="x"
+                    type="category"
+                    tickLine={false}
+                    axisLine={{ stroke: '#c8d3e1' }}
+                    tick={{ fill: '#2f4360', fontSize: 10, fontWeight: 600, textAnchor: 'middle' }}
+                    tickMargin={6}
+                    interval={0}
+                    padding={{ left: 12, right: 12 }}
+                    height={36}
+                  />
+                  <YAxis
+                    tickLine={false}
+                    axisLine={{ stroke: '#c8d3e1' }}
+                    tick={{ fill: '#5b6f86', fontSize: 10 }}
+                    width={40}
+                    domain={[0, 'auto']}
+                  />
+                  <Tooltip content={<SmallGrowthTooltip />} />
+                  <Legend verticalAlign="bottom" height={22} iconType="circle" align="center" wrapperStyle={{ paddingTop: 2 }} />
+                  {filteredRegions.map((r, idx) => {
+                    const key = r.name || r.region_name;
+                    return (
+                      <Line
+                        key={key}
+                        type="monotone"
+                        dataKey={key}
+                        stroke={regionColors[idx % regionColors.length]}
+                        strokeWidth={2.5}
+                        dot={{ r: 2.5 }}
+                        isAnimationActive={false}
+                      />
+                    );
+                  })}
+                </LineChart>
+              </div>
+            ) : (
+              <ResponsiveContainer width="100%" height={260} minWidth={0}>
+                <LineChart data={regionGrowthTrend} margin={{ top: 12, right: 28, left: 8, bottom: 28 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#e8eef6" />
+                  <XAxis
+                    dataKey="x"
+                    type="category"
+                    tickLine={false}
+                    axisLine={{ stroke: '#c8d3e1' }}
+                    tick={{ fill: '#2f4360', fontSize: 11, fontWeight: 600, textAnchor: 'middle' }}
+                    tickMargin={8}
+                    interval={0}
+                    padding={{ left: 16, right: 16 }}
+                    height={44}
+                  />
+                  <YAxis
+                    tickLine={false}
+                    axisLine={{ stroke: '#c8d3e1' }}
+                    tick={{ fill: '#5b6f86', fontSize: 12 }}
+                    width={44}
+                    domain={[0, 'auto']}
+                  />
+                  <Tooltip content={<SmallGrowthTooltip />} />
+                  <Legend verticalAlign="bottom" height={28} iconType="circle" align="center" wrapperStyle={{ paddingTop: 4 }} />
+                  {filteredRegions.map((r, idx) => {
+                    const key = r.name || r.region_name;
+                    return (
+                      <Line
+                        key={key}
+                        type="monotone"
+                        dataKey={key}
+                        stroke={regionColors[idx % regionColors.length]}
+                        strokeWidth={2}
+                        dot={{ r: 2.5 }}
+                      />
+                    );
+                  })}
+                </LineChart>
+              </ResponsiveContainer>
+            )}
           </div>
         </div>
       </div>
 
-      <div className="grid gap-3 xl:grid-cols-2 mb-3">
+      <div className={['grid gap-3 mb-3 pdf-regions-charts-mid', pdfMode ? 'grid-cols-1' : 'xl:grid-cols-2'].join(' ')}>
         <div className="su-chart-card su-assigned-region-report p-4 xl:col-span-1">
           <div className="su-report-title mb-2">Subject-wise Assessments Assigned to Regions</div>
-          <div className="h-64 min-w-0">
-            <ResponsiveContainer width="100%" height={256} minWidth={0}>
-              <BarChart data={subjectAssignmentsByRegion} margin={{ top: 18, right: 10, left: 6, bottom: 6 }}>
-                <CartesianGrid vertical={false} stroke="#e8eef6" />
-                <XAxis
-                  dataKey="subject"
-                  tickLine={false}
-                  axisLine={{ stroke: '#c8d3e1' }}
-                  tick={{ fill: '#2f4360', fontSize: 12, fontWeight: 600 }}
-                />
-                <YAxis
-                  tickLine={false}
-                  axisLine={{ stroke: '#c8d3e1' }}
-                  tick={{ fill: '#5b6f86', fontSize: 12 }}
-                  allowDecimals={false}
-                />
-                <Tooltip content={<SmallBarTooltip />} />
-                <Legend />
-                {filteredRegions.map((r, idx) => {
-                  const key = r.name || r.region_name;
-                  return (
-                    <Bar key={key} dataKey={key} fill={regionColors[idx % regionColors.length]} minPointSize={3} radius={[5, 5, 0, 0]} maxBarSize={26}>
-                      <LabelList dataKey={key} position="top" formatter={(v: any) => `${Number(v || 0)}`} className="su-assigned-bar-label" />
-                    </Bar>
-                  );
-                })}
-              </BarChart>
-            </ResponsiveContainer>
+          <div className={pdfMode ? 'min-w-0' : 'h-64 min-w-0'}>
+            {pdfMode ? (
+              <div className="mx-auto w-full max-w-full" style={{ width: PDF_REGIONS_CHART_W, height: PDF_REGIONS_BAR_BLOCK_H }}>
+                <BarChart
+                  width={PDF_REGIONS_CHART_W}
+                  height={PDF_REGIONS_BAR_BLOCK_H}
+                  data={subjectAssignmentsByRegion}
+                  margin={{ top: 14, right: 10, left: 4, bottom: 4 }}
+                >
+                  <CartesianGrid vertical={false} stroke="#e8eef6" />
+                  <XAxis
+                    dataKey="subject"
+                    tickLine={false}
+                    axisLine={{ stroke: '#c8d3e1' }}
+                    tick={{ fill: '#2f4360', fontSize: 10, fontWeight: 600 }}
+                  />
+                  <YAxis
+                    tickLine={false}
+                    axisLine={{ stroke: '#c8d3e1' }}
+                    tick={{ fill: '#5b6f86', fontSize: 10 }}
+                    width={32}
+                    allowDecimals={false}
+                  />
+                  <Tooltip content={<SmallBarTooltip />} />
+                  <Legend wrapperStyle={{ fontSize: 10 }} />
+                  {filteredRegions.map((r, idx) => {
+                    const key = r.name || r.region_name;
+                    return (
+                      <Bar
+                        key={key}
+                        dataKey={key}
+                        fill={regionColors[idx % regionColors.length]}
+                        minPointSize={3}
+                        radius={[4, 4, 0, 0]}
+                        maxBarSize={22}
+                        isAnimationActive={false}
+                      >
+                        <LabelList dataKey={key} position="top" formatter={(v: any) => `${Number(v || 0)}`} className="su-assigned-bar-label" />
+                      </Bar>
+                    );
+                  })}
+                </BarChart>
+              </div>
+            ) : (
+              <ResponsiveContainer width="100%" height={256} minWidth={0}>
+                <BarChart data={subjectAssignmentsByRegion} margin={{ top: 18, right: 10, left: 6, bottom: 6 }}>
+                  <CartesianGrid vertical={false} stroke="#e8eef6" />
+                  <XAxis
+                    dataKey="subject"
+                    tickLine={false}
+                    axisLine={{ stroke: '#c8d3e1' }}
+                    tick={{ fill: '#2f4360', fontSize: 12, fontWeight: 600 }}
+                  />
+                  <YAxis
+                    tickLine={false}
+                    axisLine={{ stroke: '#c8d3e1' }}
+                    tick={{ fill: '#5b6f86', fontSize: 12 }}
+                    allowDecimals={false}
+                  />
+                  <Tooltip content={<SmallBarTooltip />} />
+                  <Legend />
+                  {filteredRegions.map((r, idx) => {
+                    const key = r.name || r.region_name;
+                    return (
+                      <Bar
+                        key={key}
+                        dataKey={key}
+                        fill={regionColors[idx % regionColors.length]}
+                        minPointSize={3}
+                        radius={[5, 5, 0, 0]}
+                        maxBarSize={26}
+                      >
+                        <LabelList dataKey={key} position="top" formatter={(v: any) => `${Number(v || 0)}`} className="su-assigned-bar-label" />
+                      </Bar>
+                    );
+                  })}
+                </BarChart>
+              </ResponsiveContainer>
+            )}
           </div>
         </div>
         <div className="su-chart-card su-assigned-region-report p-4 xl:col-span-1">
           <div className="su-report-title mb-2">Subject-wise Performance by Region</div>
-          <div className="h-64 min-w-0">
-            <ResponsiveContainer width="100%" height={256} minWidth={0}>
-              <BarChart data={subjectPerformanceByRegion} margin={{ top: 18, right: 10, left: 6, bottom: 6 }}>
-                <CartesianGrid vertical={false} stroke="#e8eef6" />
-                <XAxis
-                  dataKey="subject"
-                  tickLine={false}
-                  axisLine={{ stroke: '#c8d3e1' }}
-                  tick={{ fill: '#2f4360', fontSize: 12, fontWeight: 600 }}
-                />
-                <YAxis
-                  tickLine={false}
-                  axisLine={{ stroke: '#c8d3e1' }}
-                  tick={{ fill: '#5b6f86', fontSize: 12 }}
-                  allowDecimals={false}
-                  domain={[0, 100]}
-                />
-                <Tooltip content={<SmallPercentTooltip />} />
-                <Legend />
-                {filteredRegions.map((r, idx) => {
-                  const key = r.name || r.region_name;
-                  return (
-                    <Bar key={key} dataKey={key} fill={regionColors[idx % regionColors.length]} minPointSize={3} radius={[5, 5, 0, 0]} maxBarSize={26} />
-                  );
-                })}
-              </BarChart>
-            </ResponsiveContainer>
+          <div className={pdfMode ? 'min-w-0' : 'h-64 min-w-0'}>
+            {pdfMode ? (
+              <div className="mx-auto w-full max-w-full" style={{ width: PDF_REGIONS_CHART_W, height: PDF_REGIONS_BAR_BLOCK_H }}>
+                <BarChart
+                  width={PDF_REGIONS_CHART_W}
+                  height={PDF_REGIONS_BAR_BLOCK_H}
+                  data={subjectPerformanceByRegion}
+                  margin={{ top: 14, right: 10, left: 4, bottom: 4 }}
+                >
+                  <CartesianGrid vertical={false} stroke="#e8eef6" />
+                  <XAxis
+                    dataKey="subject"
+                    tickLine={false}
+                    axisLine={{ stroke: '#c8d3e1' }}
+                    tick={{ fill: '#2f4360', fontSize: 10, fontWeight: 600 }}
+                  />
+                  <YAxis
+                    tickLine={false}
+                    axisLine={{ stroke: '#c8d3e1' }}
+                    tick={{ fill: '#5b6f86', fontSize: 10 }}
+                    width={32}
+                    allowDecimals={false}
+                    domain={[0, 100]}
+                  />
+                  <Tooltip content={<SmallPercentTooltip />} />
+                  <Legend wrapperStyle={{ fontSize: 10 }} />
+                  {filteredRegions.map((r, idx) => {
+                    const key = r.name || r.region_name;
+                    return (
+                      <Bar
+                        key={key}
+                        dataKey={key}
+                        fill={regionColors[idx % regionColors.length]}
+                        minPointSize={3}
+                        radius={[4, 4, 0, 0]}
+                        maxBarSize={22}
+                        isAnimationActive={false}
+                      />
+                    );
+                  })}
+                </BarChart>
+              </div>
+            ) : (
+              <ResponsiveContainer width="100%" height={256} minWidth={0}>
+                <BarChart data={subjectPerformanceByRegion} margin={{ top: 18, right: 10, left: 6, bottom: 6 }}>
+                  <CartesianGrid vertical={false} stroke="#e8eef6" />
+                  <XAxis
+                    dataKey="subject"
+                    tickLine={false}
+                    axisLine={{ stroke: '#c8d3e1' }}
+                    tick={{ fill: '#2f4360', fontSize: 12, fontWeight: 600 }}
+                  />
+                  <YAxis
+                    tickLine={false}
+                    axisLine={{ stroke: '#c8d3e1' }}
+                    tick={{ fill: '#5b6f86', fontSize: 12 }}
+                    allowDecimals={false}
+                    domain={[0, 100]}
+                  />
+                  <Tooltip content={<SmallPercentTooltip />} />
+                  <Legend />
+                  {filteredRegions.map((r, idx) => {
+                    const key = r.name || r.region_name;
+                    return (
+                      <Bar key={key} dataKey={key} fill={regionColors[idx % regionColors.length]} minPointSize={3} radius={[5, 5, 0, 0]} maxBarSize={26} />
+                    );
+                  })}
+                </BarChart>
+              </ResponsiveContainer>
+            )}
           </div>
         </div>
       </div>
 
-      <div className="grid gap-3 xl:grid-cols-3 mb-3">
+      <div className={['grid gap-3 mb-3 pdf-regions-charts-bottom', pdfMode ? 'grid-cols-1' : 'xl:grid-cols-3'].join(' ')}>
         <div className="su-chart-card su-student-region-report p-4 xl:col-span-1">
           <div className="su-report-title mb-2">Student Distribution by Region</div>
-          <div className="h-64 min-w-0">
-            <ResponsiveContainer width="100%" height={256} minWidth={0}>
-              <BarChart data={studentDistribution} margin={{ top: 18, right: 10, left: 6, bottom: 6 }}>
-                <CartesianGrid vertical={false} stroke="#e8eef6" />
-                <XAxis
-                  dataKey="region"
-                  tickLine={false}
-                  axisLine={{ stroke: '#c8d3e1' }}
-                  tick={{ fill: '#2f4360', fontSize: 12, fontWeight: 600 }}
-                />
-                <YAxis
-                  tickLine={false}
-                  axisLine={{ stroke: '#c8d3e1' }}
-                  tick={{ fill: '#5b6f86', fontSize: 12 }}
-                  allowDecimals={false}
-                />
-                <Tooltip content={<SmallBarTooltip />} />
-                <Bar dataKey="students" minPointSize={3} radius={[5, 5, 0, 0]} maxBarSize={34}>
-                  <LabelList dataKey="students" position="top" formatter={(v: any) => `${Number(v || 0)}`} className="su-assigned-bar-label" />
-                  {studentDistribution.map((entry, idx) => (
-                    <Cell key={`sd-bottom-${entry.region}-${idx}`} fill={regionColors[idx % regionColors.length]} />
-                  ))}
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
+          <div className={pdfMode ? 'min-w-0' : 'h-64 min-w-0'}>
+            {pdfMode ? (
+              <div className="mx-auto w-full max-w-full" style={{ width: PDF_REGIONS_CHART_W, height: PDF_REGIONS_BAR_BLOCK_H }}>
+                <BarChart width={PDF_REGIONS_CHART_W} height={PDF_REGIONS_BAR_BLOCK_H} data={studentDistribution} margin={{ top: 14, right: 10, left: 4, bottom: 4 }}>
+                  <CartesianGrid vertical={false} stroke="#e8eef6" />
+                  <XAxis
+                    dataKey="region"
+                    tickLine={false}
+                    axisLine={{ stroke: '#c8d3e1' }}
+                    tick={{ fill: '#2f4360', fontSize: 10, fontWeight: 600 }}
+                  />
+                  <YAxis
+                    tickLine={false}
+                    axisLine={{ stroke: '#c8d3e1' }}
+                    tick={{ fill: '#5b6f86', fontSize: 10 }}
+                    width={32}
+                    allowDecimals={false}
+                  />
+                  <Tooltip content={<SmallBarTooltip />} />
+                  <Bar dataKey="students" minPointSize={3} radius={[4, 4, 0, 0]} maxBarSize={30} isAnimationActive={false}>
+                    <LabelList dataKey="students" position="top" formatter={(v: any) => `${Number(v || 0)}`} className="su-assigned-bar-label" />
+                    {studentDistribution.map((entry, idx) => (
+                      <Cell key={`sd-bottom-${entry.region}-${idx}`} fill={regionColors[idx % regionColors.length]} />
+                    ))}
+                  </Bar>
+                </BarChart>
+              </div>
+            ) : (
+              <ResponsiveContainer width="100%" height={256} minWidth={0}>
+                <BarChart data={studentDistribution} margin={{ top: 18, right: 10, left: 6, bottom: 6 }}>
+                  <CartesianGrid vertical={false} stroke="#e8eef6" />
+                  <XAxis
+                    dataKey="region"
+                    tickLine={false}
+                    axisLine={{ stroke: '#c8d3e1' }}
+                    tick={{ fill: '#2f4360', fontSize: 12, fontWeight: 600 }}
+                  />
+                  <YAxis
+                    tickLine={false}
+                    axisLine={{ stroke: '#c8d3e1' }}
+                    tick={{ fill: '#5b6f86', fontSize: 12 }}
+                    allowDecimals={false}
+                  />
+                  <Tooltip content={<SmallBarTooltip />} />
+                  <Bar dataKey="students" minPointSize={3} radius={[5, 5, 0, 0]} maxBarSize={34}>
+                    <LabelList dataKey="students" position="top" formatter={(v: any) => `${Number(v || 0)}`} className="su-assigned-bar-label" />
+                    {studentDistribution.map((entry, idx) => (
+                      <Cell key={`sd-bottom-${entry.region}-${idx}`} fill={regionColors[idx % regionColors.length]} />
+                    ))}
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+            )}
           </div>
         </div>
         <div className="su-chart-card su-student-region-report su-school-type-report p-4 xl:col-span-1">
           <div className="su-report-title mb-2">School Type Distribution (Region-wise)</div>
-          <div className="h-64 min-w-0">
-            <ResponsiveContainer width="100%" height={256} minWidth={0}>
-              <BarChart data={schoolTypeDistribution.data} margin={{ top: 18, right: 10, left: 6, bottom: 6 }} barCategoryGap="26%" barGap={4}>
-                <CartesianGrid vertical={false} strokeDasharray="4 6" stroke="#e8eef6" />
-                <XAxis dataKey="region" tickLine={false} axisLine={{ stroke: '#c8d3e1' }} tick={{ fill: '#2f4360', fontSize: 12, fontWeight: 600 }} />
-                <YAxis tickLine={false} axisLine={{ stroke: '#c8d3e1' }} tick={{ fill: '#5b6f86', fontSize: 12 }} allowDecimals={false} />
-                <Tooltip content={<SmallPieTooltip />} cursor={{ fill: 'rgba(37, 99, 235, 0.06)' }} />
-                <Legend verticalAlign="bottom" height={24} iconType="circle" />
-                {schoolTypeDistribution.typeNames.map((type, idx) => (
-                  <Bar key={type} dataKey={type} stackId="schoolTypes" fill={schoolTypeColors[type]} radius={[10, 10, 10, 10]} maxBarSize={36} />
-                ))}
-              </BarChart>
-            </ResponsiveContainer>
+          <div className={pdfMode ? 'min-w-0' : 'h-64 min-w-0'}>
+            {pdfMode ? (
+              <div className="mx-auto w-full max-w-full" style={{ width: PDF_REGIONS_CHART_W, height: PDF_REGIONS_BAR_BLOCK_H }}>
+                <BarChart
+                  width={PDF_REGIONS_CHART_W}
+                  height={PDF_REGIONS_BAR_BLOCK_H}
+                  data={schoolTypeDistribution.data}
+                  margin={{ top: 14, right: 10, left: 4, bottom: 2 }}
+                  barCategoryGap="22%"
+                  barGap={3}
+                >
+                  <CartesianGrid vertical={false} strokeDasharray="4 6" stroke="#e8eef6" />
+                  <XAxis dataKey="region" tickLine={false} axisLine={{ stroke: '#c8d3e1' }} tick={{ fill: '#2f4360', fontSize: 10, fontWeight: 600 }} />
+                  <YAxis tickLine={false} axisLine={{ stroke: '#c8d3e1' }} tick={{ fill: '#5b6f86', fontSize: 10 }} width={32} allowDecimals={false} />
+                  <Tooltip content={<SmallPieTooltip />} cursor={{ fill: 'rgba(37, 99, 235, 0.06)' }} />
+                  <Legend verticalAlign="bottom" height={20} iconType="circle" wrapperStyle={{ fontSize: 9 }} />
+                  {schoolTypeDistribution.typeNames.map((type) => (
+                    <Bar
+                      key={type}
+                      dataKey={type}
+                      stackId="schoolTypes"
+                      fill={schoolTypeColors[type]}
+                      radius={[8, 8, 8, 8]}
+                      maxBarSize={32}
+                      isAnimationActive={false}
+                    />
+                  ))}
+                </BarChart>
+              </div>
+            ) : (
+              <ResponsiveContainer width="100%" height={256} minWidth={0}>
+                <BarChart data={schoolTypeDistribution.data} margin={{ top: 18, right: 10, left: 6, bottom: 6 }} barCategoryGap="26%" barGap={4}>
+                  <CartesianGrid vertical={false} strokeDasharray="4 6" stroke="#e8eef6" />
+                  <XAxis dataKey="region" tickLine={false} axisLine={{ stroke: '#c8d3e1' }} tick={{ fill: '#2f4360', fontSize: 12, fontWeight: 600 }} />
+                  <YAxis tickLine={false} axisLine={{ stroke: '#c8d3e1' }} tick={{ fill: '#5b6f86', fontSize: 12 }} allowDecimals={false} />
+                  <Tooltip content={<SmallPieTooltip />} cursor={{ fill: 'rgba(37, 99, 235, 0.06)' }} />
+                  <Legend verticalAlign="bottom" height={24} iconType="circle" />
+                  {schoolTypeDistribution.typeNames.map((type) => (
+                    <Bar key={type} dataKey={type} stackId="schoolTypes" fill={schoolTypeColors[type]} radius={[10, 10, 10, 10]} maxBarSize={36} />
+                  ))}
+                </BarChart>
+              </ResponsiveContainer>
+            )}
           </div>
         </div>
         <div className="su-chart-card su-student-region-report p-4 xl:col-span-1">
           <div className="su-report-title mb-2">Completion vs Incompletion (Region-wise)</div>
-          <div className="h-64 min-w-0">
-            <ResponsiveContainer width="100%" height={256} minWidth={0}>
-              <BarChart data={completionIncompletionByRegion} margin={{ top: 18, right: 10, left: 6, bottom: 6 }} barCategoryGap="22%">
-                <CartesianGrid vertical={false} strokeDasharray="4 6" stroke="#e8eef6" />
-                <XAxis dataKey="region" tickLine={false} axisLine={{ stroke: '#c8d3e1' }} tick={{ fill: '#2f4360', fontSize: 11, fontWeight: 600 }} />
-                <YAxis tickLine={false} axisLine={{ stroke: '#c8d3e1' }} tick={{ fill: '#5b6f86', fontSize: 11 }} allowDecimals={false} />
-                <Tooltip content={<SmallPieTooltip />} />
-                <Legend verticalAlign="bottom" height={24} iconType="circle" />
-                <Bar dataKey="completed" name="Completed" stackId="status" fill="#10b981" radius={[8, 8, 0, 0]} maxBarSize={30} />
-                <Bar dataKey="incomplete" name="Incomplete" stackId="status" fill="#ef4444" radius={[8, 8, 0, 0]} maxBarSize={30} />
-              </BarChart>
-            </ResponsiveContainer>
+          <div className={pdfMode ? 'min-w-0' : 'h-64 min-w-0'}>
+            {pdfMode ? (
+              <div className="mx-auto w-full max-w-full" style={{ width: PDF_REGIONS_CHART_W, height: PDF_REGIONS_BAR_BLOCK_H }}>
+                <BarChart
+                  width={PDF_REGIONS_CHART_W}
+                  height={PDF_REGIONS_BAR_BLOCK_H}
+                  data={completionIncompletionByRegion}
+                  margin={{ top: 14, right: 10, left: 4, bottom: 2 }}
+                  barCategoryGap="18%"
+                >
+                  <CartesianGrid vertical={false} strokeDasharray="4 6" stroke="#e8eef6" />
+                  <XAxis dataKey="region" tickLine={false} axisLine={{ stroke: '#c8d3e1' }} tick={{ fill: '#2f4360', fontSize: 10, fontWeight: 600 }} />
+                  <YAxis tickLine={false} axisLine={{ stroke: '#c8d3e1' }} tick={{ fill: '#5b6f86', fontSize: 10 }} width={32} allowDecimals={false} />
+                  <Tooltip content={<SmallPieTooltip />} />
+                  <Legend verticalAlign="bottom" height={20} iconType="circle" wrapperStyle={{ fontSize: 9 }} />
+                  <Bar dataKey="completed" name="Completed" stackId="status" fill="#10b981" radius={[6, 6, 0, 0]} maxBarSize={28} isAnimationActive={false} />
+                  <Bar dataKey="incomplete" name="Incomplete" stackId="status" fill="#ef4444" radius={[6, 6, 0, 0]} maxBarSize={28} isAnimationActive={false} />
+                </BarChart>
+              </div>
+            ) : (
+              <ResponsiveContainer width="100%" height={256} minWidth={0}>
+                <BarChart data={completionIncompletionByRegion} margin={{ top: 18, right: 10, left: 6, bottom: 6 }} barCategoryGap="22%">
+                  <CartesianGrid vertical={false} strokeDasharray="4 6" stroke="#e8eef6" />
+                  <XAxis dataKey="region" tickLine={false} axisLine={{ stroke: '#c8d3e1' }} tick={{ fill: '#2f4360', fontSize: 11, fontWeight: 600 }} />
+                  <YAxis tickLine={false} axisLine={{ stroke: '#c8d3e1' }} tick={{ fill: '#5b6f86', fontSize: 11 }} allowDecimals={false} />
+                  <Tooltip content={<SmallPieTooltip />} />
+                  <Legend verticalAlign="bottom" height={24} iconType="circle" />
+                  <Bar dataKey="completed" name="Completed" stackId="status" fill="#10b981" radius={[8, 8, 0, 0]} maxBarSize={30} />
+                  <Bar dataKey="incomplete" name="Incomplete" stackId="status" fill="#ef4444" radius={[8, 8, 0, 0]} maxBarSize={30} />
+                </BarChart>
+              </ResponsiveContainer>
+            )}
           </div>
         </div>
       </div>
 
-      <div className="su-surface p-4">
+      <div className="su-surface p-4 pdf-regions-table-block">
         <div className="text-sm font-semibold mb-2">Region Detailed View</div>
-        <div className="overflow-x-auto">
-          <table className="su-table text-sm">
+        <div className="overflow-x-auto pdf-regions-table-scroll">
+          <table className="su-table text-sm pdf-regions-table">
             <thead>
               <tr>
                 <th className="px-3 py-2 text-left">Region Name</th>
@@ -941,6 +1333,7 @@ const SuperintendentRegionsOverviewPage: React.FC = () => {
             </tbody>
           </table>
         </div>
+      </div>
       </div>
 
       {loading && <div className="mt-3 text-sm text-gray-500">Loading region analytics...</div>}

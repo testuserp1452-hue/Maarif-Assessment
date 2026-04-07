@@ -14,8 +14,9 @@ import {
   Pie,
   Cell
 } from 'recharts';
-import { FileSpreadsheet, Printer, Share2, TrendingDown, TrendingUp } from 'lucide-react';
+import { Download, FileSpreadsheet, Loader2, Share2, TrendingDown, TrendingUp } from 'lucide-react';
 import { regionsAPI, gradesAPI, subjectsAPI } from '../../services/api';
+import { downloadSuperintendentReportsPdf } from '../../utils/superintendentReportsPdf';
 
 type TrendLine = { id: number; name: string; points: { dateLabel: string; avgScorePct: number; n: number }[] };
 type CmpRow = { id: number; name: string; avgScorePct: number; sampleSize: number };
@@ -323,6 +324,10 @@ function heatColor(v: number | undefined) {
 }
 
 const SuperintendentStudentPerformanceTab: React.FC = () => {
+  const reportsPdfRef = useRef<HTMLDivElement>(null);
+  const [pdfMode, setPdfMode] = useState(false);
+  const [pdfExporting, setPdfExporting] = useState(false);
+
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [data, setData] = useState<AnalyticsPayload | null>(null);
@@ -545,6 +550,16 @@ const SuperintendentStudentPerformanceTab: React.FC = () => {
     }
   };
 
+  const downloadPdf = () => {
+    if (!data) return;
+    void downloadSuperintendentReportsPdf(
+      reportsPdfRef.current,
+      'reports-student-performance',
+      setPdfMode,
+      setPdfExporting
+    );
+  };
+
   const onBarClickRegion = (id: number) => {
     setRegionIds([id]);
     setComparisonDimension('school');
@@ -570,11 +585,16 @@ const SuperintendentStudentPerformanceTab: React.FC = () => {
             </button>
             <button
               type="button"
-              onClick={() => window.print()}
-              className="inline-flex items-center gap-2 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-700"
+              onClick={downloadPdf}
+              disabled={!data || pdfExporting}
+              className="inline-flex items-center gap-2 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-700 disabled:cursor-not-allowed disabled:opacity-40"
             >
-              <Printer className="h-4 w-4" />
-              Print / PDF
+              {pdfExporting ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Download className="h-4 w-4" />
+              )}
+              {pdfExporting ? 'Preparing PDF…' : 'Download PDF'}
             </button>
             <button
               type="button"
@@ -674,11 +694,14 @@ const SuperintendentStudentPerformanceTab: React.FC = () => {
         {error && <div className="text-sm text-rose-600">{error}</div>}
 
         {data && (
-          <>
+          <div
+            ref={reportsPdfRef}
+            className={['reports-pdf-root w-full min-w-0 space-y-6', pdfMode ? 'reports-pdf-capture-active' : ''].filter(Boolean).join(' ')}
+          >
             <section className="su-chart-card p-4">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-sm font-semibold text-gray-900">Student Performance Trend</h3>
-                <div className="flex gap-2">
+                <div className="flex gap-2" data-pdf-hide>
                   <button
                     type="button"
                     onClick={() => setTrendMode('region')}
@@ -734,6 +757,7 @@ const SuperintendentStudentPerformanceTab: React.FC = () => {
                 <h3 className="text-sm font-semibold text-gray-900">Performance Comparison</h3>
                 <select
                   className="rounded-md border border-gray-300 px-2 py-1.5 text-xs"
+                  data-pdf-hide
                   value={comparisonDimension}
                   onChange={(e) => setComparisonDimension(e.target.value as typeof comparisonDimension)}
                 >
@@ -1207,7 +1231,7 @@ const SuperintendentStudentPerformanceTab: React.FC = () => {
                 </div>
               ))}
             </section>
-          </>
+          </div>
         )}
 
       <style>{`

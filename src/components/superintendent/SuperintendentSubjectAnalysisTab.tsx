@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   ResponsiveContainer,
@@ -19,13 +19,15 @@ import {
 import {
   ArrowDownAZ,
   ArrowDownWideNarrow,
+  Download,
   FileSpreadsheet,
-  Printer,
+  Loader2,
   Share2,
   AlertTriangle,
   Sparkles
 } from 'lucide-react';
 import { regionsAPI, gradesAPI, subjectsAPI } from '../../services/api';
+import { downloadSuperintendentReportsPdf } from '../../utils/superintendentReportsPdf';
 
 type Payload = {
   subjectScores: { id: number; name: string; avgScorePct: number | null; sampleSize: number; hasData?: boolean }[];
@@ -86,7 +88,7 @@ function subKey(id: number) {
 }
 
 function mergeTrendLinesSubjects(
-  lines: { id: number; name: string; points: { dateLabel: string; avgScorePct: number; n: number } }[]
+  lines: { id: number; name: string; points: { dateLabel: string; avgScorePct: number; n: number }[] }[]
 ) {
   const allLines = lines || [];
   const dateSet = new Set<string>();
@@ -106,7 +108,7 @@ function mergeTrendLinesSubjects(
     return row;
   });
   if (!rows.length && keys.length) {
-    const row: Record<string, number | string> = { dateLabel: '—' };
+    const row: Record<string, number | string | null> = { dateLabel: '—' };
     keys.forEach((k) => {
       row[k] = emptyKeys.has(k) ? TREND_EMPTY_SENTINEL : null;
     });
@@ -136,7 +138,7 @@ function mergeGrowthLinesSubjects(
     return row;
   });
   if (!rows.length && keys.length) {
-    const row: Record<string, number | string> = { label: '—' };
+    const row: Record<string, number | string | null> = { label: '—' };
     keys.forEach((k) => {
       row[k] = emptyKeys.has(k) ? GROWTH_EMPTY_SENTINEL : null;
     });
@@ -200,11 +202,15 @@ const segColors = { low: '#94a3b8', belowAvg: '#fbbf24', average: '#3b82f6', hig
 
 const SuperintendentSubjectAnalysisTab: React.FC = () => {
   const navigate = useNavigate();
+  const reportsPdfRef = useRef<HTMLDivElement>(null);
+  const [pdfMode, setPdfMode] = useState(false);
+  const [pdfExporting, setPdfExporting] = useState(false);
+
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [data, setData] = useState<Payload | null>(null);
 
-  const [regions, setRegions] = useState<{ id: number; name: string }[]>([]);
+  const [regions, setRegions] = useState<any[]>([]);
   const [schools, setSchools] = useState<{ id: number; name: string; region_id?: number }[]>([]);
   const [grades, setGrades] = useState<any[]>([]);
   const [subjectList, setSubjectList] = useState<{ id: number; name: string }[]>([]);
@@ -478,6 +484,16 @@ const SuperintendentSubjectAnalysisTab: React.FC = () => {
     }
   };
 
+  const downloadPdf = () => {
+    if (!data) return;
+    void downloadSuperintendentReportsPdf(
+      reportsPdfRef.current,
+      'reports-subject-analysis',
+      setPdfMode,
+      setPdfExporting
+    );
+  };
+
   const drillSubject = (sid: number) => setSubjectIds([sid]);
 
   const insightIcon = (sev: string) => {
@@ -503,11 +519,16 @@ const SuperintendentSubjectAnalysisTab: React.FC = () => {
             </button>
             <button
               type="button"
-              onClick={() => window.print()}
-              className="inline-flex items-center gap-2 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-700"
+              onClick={downloadPdf}
+              disabled={!data || pdfExporting}
+              className="inline-flex items-center gap-2 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-700 disabled:cursor-not-allowed disabled:opacity-40"
             >
-              <Printer className="h-4 w-4" />
-              Print / PDF
+              {pdfExporting ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Download className="h-4 w-4" />
+              )}
+              {pdfExporting ? 'Preparing PDF…' : 'Download PDF'}
             </button>
             <button
               type="button"
@@ -566,11 +587,14 @@ const SuperintendentSubjectAnalysisTab: React.FC = () => {
         {error && <div className="text-sm text-rose-600">{error}</div>}
 
         {data && (
-          <>
+          <div
+            ref={reportsPdfRef}
+            className={['reports-pdf-root w-full min-w-0 space-y-6', pdfMode ? 'reports-pdf-capture-active' : ''].filter(Boolean).join(' ')}
+          >
             <section className="su-chart-card p-4">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-sm font-semibold text-gray-900">Subject Performance Overview</h3>
-                <div className="flex gap-2">
+                <div className="flex gap-2" data-pdf-hide>
                   <button
                     type="button"
                     onClick={() => {
@@ -611,11 +635,11 @@ const SuperintendentSubjectAnalysisTab: React.FC = () => {
                         <XAxis dataKey="name" tick={{ fontSize: 10 }} angle={-25} textAnchor="end" height={56} />
                         <YAxis domain={[0, 100]} />
                         <Tooltip
-                          formatter={(v: number, _n: string, item: { payload?: { avgScorePct?: number | null } }) => {
-                            const raw = item?.payload?.avgScorePct;
+                          formatter={((_v: unknown, _n: unknown, item: any) => {
+                            const raw = item?.payload?.avgScorePct as number | null | undefined;
                             if (raw == null) return ['No data', 'Avg'];
                             return [`${Number(raw).toFixed(1)}%`, 'Avg'];
-                          }}
+                          }) as any}
                         />
                         <Bar dataKey="barValue" radius={[4, 4, 0, 0]} cursor="pointer">
                           {sortedSubjects.map((entry) => (
@@ -648,7 +672,7 @@ const SuperintendentSubjectAnalysisTab: React.FC = () => {
               <div className="h-80">
                 {trendMerged.rows.length ? (
                   <ResponsiveContainer width="100%" height="100%">
-                    <LineChart data={trendMerged.rows} isAnimationActive={false}>
+                    <LineChart data={trendMerged.rows}>
                       <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
                       <XAxis
                         dataKey="dateLabel"
@@ -657,12 +681,13 @@ const SuperintendentSubjectAnalysisTab: React.FC = () => {
                       />
                       <YAxis domain={[0, 100]} />
                       <Tooltip
-                        formatter={(v: number, name: string, item: { dataKey?: string }) => {
-                          const key = item?.dataKey || '';
-                          if (key && trendMerged.emptyKeys.has(key)) return ['No scored data', name];
-                          if (v == null || Number.isNaN(Number(v))) return ['—', name];
-                          return [`${Number(v).toFixed(1)}%`, name];
-                        }}
+                        formatter={((v: unknown, name: unknown, item: any) => {
+                          const key = (item?.dataKey as string | undefined) || '';
+                          const nn = String(name);
+                          if (key && trendMerged.emptyKeys.has(key)) return ['No scored data', nn];
+                          if (v == null || Number.isNaN(Number(v))) return ['—', nn];
+                          return [`${Number(v).toFixed(1)}%`, nn];
+                        }) as any}
                       />
                       <Legend wrapperStyle={{ fontSize: 9, maxHeight: 100, overflowY: 'auto' }} />
                       {trendMerged.keys.map((k, i) => {
@@ -704,10 +729,11 @@ const SuperintendentSubjectAnalysisTab: React.FC = () => {
                           <XAxis dataKey="name" tick={{ fontSize: 9 }} angle={-20} textAnchor="end" height={52} />
                           <YAxis domain={[0, 100]} tickFormatter={(x) => String(Math.round(Number(x)))} />
                           <Tooltip
-                            formatter={(v: number, name: string, p: { payload?: { totalN?: number } }) => {
-                              if ((p.payload?.totalN ?? 0) === 0) return ['No data', name];
-                              return [`${Number(v).toFixed(1)}%`, name];
-                            }}
+                            formatter={((v: unknown, name: unknown, p: any) => {
+                              const nn = String(name);
+                              if (((p?.payload?.totalN as number | undefined) ?? 0) === 0) return ['No data', nn];
+                              return [`${Number(v).toFixed(1)}%`, nn];
+                            }) as any}
                           />
                           <Legend />
                           <Bar dataKey="noDataStack" stackId="a" fill="#e2e8f0" name="No scored data" />
@@ -823,17 +849,18 @@ const SuperintendentSubjectAnalysisTab: React.FC = () => {
                 {gradeChartData.length && gradeSubjectKeys.length ? (
                   <div style={{ minWidth: Math.max(640, gradeSubjectKeys.length * 100) }}>
                     <ResponsiveContainer width="100%" height={360}>
-                      <BarChart data={gradeChartData} isAnimationActive={false}>
+                      <BarChart data={gradeChartData}>
                         <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
                         <XAxis dataKey="grade" tick={{ fontSize: 10 }} />
                         <YAxis domain={[0, 100]} />
                         <Tooltip
-                          formatter={(value: number, name: string, item: { payload?: Record<string, unknown> }) => {
-                            const rk = gradeSubjectKeys.find((x) => x.name === name);
-                            const raw = rk ? item.payload?.[`__raw_${subKey(rk.subjectId)}`] : undefined;
-                            if (raw == null) return ['No data', name];
-                            return [`${Number(raw).toFixed(1)}%`, name];
-                          }}
+                          formatter={((_value: unknown, name: unknown, item: any) => {
+                            const nn = String(name);
+                            const rk = gradeSubjectKeys.find((x) => x.name === nn);
+                            const raw = rk ? (item?.payload?.[`__raw_${subKey(rk.subjectId)}`] as number | null | undefined) : undefined;
+                            if (raw == null) return ['No data', nn];
+                            return [`${Number(raw).toFixed(1)}%`, nn];
+                          }) as any}
                         />
                         <Legend wrapperStyle={{ fontSize: 9 }} />
                         {gradeSubjectKeys.map((rk, i) => (
@@ -863,18 +890,19 @@ const SuperintendentSubjectAnalysisTab: React.FC = () => {
               <div className="h-80">
                 {growthMerged.rows.length ? (
                   <ResponsiveContainer width="100%" height="100%">
-                    <LineChart data={growthMerged.rows} isAnimationActive={false}>
+                    <LineChart data={growthMerged.rows}>
                       <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
                       <XAxis dataKey="label" tick={{ fontSize: 10 }} />
                       <YAxis tick={{ fontSize: 10 }} padding={{ top: 8, bottom: 8 }} />
                       <ReferenceLine y={0} stroke="#94a3b8" strokeDasharray="4 4" />
                       <Tooltip
-                        formatter={(v: number, name: string, item: { dataKey?: string }) => {
-                          const key = item?.dataKey || '';
-                          if (key && growthMerged.emptyKeys.has(key)) return ['No MoM data', name];
-                          if (v == null || Number.isNaN(Number(v))) return ['—', name];
-                          return [`${Number(v).toFixed(1)}%`, name];
-                        }}
+                        formatter={((v: unknown, name: unknown, item: any) => {
+                          const key = (item?.dataKey as string | undefined) || '';
+                          const nn = String(name);
+                          if (key && growthMerged.emptyKeys.has(key)) return ['No MoM data', nn];
+                          if (v == null || Number.isNaN(Number(v))) return ['—', nn];
+                          return [`${Number(v).toFixed(1)}%`, nn];
+                        }) as any}
                       />
                       <Legend wrapperStyle={{ fontSize: 9, maxHeight: 100, overflowY: 'auto' }} />
                       {growthMerged.keys.map((k, i) => {
@@ -937,7 +965,7 @@ const SuperintendentSubjectAnalysisTab: React.FC = () => {
                 {customBuilderChartRows.length ? (
                   <div style={{ width: Math.max(600, customBuilderChartRows.length * 120), minWidth: '100%' }}>
                     <ResponsiveContainer width="100%" height={300}>
-                      <BarChart data={customBuilderChartRows} isAnimationActive={false}>
+                      <BarChart data={customBuilderChartRows}>
                         <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
                         <XAxis dataKey="name" tick={{ fontSize: 9 }} angle={-25} textAnchor="end" height={64} />
                         <YAxis domain={[0, 100]} />
@@ -986,15 +1014,16 @@ const SuperintendentSubjectAnalysisTab: React.FC = () => {
                             innerRadius={44}
                             outerRadius={88}
                             paddingAngle={1}
-                            label={({ name, percent }) =>
-                              `${String(name).slice(0, 14)}${String(name).length > 14 ? '…' : ''} ${(percent * 100).toFixed(0)}%`
-                            }
+                            label={({ name, percent }) => {
+                              const pct = (percent ?? 0) * 100;
+                              return `${String(name).slice(0, 14)}${String(name).length > 14 ? '…' : ''} ${pct.toFixed(0)}%`;
+                            }}
                           >
                             {highlightsPieData.map((_, i) => (
                               <Cell key={`cell-${i}`} fill={COLORS[i % COLORS.length]} stroke="#fff" strokeWidth={1} />
                             ))}
                           </Pie>
-                          <Tooltip formatter={(v: number) => [`${Number(v).toFixed(1)}% avg`, 'Score']} />
+                          <Tooltip formatter={((v: unknown) => [`${Number(v).toFixed(1)}% avg`, 'Score']) as any} />
                           <Legend wrapperStyle={{ fontSize: 10 }} />
                         </PieChart>
                       </ResponsiveContainer>
@@ -1014,12 +1043,11 @@ const SuperintendentSubjectAnalysisTab: React.FC = () => {
                             layout="vertical"
                             data={bestWeakAvgBars}
                             margin={{ left: 8, right: 16 }}
-                            isAnimationActive={false}
                           >
                             <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
                             <XAxis type="number" domain={[0, 100]} tick={{ fontSize: 10 }} />
                             <YAxis type="category" dataKey="name" width={100} tick={{ fontSize: 10 }} />
-                            <Tooltip formatter={(v: number) => [`${Number(v).toFixed(1)}%`, 'Average']} />
+                            <Tooltip formatter={((v: unknown) => [`${Number(v).toFixed(1)}%`, 'Average']) as any} />
                             <Bar dataKey="avg" radius={[0, 4, 4, 0]} barSize={22}>
                               {bestWeakAvgBars.map((e, i) => (
                                 <Cell key={i} fill={e.tone === 'best' ? '#10b981' : '#f43f5e'} />
@@ -1038,12 +1066,12 @@ const SuperintendentSubjectAnalysisTab: React.FC = () => {
                     <div className="h-[120px]">
                       {momGrowthBars.length ? (
                         <ResponsiveContainer width="100%" height="100%">
-                          <BarChart data={momGrowthBars} margin={{ bottom: 28 }} isAnimationActive={false}>
+                          <BarChart data={momGrowthBars} margin={{ bottom: 28 }}>
                             <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
                             <XAxis dataKey="name" tick={{ fontSize: 9 }} angle={-12} textAnchor="end" height={48} />
                             <YAxis tick={{ fontSize: 10 }} />
                             <ReferenceLine y={0} stroke="#94a3b8" strokeDasharray="4 4" />
-                            <Tooltip formatter={(v: number) => [`${Number(v).toFixed(1)}%`, 'MoM']} />
+                            <Tooltip formatter={((v: unknown) => [`${Number(v).toFixed(1)}%`, 'MoM']) as any} />
                             <Bar dataKey="growth" radius={[4, 4, 0, 0]} barSize={36}>
                               {momGrowthBars.map((e, i) => (
                                 <Cell key={i} fill={e.kind === 'improved' ? '#0ea5e9' : '#f97316'} />
@@ -1064,7 +1092,7 @@ const SuperintendentSubjectAnalysisTab: React.FC = () => {
                 <div className="h-[220px]">
                   {bestWeakTrendMerged.rows.length && bestWeakTrendMerged.keys.length ? (
                     <ResponsiveContainer width="100%" height="100%">
-                      <LineChart data={bestWeakTrendMerged.rows} isAnimationActive={false}>
+                      <LineChart data={bestWeakTrendMerged.rows}>
                         <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
                         <XAxis
                           dataKey="dateLabel"
@@ -1073,12 +1101,13 @@ const SuperintendentSubjectAnalysisTab: React.FC = () => {
                         />
                         <YAxis domain={[0, 100]} tick={{ fontSize: 10 }} />
                         <Tooltip
-                          formatter={(v: number, name: string, item: { dataKey?: string }) => {
-                            const key = item?.dataKey || '';
-                            if (key && bestWeakTrendMerged.emptyKeys.has(key)) return ['No scored data', name];
-                            if (v == null || Number.isNaN(Number(v))) return ['—', name];
-                            return [`${Number(v).toFixed(1)}%`, name];
-                          }}
+                          formatter={((v: unknown, name: unknown, item: any) => {
+                            const key = (item?.dataKey as string | undefined) || '';
+                            const nn = String(name);
+                            if (key && bestWeakTrendMerged.emptyKeys.has(key)) return ['No scored data', nn];
+                            if (v == null || Number.isNaN(Number(v))) return ['—', nn];
+                            return [`${Number(v).toFixed(1)}%`, nn];
+                          }) as any}
                         />
                         <Legend wrapperStyle={{ fontSize: 11 }} />
                         {bestWeakTrendMerged.keys.map((k, i) => {
@@ -1147,7 +1176,7 @@ const SuperintendentSubjectAnalysisTab: React.FC = () => {
                 </div>
               </div>
             </section>
-          </>
+          </div>
         )}
     </div>
   );

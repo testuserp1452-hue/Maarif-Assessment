@@ -236,6 +236,12 @@
   padding-top: 6px;
 }
 
+/* Region Growth Trend: plot is inset left by Y-axis; nudge legend to match plot center */
+.su-region-growth-chart .recharts-legend-wrapper {
+  padding-top: 2px;
+  transform: translateX(18px);
+}
+
 .su-assigned-region-report {
   border: 1px solid #dfe7f2;
   box-shadow: 0 1px 8px rgba(15, 23, 42, 0.04);
@@ -371,6 +377,61 @@
     0 0 0 1px rgba(56, 189, 248, 0.06),
     0 24px 48px -16px rgba(0, 0, 0, 0.55),
     0 0 48px rgba(34, 211, 238, 0.12);
+}
+
+.su-neon-chart-card--light {
+  position: relative;
+  border-radius: 1.25rem;
+  padding: 1.25rem;
+  overflow: hidden;
+  background:
+    radial-gradient(circle at 12% 18%, rgba(34, 211, 238, 0.18) 0%, transparent 46%),
+    radial-gradient(circle at 88% 72%, rgba(59, 130, 246, 0.12) 0%, transparent 44%),
+    linear-gradient(180deg, #ffffff 0%, #f6f8fb 55%, #eef3f8 100%);
+  border: 1px solid #e4e8ef;
+  box-shadow: 0 2px 12px rgba(15, 23, 42, 0.06);
+}
+
+.su-neon-chart-card--light::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  opacity: 0.12;
+  pointer-events: none;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.55'/%3E%3C/svg%3E");
+  mix-blend-mode: multiply;
+}
+
+.su-neon-chart-card--light > * {
+  position: relative;
+  z-index: 1;
+  padding-left: 1.25rem;
+  padding-right: 1.25rem;
+}
+
+.su-neon-chart-card--light .recharts-cartesian-axis-line,
+.su-neon-chart-card--light .recharts-cartesian-axis-tick-line {
+  stroke: rgba(100, 116, 139, 0.28);
+}
+
+.su-neon-chart-card--light .recharts-text {
+  fill: #64748b !important;
+  font-size: 12px;
+}
+
+.su-neon-chart-card--light .recharts-default-tooltip {
+  background: rgba(255, 255, 255, 0.98) !important;
+  border: 1px solid rgba(148, 163, 184, 0.55) !important;
+  border-radius: 10px !important;
+  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.12) !important;
+}
+
+.su-neon-chart-card--light .recharts-tooltip-label {
+  color: #0f172a !important;
+}
+
+.su-neon-chart-card--light .recharts-tooltip-item-list {
+  color: #0f172a !important;
 }
 
 .su-neon-chart-card::before {
@@ -791,6 +852,206 @@
   hyphens: auto;
 }
 
+/* --- Reports page tabs PDF (html2pdf.js): aligned with students/teachers --- */
+.reports-pdf-root.reports-pdf-capture-active {
+  width: 700px !important;
+  max-width: 700px !important;
+  min-width: 700px !important;
+  margin-left: auto !important;
+  margin-right: auto !important;
+  box-sizing: border-box !important;
+}
+
+.reports-pdf-root.reports-pdf-capture-active .su-chart-card,
+.reports-pdf-root.reports-pdf-capture-active .su-surface,
+.reports-pdf-root.reports-pdf-capture-active .su-kpi {
+  break-inside: avoid !important;
+  page-break-inside: avoid !important;
+}
+
+.reports-pdf-root.reports-pdf-capture-active .recharts-wrapper {
+  overflow: visible !important;
+
+}
+
+.reports-pdf-root.reports-pdf-capture-active .recharts-surface {
+  overflow: visible !important;
+  display: block !important;
+}
+
+.reports-pdf-root.reports-pdf-capture-active .recharts-responsive-container {
+  width: 100% !important;
+  min-width: 0 !important;
+}
+
+.reports-pdf-root.reports-pdf-capture-active .recharts-responsive-container svg {
+  width: 100% !important;
+  height: auto !important;
+  max-width: 100% !important;
+  overflow: visible !important;
+}
+
+.reports-pdf-root.reports-pdf-capture-active .su-chart-card {
+  padding-top: 12px !important;
+  padding-bottom: 16px !important;
+  height: auto !important;
+  overflow: visible !important;
+}
+
+/* Fixed-pixel charts (see SuperintendentCompetencyAnalysisTab pdfMode): center in card */
+.reports-pdf-root.reports-pdf-capture-active .reports-pdf-chart-host {
+  width: 100% !important;
+  max-width: 100% !important;
+  min-width: 0 !important;
+  display: flex !important;
+  justify-content: center !important;
+  overflow: visible !important;
+}
+
+.reports-pdf-root.reports-pdf-capture-active .reports-pdf-chart-host .recharts-wrapper {
+  margin-left: auto !important;
+  margin-right: auto !important;
+}
+
+/* Wide heatmap tables: avoid clipping scroll areas; allow tall tables to paginate */
+.reports-pdf-root.reports-pdf-capture-active .reports-pdf-competency-heatmap-wrap {
+  overflow: visible !important;
+  max-height: none !important;
+}
+
+.reports-pdf-root.reports-pdf-capture-active .reports-pdf-competency-heatmap-wrap .sticky {
+  position: static !important;
+  top: auto !important;
+}
+
+.reports-pdf-root.reports-pdf-capture-active .reports-pdf-competency-heatmap-table {
+  font-size: 7px !important;
+  width: 100% !important;
+  table-layout: fixed !important;
+}
+
+.reports-pdf-root.reports-pdf-capture-active .reports-pdf-competency-heatmap-table th,
+.reports-pdf-root.reports-pdf-capture-active .reports-pdf-competency-heatmap-table td {
+  padding: 0.2rem 0.15rem !important;
+  word-break: break-word !important;
+  overflow-wrap: anywhere !important;
+}
+
+/* Very tall cards (heatmap) should not force a single blank page */
+.reports-pdf-root.reports-pdf-capture-active .su-chart-card.su-chart-card--pdf-splittable {
+  break-inside: auto !important;
+  page-break-inside: auto !important;
+}
+
+/* --- Assessments PDF export (html2pdf.js): same capture pattern as students --- */
+.assessments-pdf-root.assessments-pdf-capture-active {
+  width: 700px !important;
+  max-width: 700px !important;
+  min-width: 700px !important;
+  margin-left: 0 !important;
+  margin-right: 0 !important;
+  box-sizing: border-box !important;
+}
+
+.assessments-pdf-root.assessments-pdf-capture-active .su-chart-card,
+.assessments-pdf-root.assessments-pdf-capture-active .su-surface,
+.assessments-pdf-root.assessments-pdf-capture-active .su-kpi {
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+.assessments-pdf-root.assessments-pdf-capture-active .recharts-wrapper {
+  overflow: visible !important;
+}
+
+.assessments-pdf-root.assessments-pdf-capture-active .recharts-surface {
+  overflow: visible !important;
+  display: block !important;
+}
+
+.assessments-pdf-root.assessments-pdf-capture-active .recharts-responsive-container {
+  width: 100% !important;
+  min-width: 0 !important;
+}
+
+.assessments-pdf-root.assessments-pdf-capture-active .recharts-responsive-container svg {
+  width: 100% !important;
+  height: auto !important;
+  max-width: 100% !important;
+  overflow: visible !important;
+}
+
+.assessments-pdf-root.assessments-pdf-capture-active .su-chart-card {
+  padding-top: 12px !important;
+  padding-bottom: 16px !important;
+  height: auto !important;
+  overflow: visible !important;
+}
+
+.assessments-pdf-root.assessments-pdf-capture-active .pdf-assessments-kpi-row {
+  display: grid !important;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+  gap: 0.5rem !important;
+  width: 100% !important;
+}
+
+/* Fixed-pixel PDF charts (see SuperintendentAssessmentsChartsBlock): fill card width */
+.assessments-pdf-root.assessments-pdf-capture-active .pdf-assessments-chart-host {
+  width: 100% !important;
+  max-width: 100% !important;
+  min-width: 0 !important;
+  display: flex !important;
+  justify-content: center !important;
+}
+
+.assessments-pdf-root.assessments-pdf-capture-active .pdf-assessments-chart-host .recharts-wrapper {
+  margin-left: auto !important;
+  margin-right: auto !important;
+  width: 100% !important;
+}
+
+.assessments-pdf-root.assessments-pdf-capture-active .pdf-assessments-kpi-row > * {
+  min-width: 0 !important;
+  width: 100% !important;
+}
+
+.assessments-pdf-root.assessments-pdf-capture-active .pdf-assessments-table-block {
+  break-inside: avoid !important;
+  page-break-inside: avoid !important;
+  overflow: visible !important;
+  width: 100% !important;
+}
+
+.assessments-pdf-root.assessments-pdf-capture-active .pdf-assessments-table-scroll {
+  overflow: visible !important;
+  width: 100% !important;
+  max-width: 100% !important;
+}
+
+.assessments-pdf-root.assessments-pdf-capture-active .pdf-assessments-table {
+  min-width: 0 !important;
+  width: 100% !important;
+  table-layout: fixed !important;
+  font-size: 7.5px !important;
+}
+
+.assessments-pdf-root.assessments-pdf-capture-active .pdf-assessments-table thead {
+  display: table-header-group !important;
+}
+
+.assessments-pdf-root.assessments-pdf-capture-active .pdf-assessments-table tbody tr {
+  break-inside: avoid !important;
+  page-break-inside: avoid !important;
+}
+
+.assessments-pdf-root.assessments-pdf-capture-active .pdf-assessments-table th,
+.assessments-pdf-root.assessments-pdf-capture-active .pdf-assessments-table td {
+  padding: 0.35rem 0.4rem !important;
+  word-break: break-word !important;
+  overflow-wrap: anywhere !important;
+  hyphens: auto;
+}
+
 /* --- Schools PDF export (html2pdf.js): same capture pattern as students --- */
 .schools-pdf-root.schools-pdf-capture-active {
   width: 700px !important;
@@ -808,10 +1069,18 @@
   page-break-inside: avoid;
 }
 
-/* Subject-wise Performance by School: start on a fresh page so html2pdf never splits title/chart/legend */
+/* Subject-wise block: atomic unit for html2pdf (legacy .html2pdf__page-break precedes this in TSX when exporting). */
+.schools-pdf-root.schools-pdf-capture-active .pdf-schools-subject-section {
+  display: block !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  break-inside: avoid !important;
+  page-break-inside: avoid !important;
+  overflow: visible !important;
+}
+
+/* Subject-wise Performance by School: keep title + Recharts + HTML legend on one PDF page */
 .schools-pdf-root.schools-pdf-capture-active .pdf-schools-subject-chart {
-  break-before: page !important;
-  page-break-before: always !important;
   break-inside: avoid !important;
   page-break-inside: avoid !important;
 }
@@ -889,6 +1158,105 @@
 
 .schools-pdf-root.schools-pdf-capture-active .pdf-schools-table th,
 .schools-pdf-root.schools-pdf-capture-active .pdf-schools-table td {
+  padding: 0.35rem 0.4rem !important;
+  word-break: break-word !important;
+  overflow-wrap: anywhere !important;
+  hyphens: auto;
+}
+
+/* --- Regions overview PDF export (html2pdf.js): same capture pattern as schools/students --- */
+.regions-pdf-root.regions-pdf-capture-active {
+  width: 700px !important;
+  max-width: 700px !important;
+  min-width: 700px !important;
+  margin-left: auto !important;
+  margin-right: auto !important;
+  box-sizing: border-box !important;
+}
+
+.regions-pdf-root.regions-pdf-capture-active .su-chart-card,
+.regions-pdf-root.regions-pdf-capture-active .su-surface,
+.regions-pdf-root.regions-pdf-capture-active .su-kpi {
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+/* Charts use fixed pixel BarChart/LineChart in TSX when exporting (see SuperintendentRegionsOverviewPage pdfMode). Do not force SVG/wrapper widths — that breaks html2canvas. */
+
+.regions-pdf-root.regions-pdf-capture-active .recharts-wrapper {
+  overflow: visible !important;
+}
+
+.regions-pdf-root.regions-pdf-capture-active .recharts-surface {
+  overflow: visible !important;
+  display: block !important;
+}
+
+.regions-pdf-root.regions-pdf-capture-active .recharts-responsive-container {
+  width: 100% !important;
+  min-width: 0 !important;
+}
+
+.regions-pdf-root.regions-pdf-capture-active .su-chart-card {
+  padding-top: 12px !important;
+  padding-bottom: 16px !important;
+  height: auto !important;
+  overflow: visible !important;
+}
+
+.regions-pdf-root.regions-pdf-capture-active .su-region-focus-card {
+  overflow: visible !important;
+}
+
+.regions-pdf-root.regions-pdf-capture-active .su-region-focus-body {
+  height: auto !important;
+  min-height: 0 !important;
+}
+
+/* Undo screen-only legend nudge (translateX) so PDF legend stays centered like the UI */
+.regions-pdf-root.regions-pdf-capture-active .su-region-growth-chart .recharts-legend-wrapper {
+  transform: none !important;
+}
+
+.regions-pdf-root.regions-pdf-capture-active .pdf-regions-kpi-row {
+  display: grid !important;
+  grid-template-columns: repeat(5, minmax(0, 1fr)) !important;
+  gap: 0.5rem !important;
+}
+
+.regions-pdf-root.regions-pdf-capture-active .pdf-regions-kpi-row > * {
+  min-width: 0 !important;
+}
+
+.regions-pdf-root.regions-pdf-capture-active .pdf-regions-table-block {
+  break-inside: avoid !important;
+  page-break-inside: avoid !important;
+  overflow: visible !important;
+}
+
+.regions-pdf-root.regions-pdf-capture-active .pdf-regions-table-scroll {
+  overflow: visible !important;
+  width: 100% !important;
+}
+
+.regions-pdf-root.regions-pdf-capture-active .pdf-regions-table {
+  min-width: 0 !important;
+  width: 100% !important;
+  table-layout: fixed !important;
+  font-size: 8px !important;
+}
+
+.regions-pdf-root.regions-pdf-capture-active .pdf-regions-table thead {
+  display: table-header-group !important;
+}
+
+.regions-pdf-root.regions-pdf-capture-active .pdf-regions-table tbody tr {
+  break-inside: avoid !important;
+  page-break-inside: avoid !important;
+}
+
+.regions-pdf-root.regions-pdf-capture-active .pdf-regions-table th,
+.regions-pdf-root.regions-pdf-capture-active .pdf-regions-table td {
   padding: 0.35rem 0.4rem !important;
   word-break: break-word !important;
   overflow-wrap: anywhere !important;

@@ -1195,9 +1195,9 @@ const SuperintendentTeachersPage: React.FC = () => {
           </div>
 
           <div className="space-y-4">
-            <div className="pdf-neon-chart su-neon-chart-card h-[450px]">
+            <div className="pdf-neon-chart su-neon-chart-card--light h-[450px]">
               <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-                <p className="text-xs text-slate-400">
+                <p className="text-xs text-gray-600">
                   Data updated{' '}
                   {teacherMetricsUpdatedAt != null ? formatMetricsRelativeTime(teacherMetricsUpdatedAt) : '—'}
                 </p>
@@ -1208,26 +1208,26 @@ const SuperintendentTeachersPage: React.FC = () => {
                     onChange={(e) =>
                       setSchoolDistOrder(e.target.value as 'by_count' | 'alphabetical')
                     }
-                    className="appearance-none rounded-full border border-cyan-400/20 bg-white/[0.06] py-2 pl-3.5 pr-9 text-xs font-medium text-slate-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] outline-none backdrop-blur-sm transition-colors hover:border-cyan-400/35 focus:border-cyan-400/45"
+                    className="appearance-none rounded-full border border-slate-200 bg-white py-2 pl-3.5 pr-9 text-xs font-medium text-slate-800 shadow-sm outline-none transition-colors hover:border-slate-300 focus:border-cyan-500"
                   >
                     <option value="by_count">By count</option>
                     <option value="alphabetical">A–Z</option>
                   </select>
                   <ChevronDown
-                    className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400"
+                    className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500"
                     aria-hidden
                   />
                 </div>
               </div>
-              <div className="mb-1 text-sm font-semibold tracking-tight text-slate-100">
+              <div className="mb-1 text-sm font-semibold tracking-tight text-gray-900">
                 Teacher distribution by school
               </div>
-              <p className="mb-4 text-xs leading-relaxed text-slate-400">
+              <p className="mb-4 text-xs leading-relaxed text-gray-600">
                 Teachers per school for the current filters (same scope as Total Teachers). Curve follows the order
                 you select above.
               </p>
               <div
-                className="pdf-school-chart-inner relative min-h-[300px] w-full min-w-0 overflow-x-auto overflow-y-visible rounded-xl border border-cyan-500/10 bg-[linear-gradient(rgba(56,189,248,0.07)_1px,transparent_1px),linear-gradient(90deg,rgba(56,189,248,0.07)_1px,transparent_1px)] bg-[length:22px_22px] bg-center"
+                className="pdf-school-chart-inner relative min-h-[300px] w-full min-w-0 overflow-x-auto overflow-y-visible rounded-xl border border-slate-200 bg-[linear-gradient(rgba(148,163,184,0.28)_1px,transparent_1px),linear-gradient(90deg,rgba(148,163,184,0.28)_1px,transparent_1px)] bg-[length:22px_22px] bg-center"
               >
                 {teacherLineChartData.length ? (
                   pdfMode ? (
@@ -1269,13 +1269,14 @@ const SuperintendentTeachersPage: React.FC = () => {
                               <div
                                 className="rounded-lg border  px-3 py-2 text-xs shadow-lg"
                                 style={{
-                                  background: 'rgba(15, 23, 42, 0.96)',
-                                  boxShadow: '0 12px 32px rgba(0,0,0,0.45)'
+                                  background: 'rgba(255, 255, 255, 0.98)',
+                                  borderColor: 'rgba(148, 163, 184, 0.55)',
+                                  boxShadow: '0 12px 28px rgba(15, 23, 42, 0.12)'
                                 }}
                               >
-                                <div className="font-medium text-slate-200">{school}</div>
-                                <div className="mt-1 tabular-nums text-cyan-200">
-                                  Teachers: <span className="font-semibold text-white">{n}</span>
+                                <div className="font-medium text-slate-900">{school}</div>
+                                <div className="mt-1 tabular-nums text-cyan-700">
+                                  Teachers: <span className="font-semibold text-slate-900">{n}</span>
                                 </div>
                               </div>
                             );
@@ -1358,13 +1359,14 @@ const SuperintendentTeachersPage: React.FC = () => {
                               <div
                                 className="rounded-lg border  px-3 py-2 text-xs shadow-lg"
                                 style={{
-                                  background: 'rgba(15, 23, 42, 0.96)',
-                                  boxShadow: '0 12px 32px rgba(0,0,0,0.45)'
+                                  background: 'rgba(255, 255, 255, 0.98)',
+                                  borderColor: 'rgba(148, 163, 184, 0.55)',
+                                  boxShadow: '0 12px 28px rgba(15, 23, 42, 0.12)'
                                 }}
                               >
-                                <div className="font-medium text-slate-200">{school}</div>
-                                <div className="mt-1 tabular-nums text-cyan-200">
-                                  Teachers: <span className="font-semibold text-white">{n}</span>
+                                <div className="font-medium text-slate-900">{school}</div>
+                                <div className="mt-1 tabular-nums text-cyan-700">
+                                  Teachers: <span className="font-semibold text-slate-900">{n}</span>
                                 </div>
                               </div>
                             );

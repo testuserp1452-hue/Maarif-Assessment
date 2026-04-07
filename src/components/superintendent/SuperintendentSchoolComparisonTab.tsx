@@ -19,8 +19,9 @@ import {
 import {
   ArrowDownAZ,
   ArrowDownWideNarrow,
+  Download,
   FileSpreadsheet,
-  Printer,
+  Loader2,
   Share2,
   TrendingDown,
   TrendingUp,
@@ -28,8 +29,9 @@ import {
   Sparkles
 } from 'lucide-react';
 import { regionsAPI, gradesAPI, subjectsAPI } from '../../services/api';
+import { downloadSuperintendentReportsPdf } from '../../utils/superintendentReportsPdf';
 
-type TrendLine = { id: number; name: string; points: { dateLabel: string; avgScorePct: number; n: number } };
+type TrendLine = { id: number; name: string; points: { dateLabel: string; avgScorePct: number; n: number }[] };
 
 type Payload = {
   schoolScores: {
@@ -149,7 +151,7 @@ function mergeTrendLinesSchools(lines: TrendLine[]) {
   });
 
   if (!rows.length && keys.length) {
-    const row: Record<string, number | string> = { dateLabel: '—' };
+    const row: Record<string, number | string | null> = { dateLabel: '—' };
     keys.forEach((k) => {
       row[k] = emptyKeys.has(k) ? TREND_EMPTY_SENTINEL : null;
     });
@@ -186,7 +188,7 @@ function mergeGrowthLinesSchools(
   });
 
   if (!rows.length && keys.length) {
-    const row: Record<string, number | string> = { label: '—' };
+    const row: Record<string, number | string | null> = { label: '—' };
     keys.forEach((k) => {
       row[k] = emptyKeys.has(k) ? GROWTH_EMPTY_SENTINEL : null;
     });
@@ -295,17 +297,6 @@ const GradeWiseSchoolAnalysisChart = React.memo(function GradeWiseSchoolAnalysis
     [rows.length, schoolKeys.length]
   );
 
-  const legendPayload = useMemo(
-    () =>
-      schoolKeys.map((rk, i) => ({
-        value: rk.name,
-        type: 'rect' as const,
-        id: rk.key,
-        color: COLORS[i % COLORS.length]
-      })),
-    [schoolKeys]
-  );
-
   const tooltipFormatter = useCallback(
     (value: number, name: string, props: { payload?: GradeChartRow; dataKey?: string }) => {
       const payload = props?.payload;
@@ -339,13 +330,12 @@ const GradeWiseSchoolAnalysisChart = React.memo(function GradeWiseSchoolAnalysis
             barCategoryGap="12%"
             barGap={3}
             maxBarSize={52}
-            isAnimationActive={false}
           >
             <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" vertical={false} />
             <XAxis dataKey="grade" tick={{ fontSize: 11 }} interval={0} />
             <YAxis domain={[0, 100]} tick={{ fontSize: 10 }} width={40} />
-            <Tooltip contentStyle={{ fontSize: 12 }} formatter={tooltipFormatter} />
-            <Legend verticalAlign="bottom" align="center" payload={legendPayload} wrapperStyle={{ fontSize: 10, paddingTop: 4 }} />
+            <Tooltip contentStyle={{ fontSize: 12 }} formatter={tooltipFormatter as any} />
+            <Legend verticalAlign="bottom" align="center" wrapperStyle={{ fontSize: 10, paddingTop: 4 }} />
             {schoolKeys.map((rk, i) => (
               <Bar
                 key={rk.key}
@@ -379,11 +369,15 @@ const SuperintendentSchoolComparisonTab: React.FC<SuperintendentSchoolComparison
   initialRegionIds = []
 }) => {
   const navigate = useNavigate();
+  const reportsPdfRef = useRef<HTMLDivElement>(null);
+  const [pdfMode, setPdfMode] = useState(false);
+  const [pdfExporting, setPdfExporting] = useState(false);
+
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [data, setData] = useState<Payload | null>(null);
 
-  const [regions, setRegions] = useState<{ id: number; name: string }[]>([]);
+  const [regions, setRegions] = useState<any[]>([]);
   const [schools, setSchools] = useState<{ id: number; name: string; region_id?: number }[]>([]);
   const [grades, setGrades] = useState<any[]>([]);
   const [subjects, setSubjects] = useState<any[]>([]);
@@ -642,6 +636,16 @@ const SuperintendentSchoolComparisonTab: React.FC<SuperintendentSchoolComparison
     }
   };
 
+  const downloadPdf = () => {
+    if (!data) return;
+    void downloadSuperintendentReportsPdf(
+      reportsPdfRef.current,
+      'reports-school-comparison',
+      setPdfMode,
+      setPdfExporting
+    );
+  };
+
   const drillToSchool = (sid: number) => {
     navigate(`/superintendent/schools/${sid}`);
   };
@@ -689,7 +693,8 @@ const SuperintendentSchoolComparisonTab: React.FC<SuperintendentSchoolComparison
     }
     const one = t || l;
     if (!one) return [];
-    return [{ label: one.name, score: one.avgScorePct ?? 0, kind: 'single' as const }];
+    // Keep the union stable for chart generics: treat a single available row as top/low based on source.
+    return [{ label: one.name, score: one.avgScorePct ?? 0, kind: (t ? 'top' : 'low') as 'top' | 'low' }];
   }, [data?.segmentCards]);
 
   const growthMoMBarData = useMemo(() => {
@@ -717,11 +722,16 @@ const SuperintendentSchoolComparisonTab: React.FC<SuperintendentSchoolComparison
             </button>
             <button
               type="button"
-              onClick={() => window.print()}
-              className="inline-flex items-center gap-2 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-700"
+              onClick={downloadPdf}
+              disabled={!data || pdfExporting}
+              className="inline-flex items-center gap-2 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-700 disabled:cursor-not-allowed disabled:opacity-40"
             >
-              <Printer className="h-4 w-4" />
-              Print / PDF
+              {pdfExporting ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Download className="h-4 w-4" />
+              )}
+              {pdfExporting ? 'Preparing PDF…' : 'Download PDF'}
             </button>
             <button
               type="button"
@@ -828,11 +838,14 @@ const SuperintendentSchoolComparisonTab: React.FC<SuperintendentSchoolComparison
         {error && <div className="text-sm text-rose-600">{error}</div>}
 
         {data && (
-          <>
+          <div
+            ref={reportsPdfRef}
+            className={['reports-pdf-root w-full min-w-0 space-y-6', pdfMode ? 'reports-pdf-capture-active' : ''].filter(Boolean).join(' ')}
+          >
             <section className="su-chart-card p-4">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-sm font-semibold text-gray-900">School Performance Comparison</h3>
-                <div className="flex flex-wrap gap-2">
+                <div className="flex flex-wrap gap-2" data-pdf-hide>
                   <button
                     type="button"
                     onClick={() => {
@@ -880,8 +893,8 @@ const SuperintendentSchoolComparisonTab: React.FC<SuperintendentSchoolComparison
                         />
                         <YAxis domain={[0, 100]} tick={{ fontSize: 11 }} />
                         <Tooltip
-                          formatter={(value: number, _name: string, item: { payload?: { avgScorePct?: number | null } }) => {
-                            const raw = item?.payload?.avgScorePct;
+                          formatter={(_value: unknown, _name: unknown, item: any) => {
+                            const raw = item?.payload?.avgScorePct as number | null | undefined;
                             if (raw == null) return ['No data', 'Avg'];
                             return [`${Number(raw).toFixed(1)}%`, 'Avg'];
                           }}
@@ -934,13 +947,13 @@ const SuperintendentSchoolComparisonTab: React.FC<SuperintendentSchoolComparison
                       />
                       <YAxis domain={[0, 100]} tick={{ fontSize: 11 }} />
                       <Tooltip
-                        formatter={(v: number, name: string, item: { dataKey?: string }) => {
-                          const key = item?.dataKey || '';
-                          const display = name;
+                        formatter={((v: unknown, name: unknown, item: any) => {
+                          const key = (item?.dataKey as string | undefined) || '';
+                          const display = String(name);
                           if (key && trendMerged.emptyKeys.has(key)) return ['No scored data in current filters', display];
                           if (v == null || Number.isNaN(Number(v))) return ['—', display];
                           return [`${Number(v).toFixed(1)}%`, display];
-                        }}
+                        }) as any}
                         labelFormatter={(label) =>
                           label === '—' ? 'No dates in range' : formatTrendDateTick(String(label))
                         }
@@ -987,11 +1000,12 @@ const SuperintendentSchoolComparisonTab: React.FC<SuperintendentSchoolComparison
                             tickFormatter={(x) => String(Math.round(Number(x)))}
                           />
                           <Tooltip
-                            formatter={(v: number, name: string, p: { payload?: { totalN?: number } }) => {
-                              const n = p.payload?.totalN ?? 0;
-                              if (n === 0) return ['No scored data in current filters', name];
-                              return [`${Number(v).toFixed(1)}%`, name];
-                            }}
+                            formatter={((v: unknown, name: unknown, p: any) => {
+                              const nn = String(name);
+                              const n = (p?.payload?.totalN as number | undefined) ?? 0;
+                              if (n === 0) return ['No scored data in current filters', nn];
+                              return [`${Number(v).toFixed(1)}%`, nn];
+                            }) as any}
                           />
                           <Legend />
                           <Bar dataKey="noDataStack" stackId="a" fill="#e2e8f0" name="No scored data" />
@@ -1025,18 +1039,19 @@ const SuperintendentSchoolComparisonTab: React.FC<SuperintendentSchoolComparison
                             tickFormatter={(x) => String(Math.round(Number(x)))}
                           />
                           <Tooltip
-                            formatter={(v: number, name: string, item: { payload?: { completionPct?: number; participationPct?: number } }) => {
-                              const pl = item.payload;
-                              if (name === 'Completion %') {
-                                const raw = pl?.completionPct ?? v;
-                                return [`${Number(raw).toFixed(1)}%`, name];
+                            formatter={((v: unknown, name: unknown, item: any) => {
+                              const nn = String(name);
+                              const pl = item?.payload as { completionPct?: number; participationPct?: number } | undefined;
+                              if (nn === 'Completion %') {
+                                const raw = pl?.completionPct ?? Number(v);
+                                return [`${Number(raw).toFixed(1)}%`, nn];
                               }
-                              if (name === 'Participation %') {
-                                const raw = pl?.participationPct ?? v;
-                                return [`${Number(raw).toFixed(1)}%`, name];
+                              if (nn === 'Participation %') {
+                                const raw = pl?.participationPct ?? Number(v);
+                                return [`${Number(raw).toFixed(1)}%`, nn];
                               }
-                              return [`${Number(v).toFixed(1)}%`, name];
-                            }}
+                              return [`${Number(v).toFixed(1)}%`, nn];
+                            }) as any}
                           />
                           <Legend />
                           <Bar
@@ -1138,7 +1153,7 @@ const SuperintendentSchoolComparisonTab: React.FC<SuperintendentSchoolComparison
               <div className="h-80 min-w-0">
                 {growthMerged.rows.length ? (
                   <ResponsiveContainer width="100%" height={320} minWidth={0}>
-                    <LineChart data={growthMerged.rows} margin={{ top: 6, right: 8, left: 4, bottom: 0 }} isAnimationActive={false}>
+                    <LineChart data={growthMerged.rows} margin={{ top: 6, right: 8, left: 4, bottom: 0 }}>
                       <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
                       <XAxis dataKey="label" tick={{ fontSize: 10 }} />
                       <YAxis
@@ -1148,13 +1163,13 @@ const SuperintendentSchoolComparisonTab: React.FC<SuperintendentSchoolComparison
                         padding={{ top: 8, bottom: 8 }}
                       />
                       <Tooltip
-                        formatter={(v: number, name: string, item: { dataKey?: string }) => {
-                          const key = item?.dataKey || '';
-                          const display = name;
+                        formatter={((v: unknown, name: unknown, item: any) => {
+                          const key = (item?.dataKey as string | undefined) || '';
+                          const display = String(name);
                           if (key && growthMerged.emptyKeys.has(key)) return ['No MoM data in current filters', display];
                           if (v == null || Number.isNaN(Number(v))) return ['—', display];
                           return [`${Number(v).toFixed(1)}%`, display];
-                        }}
+                        }) as any}
                         labelFormatter={(label) => (label === '—' ? 'No months in range' : String(label))}
                       />
                       <Legend
@@ -1244,15 +1259,15 @@ const SuperintendentSchoolComparisonTab: React.FC<SuperintendentSchoolComparison
               <div className="h-72 min-w-0">
                 {customBuilderBarData.length ? (
                   <ResponsiveContainer width="100%" height={288} minWidth={0}>
-                    <BarChart data={customBuilderBarData} margin={{ bottom: 56 }} isAnimationActive={false}>
+                    <BarChart data={customBuilderBarData} margin={{ bottom: 56 }}>
                       <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
                       <XAxis dataKey="name" tick={{ fontSize: 9 }} angle={-30} textAnchor="end" height={70} />
                       <YAxis domain={[0, 100]} />
                       <Tooltip
-                        formatter={(v: number, _n: string, item: { payload?: { has?: boolean } }) => [
-                          item.payload?.has === false ? 'No data' : `${Number(v).toFixed(1)}%`,
+                        formatter={((v: unknown, _n: unknown, item: any) => [
+                          item?.payload?.has === false ? 'No data' : `${Number(v).toFixed(1)}%`,
                           'Avg score'
-                        ]}
+                        ]) as any}
                       />
                       <Bar
                         dataKey="score"
@@ -1316,7 +1331,7 @@ const SuperintendentSchoolComparisonTab: React.FC<SuperintendentSchoolComparison
                               <Cell key={i} fill={e.fill} stroke="#fff" strokeWidth={2} />
                             ))}
                           </Pie>
-                          <Tooltip formatter={(v: number) => [`${v} schools`, 'Count']} />
+                          <Tooltip formatter={((v: unknown) => [`${Number(v)} schools`, 'Count']) as any} />
                           <Legend verticalAlign="bottom" wrapperStyle={{ fontSize: 11 }} />
                         </PieChart>
                       </ResponsiveContainer>
@@ -1340,7 +1355,7 @@ const SuperintendentSchoolComparisonTab: React.FC<SuperintendentSchoolComparison
                           <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
                           <XAxis type="number" domain={[0, 100]} tick={{ fontSize: 11 }} />
                           <YAxis type="category" dataKey="label" width={118} tick={{ fontSize: 10 }} />
-                          <Tooltip formatter={(v: number) => [`${Number(v).toFixed(1)}%`, 'Average']} />
+                          <Tooltip formatter={((v: unknown) => [`${Number(v).toFixed(1)}%`, 'Average']) as any} />
                           <Bar dataKey="score" radius={[0, 6, 6, 0]} maxBarSize={44}>
                             {topVsLowBarData.map((e, i) => (
                               <Cell
@@ -1373,7 +1388,7 @@ const SuperintendentSchoolComparisonTab: React.FC<SuperintendentSchoolComparison
                           <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
                           <XAxis type="number" tick={{ fontSize: 10 }} domain={['auto', 'auto']} />
                           <YAxis type="category" dataKey="label" width={128} tick={{ fontSize: 9 }} />
-                          <Tooltip formatter={(v: number) => [`${Number(v).toFixed(1)}%`, 'MoM growth']} />
+                          <Tooltip formatter={((v: unknown) => [`${Number(v).toFixed(1)}%`, 'MoM growth']) as any} />
                           <ReferenceLine x={0} stroke="#94a3b8" strokeDasharray="4 4" />
                           <Bar dataKey="growth" radius={[0, 6, 6, 0]} maxBarSize={40}>
                             {growthMoMBarData.map((e) => (
@@ -1540,7 +1555,7 @@ const SuperintendentSchoolComparisonTab: React.FC<SuperintendentSchoolComparison
                 </div>
               </div>
             </section>
-          </>
+          </div>
         )}
       </div>
     </div>

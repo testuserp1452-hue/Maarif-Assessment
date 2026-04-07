@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   ResponsiveContainer,
@@ -16,15 +16,17 @@ import {
 import {
   ArrowDownAZ,
   ArrowDownWideNarrow,
+  Download,
   FileSpreadsheet,
-  Printer,
+  Loader2,
   Share2,
   TrendingDown,
   TrendingUp
 } from 'lucide-react';
 import { regionsAPI, gradesAPI, subjectsAPI } from '../../services/api';
+import { downloadSuperintendentReportsPdf } from '../../utils/superintendentReportsPdf';
 
-type TrendLine = { id: number; name: string; points: { dateLabel: string; avgScorePct: number; n: number } };
+type TrendLine = { id: number; name: string; points: { dateLabel: string; avgScorePct: number; n: number }[] };
 
 type Payload = {
   regionScores: {
@@ -147,7 +149,7 @@ function mergeTrendLines(lines: TrendLine[]) {
   });
 
   if (!rows.length && keys.length) {
-    const row: Record<string, number | string> = { dateLabel: '—' };
+    const row: Record<string, number | string | null> = { dateLabel: '—' };
     keys.forEach((k) => {
       row[k] = emptyKeys.has(k) ? TREND_EMPTY_SENTINEL : null;
     });
@@ -181,7 +183,7 @@ function mergeGrowthLines(series: { id: number; name: string; points: { label: s
   });
 
   if (!rows.length && keys.length) {
-    const row: Record<string, number | string> = { label: '—' };
+    const row: Record<string, number | string | null> = { label: '—' };
     keys.forEach((k) => {
       row[k] = emptyKeys.has(k) ? GROWTH_EMPTY_SENTINEL : null;
     });
@@ -208,6 +210,10 @@ function heatColor(v: number | undefined) {
 
 const SuperintendentRegionComparisonTab: React.FC = () => {
   const navigate = useNavigate();
+  const reportsPdfRef = useRef<HTMLDivElement>(null);
+  const [pdfMode, setPdfMode] = useState(false);
+  const [pdfExporting, setPdfExporting] = useState(false);
+
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [data, setData] = useState<Payload | null>(null);
@@ -412,6 +418,16 @@ const SuperintendentRegionComparisonTab: React.FC = () => {
     });
   };
 
+  const downloadPdf = () => {
+    if (!data) return;
+    void downloadSuperintendentReportsPdf(
+      reportsPdfRef.current,
+      'reports-region-comparison',
+      setPdfMode,
+      setPdfExporting
+    );
+  };
+
   const segColors = { low: '#94a3b8', belowAvg: '#fbbf24', average: '#3b82f6', high: '#10b981' };
 
   return (
@@ -429,11 +445,16 @@ const SuperintendentRegionComparisonTab: React.FC = () => {
             </button>
             <button
               type="button"
-              onClick={() => window.print()}
-              className="inline-flex items-center gap-2 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-700"
+              onClick={downloadPdf}
+              disabled={!data || pdfExporting}
+              className="inline-flex items-center gap-2 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-700 disabled:cursor-not-allowed disabled:opacity-40"
             >
-              <Printer className="h-4 w-4" />
-              Print / PDF
+              {pdfExporting ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Download className="h-4 w-4" />
+              )}
+              {pdfExporting ? 'Preparing PDF…' : 'Download PDF'}
             </button>
             <button
               type="button"
@@ -491,11 +512,14 @@ const SuperintendentRegionComparisonTab: React.FC = () => {
         {error && <div className="text-sm text-rose-600">{error}</div>}
 
         {data && (
-          <>
+          <div
+            ref={reportsPdfRef}
+            className={['reports-pdf-root w-full min-w-0 space-y-6', pdfMode ? 'reports-pdf-capture-active' : ''].filter(Boolean).join(' ')}
+          >
             <section className="su-chart-card p-4">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-sm font-semibold text-gray-900">Region Performance Comparison</h3>
-                <div className="flex flex-wrap gap-2">
+                <div className="flex flex-wrap gap-2" data-pdf-hide>
                   <button
                     type="button"
                     onClick={() => {
@@ -541,8 +565,8 @@ const SuperintendentRegionComparisonTab: React.FC = () => {
                       />
                       <YAxis domain={[0, 100]} tick={{ fontSize: 11 }} />
                       <Tooltip
-                        formatter={(value: number, _name: string, item: { payload?: { avgScorePct?: number | null } }) => {
-                          const raw = item?.payload?.avgScorePct;
+                        formatter={(_value: unknown, _name: unknown, item: any) => {
+                          const raw = item?.payload?.avgScorePct as number | null | undefined;
                           if (raw == null) return ['No data', 'Avg'];
                           return [`${Number(raw).toFixed(1)}%`, 'Avg'];
                         }}
@@ -588,10 +612,11 @@ const SuperintendentRegionComparisonTab: React.FC = () => {
                       />
                       <YAxis domain={[0, 100]} tick={{ fontSize: 11 }} />
                       <Tooltip
-                        formatter={(v: number, name: string) => {
-                          if (trendMerged.emptyKeys.has(name)) return ['No scored data in current filters', name];
-                          if (v == null || Number.isNaN(Number(v))) return ['—', name];
-                          return [`${Number(v).toFixed(1)}%`, name];
+                        formatter={(v: unknown, name: unknown) => {
+                          const nn = String(name);
+                          if (trendMerged.emptyKeys.has(nn)) return ['No scored data in current filters', nn];
+                          if (v == null || Number.isNaN(Number(v))) return ['—', nn];
+                          return [`${Number(v).toFixed(1)}%`, nn];
                         }}
                         labelFormatter={(label) =>
                           label === '—' ? 'No dates in range' : formatTrendDateTick(String(label))
@@ -632,10 +657,11 @@ const SuperintendentRegionComparisonTab: React.FC = () => {
                         <XAxis dataKey="name" tick={{ fontSize: 9 }} angle={-25} textAnchor="end" height={60} />
                         <YAxis domain={[0, 100]} tick={{ fontSize: 10 }} tickFormatter={(x) => String(Math.round(Number(x)))} />
                         <Tooltip
-                          formatter={(v: number, name: string, p: { payload?: { totalN?: number } }) => {
-                            const n = p.payload?.totalN ?? 0;
-                            if (n === 0) return ['No scored data in current filters', name];
-                            return [`${Number(v).toFixed(1)}%`, name];
+                          formatter={(v: unknown, name: unknown, p: any) => {
+                            const nn = String(name);
+                            const n = (p?.payload?.totalN as number | undefined) ?? 0;
+                            if (n === 0) return ['No scored data in current filters', nn];
+                            return [`${Number(v).toFixed(1)}%`, nn];
                           }}
                         />
                         <Legend />
@@ -662,17 +688,18 @@ const SuperintendentRegionComparisonTab: React.FC = () => {
                         <XAxis dataKey="name" tick={{ fontSize: 9 }} angle={-25} textAnchor="end" height={60} />
                         <YAxis domain={[0, 100]} tick={{ fontSize: 10 }} tickFormatter={(x) => String(Math.round(Number(x)))} />
                         <Tooltip
-                          formatter={(v: number, name: string, item: { payload?: { completionPct?: number; participationPct?: number } }) => {
-                            const pl = item.payload;
-                            if (name === 'Completion %') {
-                              const raw = pl?.completionPct ?? v;
-                              return [`${Number(raw).toFixed(1)}%`, name];
+                          formatter={(v: unknown, name: unknown, item: any) => {
+                            const nn = String(name);
+                            const pl = item?.payload as { completionPct?: number; participationPct?: number } | undefined;
+                            if (nn === 'Completion %') {
+                              const raw = pl?.completionPct ?? Number(v);
+                              return [`${Number(raw).toFixed(1)}%`, nn];
                             }
-                            if (name === 'Participation %') {
-                              const raw = pl?.participationPct ?? v;
-                              return [`${Number(raw).toFixed(1)}%`, name];
+                            if (nn === 'Participation %') {
+                              const raw = pl?.participationPct ?? Number(v);
+                              return [`${Number(raw).toFixed(1)}%`, nn];
                             }
-                            return [`${Number(v).toFixed(1)}%`, name];
+                            return [`${Number(v).toFixed(1)}%`, nn];
                           }}
                         />
                         <Legend />
@@ -751,11 +778,12 @@ const SuperintendentRegionComparisonTab: React.FC = () => {
                       <XAxis dataKey="grade" tick={{ fontSize: 10 }} />
                       <YAxis domain={[0, 100]} tick={{ fontSize: 10 }} />
                       <Tooltip
-                        formatter={(value: number, name: string, item: { payload?: Record<string, unknown> }) => {
-                          const rk = gradeRegionKeys.find((x) => x.name === name);
-                          const raw = rk ? item.payload?.[`__raw_r${rk.regionId}`] : undefined;
-                          if (raw == null) return ['No scored data in current filters', name];
-                          return [`${Number(raw).toFixed(1)}%`, name];
+                        formatter={(_value: unknown, name: unknown, item: any) => {
+                          const nn = String(name);
+                          const rk = gradeRegionKeys.find((x) => x.name === nn);
+                          const raw = rk ? (item?.payload?.[`__raw_r${rk.regionId}`] as number | null | undefined) : undefined;
+                          if (raw == null) return ['No scored data in current filters', nn];
+                          return [`${Number(raw).toFixed(1)}%`, nn];
                         }}
                       />
                       <Legend wrapperStyle={{ fontSize: 11 }} />
@@ -798,10 +826,11 @@ const SuperintendentRegionComparisonTab: React.FC = () => {
                       <XAxis dataKey="label" tick={{ fontSize: 10 }} />
                       <YAxis tick={{ fontSize: 10 }} />
                       <Tooltip
-                        formatter={(v: number, name: string) => {
-                          if (growthMerged.emptyKeys.has(name)) return ['No MoM data in current filters', name];
-                          if (v == null || Number.isNaN(Number(v))) return ['—', name];
-                          return [`${Number(v).toFixed(1)}%`, name];
+                        formatter={(v: unknown, name: unknown) => {
+                          const nn = String(name);
+                          if (growthMerged.emptyKeys.has(nn)) return ['No MoM data in current filters', nn];
+                          if (v == null || Number.isNaN(Number(v))) return ['—', nn];
+                          return [`${Number(v).toFixed(1)}%`, nn];
                         }}
                         labelFormatter={(label) => (label === '—' ? 'No months in range' : String(label))}
                       />
@@ -896,8 +925,8 @@ const SuperintendentRegionComparisonTab: React.FC = () => {
                       <XAxis dataKey="name" tick={{ fontSize: 9 }} angle={-20} textAnchor="end" height={56} />
                       <YAxis domain={[0, 100]} />
                       <Tooltip
-                        formatter={(_v: number, _n: string, item: { payload?: { rawAvg?: number | null } }) => {
-                          const raw = item?.payload?.rawAvg;
+                        formatter={(_v: unknown, _n: unknown, item: any) => {
+                          const raw = item?.payload?.rawAvg as number | null | undefined;
                           if (raw == null) return ['No data', 'Avg'];
                           return [`${Number(raw).toFixed(1)}%`, 'Avg'];
                         }}
@@ -969,7 +998,7 @@ const SuperintendentRegionComparisonTab: React.FC = () => {
                 )}
               </div>
             </section>
-          </>
+          </div>
         )}
       <style>{`
         @media print {
